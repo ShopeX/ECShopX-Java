@@ -18,7 +18,9 @@ package cn.shopex.ecshopx.orders.service.normal;
 
 import cn.shopex.ecshopx.orders.config.OrderAppPayTypeDescHolder;
 import cn.shopex.ecshopx.orders.domain.NormalOrders;
+import cn.shopex.ecshopx.orders.service.offline.OfflinePayAutoCancelSettingReadService;
 import cn.shopex.ecshopx.orders.service.presale.OrderPresaleSnapshotSupport;
+import cn.shopex.ecshopx.orders.service.setting.OrderValiditySettingRedisReadService;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.math.BigDecimal;
@@ -42,11 +44,19 @@ public class NormalOrdersServiceOrderDataAssembler {
 
 	private final OrderAppPayTypeDescHolder appPayTypeDescHolder;
 	private final ObjectMapper objectMapper;
+	private final OrderValiditySettingRedisReadService orderValiditySettingRedisReadService;
+
+	private final OfflinePayAutoCancelSettingReadService offlinePayAutoCancelSettingReadService;
 
 	public NormalOrdersServiceOrderDataAssembler(
-			OrderAppPayTypeDescHolder appPayTypeDescHolder, ObjectMapper objectMapper) {
+			OrderAppPayTypeDescHolder appPayTypeDescHolder,
+			ObjectMapper objectMapper,
+			OrderValiditySettingRedisReadService orderValiditySettingRedisReadService,
+			OfflinePayAutoCancelSettingReadService offlinePayAutoCancelSettingReadService) {
 		this.appPayTypeDescHolder = appPayTypeDescHolder;
 		this.objectMapper = objectMapper;
+		this.orderValiditySettingRedisReadService = orderValiditySettingRedisReadService;
+		this.offlinePayAutoCancelSettingReadService = offlinePayAutoCancelSettingReadService;
 	}
 
 	public Map<String, Object> toServiceOrderData(NormalOrders order) {
@@ -79,9 +89,12 @@ public class NormalOrdersServiceOrderDataAssembler {
 		m.put("order_source", order.getOrderSource());
 		m.put("order_type", order.getOrderType());
 		m.put("order_class", order.getOrderClass());
-		m.put("auto_cancel_time", order.getAutoCancelTime());
-		long cancelAt = parseSecondsFlexible(order.getAutoCancelTime());
-		m.put("auto_cancel_seconds", cancelAt - System.currentTimeMillis() / 1000L);
+		Map<String, Object> platformSetting =
+				orderValiditySettingRedisReadService.readPlatformSetting(order.getCompanyId());
+		Map<String, Object> offlineSetting =
+				offlinePayAutoCancelSettingReadService.readSetting(order.getCompanyId());
+		OrderAutoCancelTimeSupport.putAutoCancelApiFields(
+				m, order, platformSetting, offlineSetting, System.currentTimeMillis() / 1000L);
 		m.put("auto_finish_time", order.getAutoFinishTime());
 		m.put("is_distribution", order.getIsDistribution());
 		m.put("source_id", order.getSourceId());
@@ -198,21 +211,9 @@ public class NormalOrdersServiceOrderDataAssembler {
 		m.put("is_online_order", onlineDefault ? "1" : "0");
 		m.put("original_order_id", order.getOriginalOrderId());
 		m.put("discount_info", buildDiscountInfo(order));
-		boolean presale = Boolean.TRUE.equals(order.getIsPresale());
+		boolean presale = OrderPresaleSnapshotSupport.isPresaleFlag(order.getIsPresale());
 		OrderPresaleSnapshotSupport.putListPresaleFields(m, presale, order.getPresaleSnapshot());
 		return m;
-	}
-
-	private static long parseSecondsFlexible(String raw) {
-		if (!StringUtils.hasText(raw)) {
-			return 0L;
-		}
-		String t = raw.trim();
-		try {
-			return Long.parseLong(t);
-		} catch (NumberFormatException e) {
-			return 0L;
-		}
 	}
 
 	private static String formatEndDate(Long endTime) {

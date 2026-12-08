@@ -90,7 +90,7 @@ public class DepositTradeConsumeService {
 
 			depositTradeMapper.insert(row);
 
-			long balance = userDepositBalanceReadService.getUserDepositTotal(companyId, userId);
+			long balance = userDepositBalanceReadService.getBalanceForConsumeDeduction(companyId, userId);
 			if (moneyFen > balance) {
 				throw new ResourceException(BALANCE_SHORT);
 			}

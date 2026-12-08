@@ -42,7 +42,7 @@ class DepositTradeConsumeServiceTest {
 
 		when(depositTradeIdGenerator.nextDepositTradeId(2L)).thenReturn("CZtest001");
 		when(sensitiveFieldEncryptor.encrypt("15901872216")).thenReturn("15901872216");
-		when(balanceRead.getUserDepositTotal(1L, 2L)).thenReturn(10_000L);
+		when(balanceRead.getBalanceForConsumeDeduction(1L, 2L)).thenReturn(10_000L);
 		when(redis.opsForHash()).thenReturn(hashOps);
 		when(hashOps.increment(any(), any(), any(Long.class))).thenReturn(1L);
 
@@ -84,7 +84,7 @@ class DepositTradeConsumeServiceTest {
 
 		when(depositTradeIdGenerator.nextDepositTradeId(2L)).thenReturn("CZtest002");
 		when(sensitiveFieldEncryptor.encrypt("")).thenReturn("");
-		when(balanceRead.getUserDepositTotal(1L, 2L)).thenReturn(10_000L);
+		when(balanceRead.getBalanceForConsumeDeduction(1L, 2L)).thenReturn(10_000L);
 		when(redis.opsForHash()).thenReturn(hashOps);
 		when(hashOps.increment(any(), any(), any(Long.class))).thenReturn(1L);
 

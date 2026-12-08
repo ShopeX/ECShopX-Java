@@ -47,6 +47,7 @@ import java.math.RoundingMode;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
+import java.util.OptionalInt;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
@@ -383,17 +384,37 @@ public class WxappPaymentService {
 	}
 
 	private int resolveOrderPayFee(long companyId, NormalOrders no, OrderAssociations assoc) {
-		if (isPresaleForPayment(no, null)) {
-			return orderPresaleWxappPayFeeService.requirePayFeeFen(companyId, no, true);
+		int payFee = resolveWxappOrderPayFeeFen(companyId, no, null);
+		if (payFee > 0 || no == null) {
+			return payFee;
 		}
-		int payFee = no != null ? computeCnyFeeFromNormalOrder(no) : 0;
-		if (payFee <= 0 && assoc.getTotalFee() != null) {
+		if (assoc.getTotalFee() != null) {
 			payFee = assoc.getTotalFee().intValue();
 		}
-		if (payFee <= 0 && no != null) {
+		if (payFee <= 0) {
 			payFee = parseFeeStringToInt(no.getTotalFee());
 		}
 		return payFee;
+	}
+
+	/** 与 {@link WxappOrderNewCreateResponsePayFieldsEnricher}、定金节点 cashPayable 同口径。 */
+	private int resolveWxappOrderPayFeeFen(
+			long companyId, NormalOrders normalOrder, Map<String, Object> orderInfo) {
+		boolean presalePay = isPresaleForPayment(normalOrder, orderInfo);
+		boolean presaleOrderHint = presalePay || (orderInfo != null && orderInfo.get("presale_type") != null);
+		if (normalOrder != null && presaleOrderHint) {
+			OptionalInt nodePayFee = orderPresaleWxappPayFeeService.peekPayFeeFen(companyId, normalOrder);
+			if (nodePayFee.isPresent()) {
+				return nodePayFee.getAsInt();
+			}
+		}
+		if (presalePay) {
+			return orderPresaleWxappPayFeeService.requirePayFeeFen(companyId, normalOrder, true);
+		}
+		if (orderInfo != null) {
+			return defaultNonPresalePayFee(orderInfo);
+		}
+		return normalOrder != null ? computeCnyFeeFromNormalOrder(normalOrder) : 0;
 	}
 
 	/** 与列表/详情一致：实体或 order_info 任一侧标预售即走节点 pay_fee（避免仅用 Boolean.TRUE 漏判）。 */
@@ -705,11 +726,7 @@ public class WxappPaymentService {
 		data.put("client_ip", clientIpFrom(mergedInput));
 		data.put("remark", str(mergedInput.get("remark")));
 
-		boolean presalePay = isPresaleForPayment(normalOrder, orderInfo);
-		int payFee =
-				presalePay
-						? orderPresaleWxappPayFeeService.requirePayFeeFen(companyId, normalOrder, true)
-						: defaultNonPresalePayFee(orderInfo);
+		int payFee = resolveWxappOrderPayFeeFen(companyId, normalOrder, orderInfo);
 		int pointAmt = intFrom(orderInfo.get("point"));
 		if ("point".equals(payType) && pointAmt > 0) {
 			payFee = pointAmt;
