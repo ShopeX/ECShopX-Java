@@ -123,16 +123,24 @@ class ShuyunLoyaltyGradeCallbackSpecTest {
 		assertTrue(op.path("description").asText().contains("双路径等价"));
 		assertFalse(op.toString().contains("additionalProp"), "operation 不得含占位键");
 
-		// 别名路径（2079）由同一方法承载，契约一致
+		// 别名路径（2079）由同一方法承载，契约逐面一致
 		JsonNode alias =
 				root.path("paths").path("/api/v1/third/shuyun/open-platform/callback/loyalty-grade").path("post");
 		assertFalse(alias.isMissingNode(), "third 别名路径应同样出现在规格中");
 		assertEquals(op.path("summary").asText(), alias.path("summary").asText());
+		assertEquals(op.path("description").asText(), alias.path("description").asText());
+		assertEquals(op.path("tags").toString(), alias.path("tags").toString());
+		assertEquals(op.path("parameters").toString(), alias.path("parameters").toString(), "签名参数一致");
 		assertEquals(
-				op.path("responses").path("200").path("content").path("application/json")
-						.path("schema").path("$ref").asText(),
-				alias.path("responses").path("200").path("content").path("application/json")
-						.path("schema").path("$ref").asText());
+				op.path("requestBody").path("content").path("application/json").path("schema").toString(),
+				alias.path("requestBody").path("content").path("application/json").path("schema").toString(),
+				"请求体 schema 一致");
+		assertEquals(
+				op.path("responses").toString(), alias.path("responses").toString(), "应答契约一致");
+		String baseId = "shuyun.open-platform.callback.loyalty-grade";
+		Set<String> ids = Set.of(op.path("operationId").asText(), alias.path("operationId").asText());
+		assertEquals(Set.of(baseId, baseId + "_1"), ids, "同方法两路径：其中一个 operationId 带 _1 后缀");
+		assertFalse(alias.toString().contains("additionalProp"));
 	}
 
 	private static Set<String> fieldNames(JsonNode properties) {
