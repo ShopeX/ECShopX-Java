@@ -102,11 +102,12 @@ public class UserInvoiceCreateTxService {
 			mergeInvoiceMethodFromSetting(data, settingMap);
 			String orderIdStr = str(orderInfo.get("order_id"));
 			List<Map<String, Object>> lines = pickInvoiceLines(castItemMaps(orderInfo.get("items")), null);
-			if (lines.isEmpty()) {
+			int freightFee = sumFreight(orderInfo, settingMap);
+			if (lines.isEmpty() && freightFee <= 0) {
 				throw new ResourceException("商品已经全部售后，无法开票");
 			}
 			OrderInvoice inv =
-					insertInvoiceWithLines(data, orderInfo, settingMap, orderIdStr, lines, sumFreight(orderInfo, settingMap), false);
+					insertInvoiceWithLines(data, orderInfo, settingMap, orderIdStr, lines, freightFee, false);
 			return OrderInvoiceApiRowSupport.toColumnNamesData(orderInvoiceMapper.selectById(inv.getId()));
 		} catch (ResourceException e) {
 			throw e;

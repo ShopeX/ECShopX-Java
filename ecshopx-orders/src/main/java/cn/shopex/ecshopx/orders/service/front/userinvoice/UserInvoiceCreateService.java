@@ -310,7 +310,12 @@ public class UserInvoiceCreateService {
 			}
 		}
 		if (!anyPositive) {
-			throw new ResourceException("商品已经全部售后，无法开票");
+			boolean separateFreight =
+					"2".equals(str(settingMap.get("freight_invoice")))
+							&& intVal(orderInfo.get("freight_fee")) > 0;
+			if (!separateFreight) {
+				throw new ResourceException("商品已经全部售后，无法开票");
+			}
 		}
 		String orderIdStr = str(orderInfo.get("order_id"));
 		long orderIdNum = Long.parseLong(orderIdStr.trim());
