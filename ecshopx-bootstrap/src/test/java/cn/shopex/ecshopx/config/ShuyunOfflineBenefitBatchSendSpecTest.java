@@ -200,6 +200,25 @@ class ShuyunOfflineBenefitBatchSendSpecTest {
 		assertTrue(crOp.path("description").asText().contains("幂等 upsert"));
 		assertFalse(crOp.toString().contains("additionalProp"));
 
+		// 权益创建的 third 别名（2081）：同方法，契约逐面一致
+		JsonNode crAlias =
+				root.path("paths")
+						.path("/api/v1/third/shuyun/open-platform/callback/offline-benefit/create")
+						.path("post");
+		assertFalse(crAlias.isMissingNode(), "权益创建 third 别名路径应存在");
+		assertEquals(crOp.path("summary").asText(), crAlias.path("summary").asText());
+		assertEquals(crOp.path("description").asText(), crAlias.path("description").asText());
+		assertEquals(crOp.path("parameters").toString(), crAlias.path("parameters").toString());
+		assertEquals(
+				crOp.path("requestBody").path("content").toString(),
+				crAlias.path("requestBody").path("content").toString());
+		assertEquals(crOp.path("responses").toString(), crAlias.path("responses").toString());
+		String createBaseId = "shuyun.open-platform.callback.offline-benefit.create";
+		assertEquals(
+				Set.of(createBaseId, createBaseId + "_1"),
+				Set.of(crOp.path("operationId").asText(), crAlias.path("operationId").asText()));
+		assertFalse(crAlias.toString().contains("additionalProp"));
+
 		// 同控制器的单笔发放（2077）：同步发放，code 10000/10001/50001 均 HTTP 200
 		JsonNode ssOp =
 				root.path("paths").path("/api/v1/shuyun/open-platform/callback/offline-benefit/single-send").path("post");
