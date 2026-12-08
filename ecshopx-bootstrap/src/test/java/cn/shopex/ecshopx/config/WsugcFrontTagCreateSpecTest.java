@@ -159,6 +159,66 @@ class WsugcFrontTagCreateSpecTest {
 		assertFalse(tdOp.path("responses").path("500").isMissingNode());
 		assertTrue(tdOp.path("description").asText().contains("非数字 → 查 tag_id=-1"));
 		assertFalse(tdOp.toString().contains("additionalProp"));
+
+		// 同控制器的标签列表（2066）：security=[]，data 双形态，mobile 恒在
+		JsonNode tlOp = root.path("paths").path("/api/v1/h5app/wxapp/ugc/tag/list").path("get");
+		assertFalse(tlOp.isMissingNode(), "标签列表 GET operation 应存在");
+		assertEquals("h5app.wxapp.ugc.tag.list", tlOp.path("operationId").asText());
+		assertEquals("标签列表", tlOp.path("summary").asText());
+		assertEquals(0, tlOp.path("security").size(), "方法级 @FrontNoAuth → security=[]");
+		assertTrue(tlOp.path("requestBody").isMissingNode());
+
+		Set<String> tlQuery = new LinkedHashSet<>();
+		for (JsonNode p : tlOp.path("parameters")) {
+			assertEquals("query", p.path("in").asText());
+			assertFalse(p.path("required").asBoolean());
+			tlQuery.add(p.path("name").asText());
+			switch (p.path("name").asText()) {
+				case "page" -> {
+					assertEquals("integer", p.path("schema").path("type").asText());
+					assertEquals("1", p.path("schema").path("default").asText());
+				}
+				case "pageSize" -> {
+					assertEquals("integer", p.path("schema").path("type").asText());
+					assertEquals("30", p.path("schema").path("default").asText());
+					assertTrue(p.path("description").asText().contains("不分页"));
+				}
+				case "sort" -> assertTrue(p.path("description").asText().contains("静默回落"));
+				default -> { }
+			}
+		}
+		assertEquals(Set.of("page", "pageSize", "tag_name", "sort"), tlQuery);
+
+		JsonNode tlData =
+				schemas.path("WsugcFrontTagListSuccessEnvelope").path("properties").path("data");
+		assertEquals(2, tlData.path("oneOf").size(), "分页对象 或 空数组");
+		assertEquals(
+				Set.of("list", "total_count"),
+				fieldNames(schemas.path("WsugcFrontTagListData").path("properties")));
+		assertEquals(
+				"#/components/schemas/WsugcFrontTagListRow",
+				schemas.path("WsugcFrontTagListData").path("properties")
+						.path("list").path("items").path("$ref").asText());
+		JsonNode row = schemas.path("WsugcFrontTagListRow").path("properties");
+		assertEquals(21, row.size(), "16 基础 + created_text/updated_text/status_text/userInfo/rank");
+		assertTrue(row.path("mobile").path("description").asText().contains("恒返回该键"));
+		assertTrue(row.path("rank").path("description").asText().contains("仅传 tag_name"));
+		assertTrue(row.path("status_text").path("description").asText().contains("审核通过"));
+		assertTrue(row.path("updated_text").path("description").asText().contains("同值"));
+		assertFalse(row.path("userInfo").path("description").asText().isEmpty());
+
+		JsonNode tlOk = tlOp.path("responses").path("200").path("content").path("application/json");
+		assertTrue(tlOk.path("schema").path("$ref").asText().endsWith("WsugcFrontTagListSuccessEnvelope"));
+		assertEquals(3, tlOk.path("examples").size());
+		assertFalse(tlOp.path("responses").path("400").isMissingNode(), "int 绑定有真实 400");
+		assertFalse(tlOp.path("responses").path("401").isMissingNode(), "company 缺失为真实 401");
+		assertTrue(tlOp.path("responses").path("403").isMissingNode(), "免登不校验禁用");
+		assertTrue(tlOp.path("responses").path("422").isMissingNode(), "sort 非法静默回落，无 422");
+		assertFalse(tlOp.path("responses").path("500").isMissingNode());
+		assertTrue(tlOp.path("description").asText().contains("enabled=1 且 status=1"));
+		assertTrue(tlOp.path("description").asText().contains("前缀 LIKE"));
+		assertTrue(tlOp.path("description").asText().contains("mobile 键恒在"));
+		assertFalse(tlOp.toString().contains("additionalProp"));
 	}
 
 	private static Set<String> fieldNames(JsonNode properties) {

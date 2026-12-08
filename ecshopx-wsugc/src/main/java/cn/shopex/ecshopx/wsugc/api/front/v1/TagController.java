@@ -26,11 +26,13 @@ import cn.shopex.ecshopx.common.web.FlexibleBody;
 import cn.shopex.ecshopx.common.web.H5FrontAuthAttributes;
 import cn.shopex.ecshopx.members.service.h5.H5BearerJwtClaimsService;
 import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontDisabled403EnvelopeDoc;
+import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontParamTypeMismatch400EnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontTagCreateBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontTagCreateBodyDoc;
 import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontTagCreateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontTagDetailSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontTagListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontUnauthorized401EnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.service.tag.FrontUgcTagCreateService;
 import cn.shopex.ecshopx.wsugc.service.tag.FrontUgcTagListService;
@@ -414,10 +416,128 @@ public class TagController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "标签列表",
+			description =
+					"鉴权面：**方法级 @FrontNoAuth → security=[]**（匿名可访问）；"
+							+ "**company 属性须为正整数 Integer/Long**，否则真实 401。无 body。"
+							+ "**查询恒限定 enabled=1 且 status=1**（本店铺已启用的审核通过标签）。"
+							+ "**tag_name 非空 → 前缀 LIKE**（`name%`，反斜杠、百分号、下划线被转义）；空串视为未传。"
+							+ "**sort 格式「字段 方向」**（单空格分隔，方向大小写不敏感）；"
+							+ "字段白名单 11 个：p_order/created/updated/tag_id/user_id/status/enabled/source/"
+							+ "operator_id/company_id/tag_name；**非白名单或格式不符一律静默回落默认**"
+							+ "（p_order 升序 + created 降序），**不报错**；除 p_order 外都追加 p_order 升序作次级排序。"
+							+ "**pageSize>0 才分页**（Page 关闭 count 查询，total_count 由独立 selectCount 得出）；"
+							+ "**pageSize≤0 → 不分页，返回全部命中行**；page≤0 被 MyBatis-Plus 归一为第 1 页。"
+							+ "**total_count=0 → data 直接为空数组 []**；否则 {list,total_count}（键按字母序）。"
+							+ "行 = toH5ListRowMap：**16 基础键 + 派生键**；"
+							+ "**与详情不同：mobile 键恒在**（stripMobile=false，值可 null，user_id 为 0 也不移除）；"
+							+ "created>0 追加 created_text 与 **updated_text（同值）**；"
+							+ "manual_verify_time>0 被替换为文本；status_text 恒「审核通过」；"
+							+ "user_id≠0 追加 userInfo（H5 白名单，**不含 mobile**）。"
+							+ "**传 tag_name 时每行追加 rank**（名称完全相等 → -1，否则 tag_id），"
+							+ "并按 rank、tag_id 升序**覆盖 SQL 排序**。"
+							+ "副作用：无（只读 SELECT + 会员资料）。",
+			operationId = "h5app.wxapp.ugc.tag.list",
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "page", required = false,
+						description = "页码（**int 绑定**，缺省 1；≤0 归一为第 1 页；非数字 → 真实 400）",
+						example = "1", schema = @Schema(type = "integer", format = "int32", defaultValue = "1")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "pageSize", required = false,
+						description = "每页条数（**int 绑定**，缺省 30；**≤0 → 不分页返回全部命中行**；非数字 → 真实 400）",
+						example = "30", schema = @Schema(type = "integer", format = "int32", defaultValue = "30")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "tag_name", required = false,
+						description = "标签名前缀过滤（**前缀 LIKE**，非模糊包含；空串视为未传；"
+								+ "**非空时每行追加 rank 并改为 rank/tag_id 排序**）",
+						example = "穿搭", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "sort", required = false,
+						description = "排序「字段 方向」（如 `created desc`）；字段须属 11 项白名单，方向 asc/desc；"
+								+ "**非法值静默回落 p_order asc + created desc，不报错**",
+						example = "created desc", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult；data 为 {list,total_count} 或**空数组 []**（命中 0）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcFrontTagListSuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "未传 tag_name（无 rank；mobile 键恒在）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"list\":[{"
+															+ "\"tag_id\":5,\"tag_name\":\"穿搭\",\"user_id\":102,"
+															+ "\"company_id\":38,\"enabled\":1,\"status\":1,"
+															+ "\"status_text\":\"审核通过\",\"p_order\":0,\"source\":1,"
+															+ "\"operator_id\":0,\"created\":1765123200,"
+															+ "\"created_text\":\"2026-12-07 20:00:00\","
+															+ "\"updated_text\":\"2026-12-07 20:00:00\","
+															+ "\"updated\":1765123200,\"ai_verify_time\":\"0\","
+															+ "\"manual_verify_time\":0,\"ai_refuse_reason\":null,"
+															+ "\"manual_refuse_reason\":null,\"mobile\":\"13800000000\","
+															+ "\"userInfo\":{\"nickname\":\"张三\",\"user_id\":102}}],"
+															+ "\"total_count\":12}}"),
+									@ExampleObject(
+											name = "success-with-name",
+											summary = "传 tag_name（每行含 rank；完全同名排最前）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"list\":["
+															+ "{\"tag_id\":5,\"tag_name\":\"穿搭\",\"rank\":-1,"
+															+ "\"user_id\":0,\"mobile\":null,\"status_text\":\"审核通过\"},"
+															+ "{\"tag_id\":9,\"tag_name\":\"穿搭春季\",\"rank\":9}],"
+															+ "\"total_count\":2}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "命中 0（data 为空数组）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[]}")
+								})),
+		@ApiResponse(
+				responseCode = "400",
+				description =
+						"真实 HTTP 400（**标准 ApiResult，非 Dingo**）：page/pageSize 为 int 绑定，"
+								+ "传非数字 → {code:400,msg:\"参数类型错误: {参数名}\"}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcFrontParamTypeMismatch400EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "type-mismatch",
+												value = "{\"code\":400,\"msg\":\"参数类型错误: pageSize\"}"))),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：company 属性缺失或非正整数 → "
+								+ "Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcFrontUnauthorized401EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "no-company",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@SecurityRequirements
 	@FrontNoAuth
 	@GetMapping(value = "/wxapp/ugc/tag/list", name = "标签列表")
 	public ResponseEntity<ApiResult<Object>> getTagList(
-			HttpServletRequest request,
+			@Parameter(hidden = true) HttpServletRequest request,
 			@RequestParam(value = "page", defaultValue = "1") int page,
 			@RequestParam(value = "pageSize", defaultValue = "30") int pageSize,
 			@RequestParam(value = "tag_name", required = false) String tagName,
