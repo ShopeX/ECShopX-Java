@@ -112,6 +112,52 @@ class WechatOpenCallbackVerifySpecTest {
 		assertTrue(op.path("description").asText().contains("为空时跳过校验"));
 		assertTrue(op.path("description").asText().contains("不参与任何逻辑"));
 		assertFalse(op.toString().contains("additionalProp"), "operation 不得含占位键");
+
+		// 同控制器的 POST 事件推送（2091）：三种 consumes、双签名模式、200 success / 404 fail
+		JsonNode post = root.path("paths").path("/wechatAuth/callback/{authorizerAppId}").path("post");
+		assertFalse(post.isMissingNode(), "事件推送 POST operation 应存在");
+		assertEquals("wechatAuth.callback.message", post.path("operationId").asText());
+		assertEquals("微信开放平台事件推送", post.path("summary").asText());
+
+		Set<String> pQuery = new LinkedHashSet<>();
+		Set<String> pPath = new LinkedHashSet<>();
+		for (JsonNode p : post.path("parameters")) {
+			if ("path".equals(p.path("in").asText())) {
+				pPath.add(p.path("name").asText());
+			} else {
+				assertEquals("query", p.path("in").asText());
+				assertFalse(p.path("required").asBoolean(), "POST 的签名 query 均可选");
+				pQuery.add(p.path("name").asText());
+			}
+		}
+		assertEquals(Set.of("authorizerAppId"), pPath);
+		assertEquals(Set.of("signature", "msg_signature", "timestamp", "nonce"), pQuery);
+
+		JsonNode rb = post.path("requestBody");
+		assertFalse(rb.isMissingNode());
+		assertTrue(rb.path("required").asBoolean());
+		assertEquals(
+				Set.of("application/xml", "text/xml", "text/plain"), fieldNames(rb.path("content")));
+		assertEquals(2, rb.path("content").path("application/xml").path("examples").size());
+
+		JsonNode schemas = root.path("components").path("schemas");
+		JsonNode xml = schemas.path("WechatOpenCallbackEventXml").path("properties");
+		assertEquals(9, xml.size(), "MsgType/Event/FromUserName + 5 审核字段 + Encrypt");
+		assertEquals(4, xml.path("Event").path("enum").size());
+		assertTrue(xml.path("Encrypt").path("description").asText().contains("整个报文被忽略"));
+
+		JsonNode pOk = post.path("responses").path("200").path("content");
+		assertEquals(Set.of("text/plain"), fieldNames(pOk));
+		assertEquals(1, pOk.path("text/plain").path("schema").path("enum").size(), "恒 success");
+		JsonNode notFound = post.path("responses").path("404").path("content");
+		assertEquals(Set.of("text/plain"), fieldNames(notFound));
+		assertEquals("fail", notFound.path("text/plain").path("schema").path("enum").get(0).asText());
+		assertTrue(post.path("responses").path("403").path("content").isMissingNode(), "403 空体");
+		assertFalse(post.path("responses").path("400").isMissingNode());
+		assertFalse(post.path("responses").path("500").isMissingNode());
+		assertTrue(post.path("description").asText().contains("签名双模式"));
+		assertTrue(post.path("description").asText().contains("早于签名校验"));
+		assertFalse(post.toString().contains("additionalProp"));
 	}
 
 	private static Set<String> fieldNames(JsonNode properties) {
