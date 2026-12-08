@@ -44,6 +44,9 @@ import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontPostFavoriteSuccessEnv
 import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontPostLikeBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontPostLikeBodyDoc;
 import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontPostLikeSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontParamTypeMismatch400EnvelopeDoc;
+import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontPostListBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontPostListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontUnauthorized401EnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.service.post.FrontUgcPostCreateService;
@@ -803,10 +806,137 @@ public class PostController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "笔记列表免登",
+			description =
+					"鉴权面：**方法级 @FrontNoAuth → security=[]**（匿名可访问）；"
+							+ "**company 属性须为正整数 Integer/Long**，否则真实 401。JWT 可选（有则计算互动状态）。无 body。"
+							+ "**page 缺省 1、pageSize 缺省 30（int 绑定，非数字 → 真实 400 标准 ApiResult「参数类型错误」）**；"
+							+ "topics 为 List<Long> 绑定（非数字同样真实 400）。"
+							+ "**sort 只接受 \"likes desc\" / \"created desc\"**，其它非空值 → 嵌入 422「排序不合法」；"
+							+ "排序恒以 p_order 升序开头、mobile 升序结尾。"
+							+ "**content 关键词**：标题/正文 LIKE 或命中同名话题的笔记（%/_/\\\\ 已转义）。"
+							+ "**source 非数字 → 原样 SQL 比较**；user_id 非数字 → 0。"
+							+ "**user_id>0 时按作者过滤**；**且 searchType=like|favorite 时改为按其点赞/收藏的笔记过滤（不限作者）**，"
+							+ "此时 topics 过滤不生效。"
+							+ "**is_draft 仅在访客即作者本人时生效**，否则强制 status=1 + enabled=1 + is_draft=0；"
+							+ "无 user_id 时同样只取已发布上架笔记。"
+							+ "**成功为标准 ApiResult，data 双形态**：本页无记录 → **空数组 []**；否则 {list,total_count}。"
+							+ "**行只 select 13 列**（其余列为 null），列表不展开 topics/goods（badges 仍展开），"
+							+ "**空 userInfo 转 []**。"
+							+ "副作用：无（只读 SELECT/Redis + 会员资料）。",
+			operationId = "h5app.wxapp.ugc.post.list",
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "page", required = false,
+						description = "页码（**int 绑定**，缺省 1；非数字 → 真实 400）",
+						example = "1", schema = @Schema(type = "integer", format = "int32", defaultValue = "1")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "pageSize", required = false,
+						description = "每页条数（**int 绑定**，缺省 30；非数字 → 真实 400）",
+						example = "30", schema = @Schema(type = "integer", format = "int32", defaultValue = "30")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "source", required = false,
+						description = "来源过滤（数字精确匹配；**非数字原样 SQL 比较**）",
+						example = "1", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "content", required = false,
+						description = "关键词（标题/正文 LIKE 或同名话题命中；已转义 %/_/\\\\）",
+						example = "穿搭", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "topics", required = false,
+						description = "话题 ID 列表（**List<Long> 绑定**，可重复传；非数字 → 真实 400；"
+								+ "**searchType 覆盖作者时不生效**）",
+						example = "3", array = @io.swagger.v3.oas.annotations.media.ArraySchema(
+								schema = @Schema(type = "integer", format = "int64"))),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "user_id", required = false,
+						description = "作者/主页会员 ID（非数字 → 0；>0 时按作者过滤，配合 searchType 可改为点赞/收藏列表）",
+						example = "102", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "is_draft", required = false,
+						description = "草稿过滤（**仅访客即作者本人时生效**；非数字忽略）",
+						example = "0", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "searchType", required = false,
+						description = "搜索类型（**like|favorite 且 user_id>0 时**按其点赞/收藏的笔记过滤，不限作者）",
+						example = "favorite", schema = @Schema(type = "string", allowableValues = {"like", "favorite"})),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "sort", required = false,
+						description = "排序（**只接受 likes desc / created desc**；其它非空值 → 嵌入 422「排序不合法」）",
+						example = "created desc",
+						schema = @Schema(type = "string", allowableValues = {"likes desc", "created desc"}))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult，data={list,total_count} 或空数组 []。"
+								+ "失败同 200：{data:{message:\"排序不合法\",status_code:422}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									WsugcFrontPostListSuccessEnvelopeDoc.class,
+									WsugcFrontPostListBizFailEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "一行（未 select 的列为 null，节选）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"list\":[{"
+															+ "\"post_id\":8001,\"user_id\":102,\"title\":\"示例笔记\","
+															+ "\"cover\":\"https://cdn.example.com/cover.jpg\",\"status\":1,"
+															+ "\"status_text\":\"审核通过\",\"created\":1765123200,"
+															+ "\"created_text\":\"2026-12-07 20:00:00\",\"likes\":5,"
+															+ "\"content\":null,\"images\":null,\"userInfo\":[],"
+															+ "\"user_id_auth\":0,\"like_status\":0,\"favorite_status\":0,"
+															+ "\"follow_status\":0,\"favorite_nums\":2}],"
+															+ "\"total_count\":1}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "本页无记录（**data 为空数组**）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[]}"),
+									@ExampleObject(
+											name = "fail-sort",
+											summary = "sort 非法（嵌入 422）",
+											value = "{\"data\":{\"message\":\"排序不合法\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "400",
+				description =
+						"真实 HTTP 400（**标准 ApiResult，非 Dingo**）：page/pageSize/topics 为数值绑定，"
+								+ "传非数字 → {code:400,msg:\"参数类型错误: {参数名}\"}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcFrontParamTypeMismatch400EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "type-mismatch",
+												value = "{\"code\":400,\"msg\":\"参数类型错误: page\"}"))),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：company 属性缺失或非正整数 → "
+								+ "Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcFrontUnauthorized401EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "no-company",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@SecurityRequirements
 	@FrontNoAuth
 	@GetMapping(value = "/wxapp/ugc/post/list", name = "笔记列表免登")
 	public ResponseEntity<ApiResult<Object>> getPostList(
-			HttpServletRequest request,
+			@Parameter(hidden = true) HttpServletRequest request,
 			@RequestParam(value = "page", defaultValue = "1") int page,
 			@RequestParam(value = "pageSize", defaultValue = "30") int pageSize,
 			@RequestParam(value = "source", required = false) String source,

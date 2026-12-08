@@ -287,6 +287,58 @@ class WsugcFrontPostCreateSpecTest {
 		assertTrue(plOp.path("description").asText().contains("company 也参与校验"));
 		assertTrue(plOp.path("description").asText().contains("回写 post.likes"));
 		assertFalse(plOp.toString().contains("additionalProp"));
+
+		// 同控制器的笔记列表免登（2061）：int 绑定真实 400 + sort 白名单 422
+		JsonNode psOp = root.path("paths").path("/api/v1/h5app/wxapp/ugc/post/list").path("get");
+		assertFalse(psOp.isMissingNode(), "笔记列表 GET operation 应存在");
+		assertEquals("h5app.wxapp.ugc.post.list", psOp.path("operationId").asText());
+		assertEquals("笔记列表免登", psOp.path("summary").asText());
+		assertEquals(0, psOp.path("security").size(), "方法级 @FrontNoAuth → security=[]");
+		assertTrue(psOp.path("requestBody").isMissingNode());
+
+		Set<String> psQuery = new LinkedHashSet<>();
+		for (JsonNode p : psOp.path("parameters")) {
+			assertEquals("query", p.path("in").asText());
+			assertFalse(p.path("required").asBoolean());
+			psQuery.add(p.path("name").asText());
+			switch (p.path("name").asText()) {
+				case "page" -> assertEquals("integer", p.path("schema").path("type").asText());
+				case "pageSize" -> assertEquals("30", p.path("schema").path("default").asText());
+				case "topics" -> assertEquals("array", p.path("schema").path("type").asText());
+				case "sort" -> assertEquals(2, p.path("schema").path("enum").size());
+				case "searchType" -> assertEquals(2, p.path("schema").path("enum").size());
+				default -> { }
+			}
+		}
+		assertEquals(
+				Set.of("page", "pageSize", "source", "content", "topics", "user_id", "is_draft",
+						"searchType", "sort"),
+				psQuery);
+
+		JsonNode psData = schemas.path("WsugcFrontPostListSuccessEnvelope").path("properties").path("data");
+		assertEquals(2, psData.path("oneOf").size(), "分页对象 或 空数组");
+		assertEquals(
+				Set.of("list", "total_count"),
+				fieldNames(schemas.path("WsugcFrontPostListData").path("properties")));
+		assertEquals(
+				"#/components/schemas/WsugcFrontPostDetailInfo",
+				schemas.path("WsugcFrontPostListData").path("properties")
+						.path("list").path("items").path("$ref").asText(),
+				"复用详情行 schema");
+		assertEquals(
+				"排序不合法",
+				schemas.path("WsugcFrontPostListBizFailData").path("properties")
+						.path("message").path("example").asText());
+
+		JsonNode psOk = psOp.path("responses").path("200").path("content").path("application/json");
+		assertEquals(2, psOk.path("schema").path("oneOf").size());
+		assertEquals(3, psOk.path("examples").size());
+		assertFalse(psOp.path("responses").path("400").isMissingNode(), "int 绑定有真实 400");
+		assertTrue(psOp.path("responses").path("422").isMissingNode(), "sort 非法为嵌入 422");
+		assertFalse(psOp.path("responses").path("401").isMissingNode());
+		assertFalse(psOp.path("responses").path("500").isMissingNode());
+		assertTrue(psOp.path("description").asText().contains("只 select 13 列"));
+		assertFalse(psOp.toString().contains("additionalProp"));
 	}
 
 	private static Set<String> fieldNames(JsonNode properties) {
