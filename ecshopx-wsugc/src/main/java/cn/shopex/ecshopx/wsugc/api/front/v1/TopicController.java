@@ -25,9 +25,23 @@ import cn.shopex.ecshopx.common.exception.UnauthorizedException;
 import cn.shopex.ecshopx.common.web.FlexibleBody;
 import cn.shopex.ecshopx.common.web.H5FrontAuthAttributes;
 import cn.shopex.ecshopx.members.service.h5.H5BearerJwtClaimsService;
+import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontDisabled403EnvelopeDoc;
+import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontTopicCreateBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontTopicCreateBodyDoc;
+import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontTopicCreateSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontUnauthorized401EnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.service.topic.FrontUgcTopicCreateService;
 import cn.shopex.ecshopx.wsugc.service.topic.FrontUgcTopicListService;
 import cn.shopex.ecshopx.wsugc.service.topic.TopicDetailService;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -70,11 +84,135 @@ public class TopicController {
 		this.environment = environment;
 	}
 
+	@Tag(name = "H5-UGC话题", description = "H5/wxapp 话题的创建、列表与详情")
+	@Operation(
+			summary = "创建话题",
+			description =
+					"鉴权面 front：**方法级 @FrontAuth（分组默认 FrontToken）**；方法内再验 Bearer JWT"
+							+ "（失败 → 真实 401；claims.disabled → 真实 403）。"
+							+ "**合并规则按 Content-Type 分支**：JSON 下 body 覆盖同名 query/form；非 JSON 只用 body；"
+							+ "**只提取 topic_id/topic_name/user_id/company_id 四键**。"
+							+ "会员 ID 取 claims（≤0 → 嵌入 422「只有会员才可以创建话题」；local 下可 body user_id 兜底）；"
+							+ "**写库 company_id 取 claims，缺省 1**；mobile 取 claims.mobile（缺失写 \"0\"，但不返回）。"
+							+ "**topic_name 必填**（trim 后空白 → 422「话题名称不能为空」）；"
+							+ "**同名判定按入参 company_id 范围计数**：入参 company_id 缺失/null/空白/非数字 → "
+							+ "**查重条件为 company_id IS NULL**（与写库公司无关）→ 命中则 422「同名话题已存在」；"
+							+ "**topic_id 虽被提取但服务侧不读取**（只新建）。"
+							+ "话题名送微信文本安全检测：pass→status 1、risky→4、其它（关闭检测/token 失败/异常）→0。"
+							+ "**成功为标准 ApiResult，data 恒 17 键**（键按字母序）：**不含 mobile**，"
+							+ "**operator_id 恒 null**（DB 仍写 0），ai/manual_verify_time 与两个 refuse_reason 恒 null，"
+							+ "is_top/p_order 恒 0、source/enabled 恒 1，user_id 输出 int，message 三态。"
+							+ "**副作用**：INSERT wsugc_topic；调用微信内容安全接口。",
+			operationId = "h5app.wxapp.ugc.topic.create",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "话题入参（topic_name 必填；topic_id 提取但不使用；company_id 仅决定查重范围）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = WsugcFrontTopicCreateBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "topic-create",
+															value = "{\"topic_name\":\"夏日穿搭\",\"company_id\":38}"))),
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "topic_name", required = false,
+						description = "话题名称（**JSON 请求下被 body 覆盖**；必填语义）",
+						example = "夏日穿搭", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "topic_id", required = false,
+						description = "话题 ID（**被提取但服务侧不读取**）",
+						example = "0", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "user_id", required = false,
+						description = "会员 ID（**仅 local profile 且 claims 无有效 user_id 时生效**）",
+						example = "102", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "company_id", required = false,
+						description = "公司 ID（**只决定同名校验范围，不改变写库公司**；缺失/非数字 → 查 company_id IS NULL）",
+						example = "38", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult，data 恒 17 键（含 message）。"
+								+ "业务失败同 200：{data:{message,status_code:422}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									WsugcFrontTopicCreateSuccessEnvelopeDoc.class,
+									WsugcFrontTopicCreateBizFailEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "检测通过（operator_id 与审核时间恒 null）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{"
+															+ "\"ai_refuse_reason\":null,\"ai_verify_time\":null,"
+															+ "\"company_id\":38,\"created\":1765123200,\"enabled\":1,"
+															+ "\"is_top\":0,\"manual_refuse_reason\":null,"
+															+ "\"manual_verify_time\":null,\"message\":\"创建成功\","
+															+ "\"operator_id\":null,\"p_order\":0,\"source\":1,"
+															+ "\"status\":1,\"topic_id\":7,\"topic_name\":\"夏日穿搭\","
+															+ "\"updated\":1765123200,\"user_id\":102}}"),
+									@ExampleObject(
+											name = "success-review",
+											summary = "待人工审核（status=0，检测关闭或失败）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"topic_id\":8,"
+															+ "\"status\":0,\"message\":\"话题已提交，人工审核中\"}}"),
+									@ExampleObject(
+											name = "fail-name",
+											summary = "topic_name 缺失（嵌入 422）",
+											value = "{\"data\":{\"message\":\"话题名称不能为空\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-duplicate",
+											summary = "同公司同名（嵌入 422）",
+											value = "{\"data\":{\"message\":\"同名话题已存在\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：Bearer JWT 缺失/非法 → "
+								+ "Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcFrontUnauthorized401EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403：claims.disabled 为真 → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@FrontAuth
 	@PostMapping(value = "/wxapp/ugc/topic/create", name = "创建话题")
 	public ResponseEntity<ApiResult<Map<String, Object>>> createTopic(
-			HttpServletRequest request,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Map<String, Object> claims = h5BearerJwtClaimsService.verifyAndExtractClaims(request)
 				.orElseThrow(() -> new UnauthorizedException("无权访问该API,非法访问！"));
 		if (isAccountDisabled(claims.get("disabled"))) {
