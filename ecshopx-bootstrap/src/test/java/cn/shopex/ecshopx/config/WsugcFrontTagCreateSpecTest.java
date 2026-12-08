@@ -129,6 +129,36 @@ class WsugcFrontTagCreateSpecTest {
 		assertFalse(op.path("responses").path("500").isMissingNode());
 		assertTrue(op.path("description").asText().contains("全表计数（不带 company_id）"));
 		assertFalse(op.toString().contains("additionalProp"), "operation 不得含占位键");
+
+		// 同控制器的标签详情（2065）：security=[]，tag_info 可为 null
+		JsonNode tdOp = root.path("paths").path("/api/v1/h5app/wxapp/ugc/tag/detail").path("get");
+		assertFalse(tdOp.isMissingNode(), "标签详情 GET operation 应存在");
+		assertEquals("h5app.wxapp.ugc.tag.detail", tdOp.path("operationId").asText());
+		assertEquals("标签详情", tdOp.path("summary").asText());
+		assertEquals(0, tdOp.path("security").size(), "方法级 @FrontNoAuth → security=[]");
+		assertTrue(tdOp.path("requestBody").isMissingNode());
+		assertEquals(1, tdOp.path("parameters").size());
+		assertEquals("tag_id", tdOp.path("parameters").get(0).path("name").asText());
+		assertTrue(tdOp.path("parameters").get(0).path("description").asText().contains("查 -1"));
+
+		assertEquals(
+				Set.of("tag_info"),
+				fieldNames(schemas.path("WsugcFrontTagDetailData").path("properties")));
+		JsonNode info = schemas.path("WsugcFrontTagDetailInfo").path("properties");
+		assertEquals(20, info.size(), "16 基础 + created_text/updated_text/status_text/userInfo");
+		assertTrue(info.path("updated_text").path("description").asText().contains("同值"));
+		assertTrue(info.path("manual_verify_time").path("description").asText().contains("文本"));
+		assertTrue(info.path("mobile").path("description").asText().contains("被移除"));
+		assertTrue(info.path("ai_verify_time").path("description").asText().contains("字符串"));
+
+		JsonNode tdOk = tdOp.path("responses").path("200").path("content").path("application/json");
+		assertTrue(tdOk.path("schema").path("$ref").asText().endsWith("WsugcFrontTagDetailSuccessEnvelope"));
+		assertEquals(2, tdOk.path("examples").size());
+		assertFalse(tdOp.path("responses").path("401").isMissingNode(), "company 缺失为真实 401");
+		assertTrue(tdOp.path("responses").path("403").isMissingNode(), "免登不校验禁用");
+		assertFalse(tdOp.path("responses").path("500").isMissingNode());
+		assertTrue(tdOp.path("description").asText().contains("非数字 → 查 tag_id=-1"));
+		assertFalse(tdOp.toString().contains("additionalProp"));
 	}
 
 	private static Set<String> fieldNames(JsonNode properties) {

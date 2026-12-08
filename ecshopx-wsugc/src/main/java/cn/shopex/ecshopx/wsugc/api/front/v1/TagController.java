@@ -30,6 +30,7 @@ import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontServerErrorEnvelopeDoc
 import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontTagCreateBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontTagCreateBodyDoc;
 import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontTagCreateSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontTagDetailSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontUnauthorized401EnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.service.tag.FrontUgcTagCreateService;
 import cn.shopex.ecshopx.wsugc.service.tag.FrontUgcTagListService;
@@ -42,6 +43,7 @@ import io.swagger.v3.oas.annotations.media.ExampleObject;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.security.SecurityRequirements;
 import io.swagger.v3.oas.annotations.tags.Tag;
 
 import java.util.LinkedHashMap;
@@ -320,10 +322,81 @@ public class TagController {
 		}
 	}
 
+	@Operation(
+			summary = "标签详情",
+			description =
+					"鉴权面：**方法级 @FrontNoAuth → security=[]**（匿名可访问）；"
+							+ "**company 属性须为正整数 Integer/Long**，否则真实 401。无 body。"
+							+ "**tag_id 解析**：缺省/空白 → 查 tag_id IS NULL；数字 → 精确；**非数字 → 查 tag_id=-1**（通常查无）。"
+							+ "**成功为标准 ApiResult，data 恒 1 键 tag_info**：查无 → **null**；命中 → 16 基础键 + 派生（键按字母序）。"
+							+ "派生：created>0 追加 **created_text 与 updated_text（同值）**；"
+							+ "**manual_verify_time>0 被替换为 yyyy-MM-dd HH:mm:ss 文本**；status_text；"
+							+ "user_id≠0 追加 userInfo（H5 白名单，**不含 mobile**）；"
+							+ "**user_id 为 0/null 时移除 mobile 键**；"
+							+ "**ai_verify_time：null 保持 null、0 → 字符串 \"0\"、其它数值**。"
+							+ "副作用：无（只读 SELECT + 会员资料）。",
+			operationId = "h5app.wxapp.ugc.tag.detail",
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "tag_id", required = false,
+						description = "标签 ID（缺省/空白 → 查 IS NULL；非数字 → 查 -1；查无 → tag_info=null）",
+						example = "5", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description = "HTTP 200。成功：标准 ApiResult，data.tag_info 为详情对象或 null。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcFrontTagDetailSuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "命中（节选派生键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"tag_info\":{"
+															+ "\"tag_id\":5,\"tag_name\":\"穿搭\",\"user_id\":102,"
+															+ "\"company_id\":38,\"status\":1,\"status_text\":\"审核通过\","
+															+ "\"created\":1765123200,\"created_text\":\"2026-12-07 20:00:00\","
+															+ "\"updated_text\":\"2026-12-07 20:00:00\","
+															+ "\"ai_verify_time\":\"0\",\"manual_verify_time\":0,"
+															+ "\"mobile\":\"13800000000\","
+															+ "\"userInfo\":{\"nickname\":\"张三\",\"user_id\":102}}}}"),
+									@ExampleObject(
+											name = "success-null",
+											summary = "查无（tag_info=null）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"tag_info\":null}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：company 属性缺失或非正整数 → "
+								+ "Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcFrontUnauthorized401EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "no-company",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@SecurityRequirements
 	@FrontNoAuth
 	@GetMapping(value = "/wxapp/ugc/tag/detail", name = "标签详情")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getTagDetail(
-			HttpServletRequest request,
+			@Parameter(hidden = true) HttpServletRequest request,
 			@RequestParam(value = "tag_id", required = false) String tagId) {
 		Object cidAttr = request.getAttribute(H5FrontAuthAttributes.H5_COMPANY_ID);
 		long companyId;
