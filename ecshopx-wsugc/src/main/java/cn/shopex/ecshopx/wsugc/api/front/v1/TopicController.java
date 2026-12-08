@@ -26,11 +26,13 @@ import cn.shopex.ecshopx.common.web.FlexibleBody;
 import cn.shopex.ecshopx.common.web.H5FrontAuthAttributes;
 import cn.shopex.ecshopx.members.service.h5.H5BearerJwtClaimsService;
 import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontDisabled403EnvelopeDoc;
+import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontParamTypeMismatch400EnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontTopicCreateBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontTopicCreateBodyDoc;
 import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontTopicCreateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontTopicDetailSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontTopicListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontUnauthorized401EnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.service.topic.FrontUgcTopicCreateService;
 import cn.shopex.ecshopx.wsugc.service.topic.FrontUgcTopicListService;
@@ -462,10 +464,129 @@ public class TopicController {
 		}
 	}
 
+	@Operation(
+			summary = "话题列表",
+			description =
+					"鉴权面：**方法级 @FrontNoAuth → security=[]**（匿名可访问）；"
+							+ "**company 属性须为正整数 Integer/Long**，否则真实 401。无 body。"
+							+ "**查询恒限定 enabled=1 且 status=1**。"
+							+ "**topic_name 过滤双通道**：先查 zh-CN 多语言表的 **包含匹配**（%name%），"
+							+ "命中则改为 **topic_id IN (...)**；未命中才回落主表 **前缀 LIKE**（name%）。"
+							+ "空白/空串视为未传；反斜杠、百分号、下划线被转义。"
+							+ "**sort 格式「字段 方向」**（单空格分隔，方向大小写不敏感）；"
+							+ "字段白名单 12 个：p_order/created/updated/topic_id/user_id/status/source/is_top/"
+							+ "enabled/operator_id/company_id/topic_name；**非白名单或格式不符一律静默回落默认**"
+							+ "（p_order 升序 + created 降序），**不报错**；除 p_order 外都追加 p_order 升序作次级排序。"
+							+ "**pageSize>0 才分页**（Page 关闭 count 查询，total_count 由独立 selectCount 得出）；"
+							+ "**pageSize≤0 → 不分页，返回全部命中行**；page≤0 被 MyBatis-Plus 归一为第 1 页。"
+							+ "**total_count=0 → data 直接为空数组 []**；否则 {list,total_count}（键按字母序）。"
+							+ "行 = toH5TopicListRowMap：**只输出 8 基础键**"
+							+ "（topic_id/topic_name/user_id/p_order/created/source/status/manual_verify_time），"
+							+ "**company_id 返回前被移除**，**无 mobile/enabled/is_top/updated/ai_verify_time/拒绝原因**。"
+							+ "派生：created>0 追加 created_text（**无 updated_text**）；"
+							+ "manual_verify_time>0 转十进制秒字符串；status_text 恒「审核通过」；"
+							+ "user_id≠0 追加 userInfo（会员资料为空时透传微信用户全字段）；"
+							+ "zh-CN 切片覆盖 topic_name 并追加 topic_name_lang。"
+							+ "**传 topic_name 时每行追加 rank**（展示名 trim 后与入参相等 → -1，否则 topic_id），"
+							+ "并按 rank、topic_id 升序**覆盖 SQL 排序**。"
+							+ "副作用：无（只读 SELECT + 多语言表 + 会员资料）。",
+			operationId = "h5app.wxapp.ugc.topic.list",
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "page", required = false,
+						description = "页码（**int 绑定**，缺省 1；≤0 归一为第 1 页；非数字 → 真实 400）",
+						example = "1", schema = @Schema(type = "integer", format = "int32", defaultValue = "1")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "pageSize", required = false,
+						description = "每页条数（**int 绑定**，缺省 30；**≤0 → 不分页返回全部命中行**；非数字 → 真实 400）",
+						example = "30", schema = @Schema(type = "integer", format = "int32", defaultValue = "30")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "topic_name", required = false,
+						description = "话题名过滤（**多语言表包含匹配优先，命中则 topic_id IN；否则主表前缀 LIKE**；"
+								+ "空白视为未传；**非空时每行追加 rank 并改为 rank/topic_id 排序**）",
+						example = "夏日", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "sort", required = false,
+						description = "排序「字段 方向」（如 `created desc`）；字段须属 12 项白名单，方向 asc/desc；"
+								+ "**非法值静默回落 p_order asc + created desc，不报错**",
+						example = "created desc", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult；data 为 {list,total_count} 或**空数组 []**（命中 0）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcFrontTopicListSuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "未传 topic_name（8 基础键 + 派生；无 company_id/mobile）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"list\":[{"
+															+ "\"topic_id\":7,\"topic_name\":\"夏日穿搭\",\"user_id\":102,"
+															+ "\"p_order\":0,\"created\":1765123200,"
+															+ "\"created_text\":\"2026-12-07 20:00:00\","
+															+ "\"source\":1,\"status\":1,\"status_text\":\"审核通过\","
+															+ "\"manual_verify_time\":\"1765123200\","
+															+ "\"topic_name_lang\":{\"zh-CN\":\"夏日穿搭\"},"
+															+ "\"userInfo\":{\"nickname\":\"张三\",\"user_id\":102}}],"
+															+ "\"total_count\":12}}"),
+									@ExampleObject(
+											name = "success-with-name",
+											summary = "传 topic_name（每行含 rank；完全同名排最前）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"list\":["
+															+ "{\"topic_id\":7,\"topic_name\":\"夏日穿搭\",\"rank\":-1,"
+															+ "\"user_id\":0,\"status_text\":\"审核通过\"},"
+															+ "{\"topic_id\":9,\"topic_name\":\"夏日穿搭春季\",\"rank\":9}],"
+															+ "\"total_count\":2}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "命中 0（data 为空数组）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[]}")
+								})),
+		@ApiResponse(
+				responseCode = "400",
+				description =
+						"真实 HTTP 400（**标准 ApiResult，非 Dingo**）：page/pageSize 为 int 绑定，"
+								+ "传非数字 → {code:400,msg:\"参数类型错误: {参数名}\"}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcFrontParamTypeMismatch400EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "type-mismatch",
+												value = "{\"code\":400,\"msg\":\"参数类型错误: pageSize\"}"))),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：company 属性缺失或非正整数 → "
+								+ "Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcFrontUnauthorized401EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "no-company",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@SecurityRequirements
 	@FrontNoAuth
 	@GetMapping(value = "/wxapp/ugc/topic/list", name = "话题列表")
 	public ResponseEntity<ApiResult<Object>> getTopicList(
-			HttpServletRequest request,
+			@Parameter(hidden = true) HttpServletRequest request,
 			@RequestParam(value = "page", defaultValue = "1") int page,
 			@RequestParam(value = "pageSize", defaultValue = "30") int pageSize,
 			@RequestParam(value = "topic_name", required = false) String topicName,

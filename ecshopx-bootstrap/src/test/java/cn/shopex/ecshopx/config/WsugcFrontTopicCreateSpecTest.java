@@ -169,6 +169,63 @@ class WsugcFrontTopicCreateSpecTest {
 		assertTrue(tdOp.path("description").asText().contains("硬编码 zh-CN"));
 		assertTrue(tdOp.path("description").asText().contains("不按 enabled 过滤"));
 		assertFalse(tdOp.toString().contains("additionalProp"));
+
+		// 同控制器的话题列表（2069）：8 基础键、company_id 被移除、多语言包含匹配优先
+		JsonNode tlOp = root.path("paths").path("/api/v1/h5app/wxapp/ugc/topic/list").path("get");
+		assertFalse(tlOp.isMissingNode(), "话题列表 GET operation 应存在");
+		assertEquals("h5app.wxapp.ugc.topic.list", tlOp.path("operationId").asText());
+		assertEquals("话题列表", tlOp.path("summary").asText());
+		assertEquals(0, tlOp.path("security").size(), "方法级 @FrontNoAuth → security=[]");
+		assertTrue(tlOp.path("requestBody").isMissingNode());
+
+		Set<String> tlQuery = new LinkedHashSet<>();
+		for (JsonNode p : tlOp.path("parameters")) {
+			assertEquals("query", p.path("in").asText());
+			assertFalse(p.path("required").asBoolean());
+			tlQuery.add(p.path("name").asText());
+			switch (p.path("name").asText()) {
+				case "page" -> assertEquals("1", p.path("schema").path("default").asText());
+				case "pageSize" -> {
+					assertEquals("integer", p.path("schema").path("type").asText());
+					assertEquals("30", p.path("schema").path("default").asText());
+				}
+				case "topic_name" -> assertTrue(p.path("description").asText().contains("topic_id IN"));
+				case "sort" -> assertTrue(p.path("description").asText().contains("静默回落"));
+				default -> { }
+			}
+		}
+		assertEquals(Set.of("page", "pageSize", "topic_name", "sort"), tlQuery);
+
+		JsonNode tlData =
+				schemas.path("WsugcFrontTopicListSuccessEnvelope").path("properties").path("data");
+		assertEquals(2, tlData.path("oneOf").size(), "分页对象 或 空数组");
+		assertEquals(
+				Set.of("list", "total_count"),
+				fieldNames(schemas.path("WsugcFrontTopicListData").path("properties")));
+		assertEquals(
+				"#/components/schemas/WsugcFrontTopicListRow",
+				schemas.path("WsugcFrontTopicListData").path("properties")
+						.path("list").path("items").path("$ref").asText());
+		JsonNode row = schemas.path("WsugcFrontTopicListRow").path("properties");
+		assertEquals(13, row.size(), "8 基础 + created_text/status_text/userInfo/topic_name_lang/rank");
+		assertFalse(row.has("company_id"), "列表行返回前移除 company_id");
+		assertFalse(row.has("mobile"), "列表行不含 mobile");
+		assertFalse(row.has("is_top") || row.has("enabled") || row.has("ai_verify_time"));
+		assertTrue(row.has("topic_name_lang"));
+		assertTrue(row.path("rank").path("description").asText().contains("仅传 topic_name"));
+		assertTrue(row.path("manual_verify_time").path("description").asText().contains("十进制秒字符串"));
+
+		JsonNode tlOk = tlOp.path("responses").path("200").path("content").path("application/json");
+		assertTrue(tlOk.path("schema").path("$ref").asText().endsWith("WsugcFrontTopicListSuccessEnvelope"));
+		assertEquals(3, tlOk.path("examples").size());
+		assertFalse(tlOp.path("responses").path("400").isMissingNode(), "int 绑定有真实 400");
+		assertFalse(tlOp.path("responses").path("401").isMissingNode());
+		assertTrue(tlOp.path("responses").path("403").isMissingNode(), "免登不校验禁用");
+		assertTrue(tlOp.path("responses").path("422").isMissingNode(), "sort 非法静默回落，无 422");
+		assertFalse(tlOp.path("responses").path("500").isMissingNode());
+		assertTrue(tlOp.path("description").asText().contains("enabled=1 且 status=1"));
+		assertTrue(tlOp.path("description").asText().contains("company_id 返回前被移除"));
+		assertFalse(tlOp.toString().contains("additionalProp"));
 	}
 
 	private static Set<String> fieldNames(JsonNode properties) {
