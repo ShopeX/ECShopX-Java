@@ -185,6 +185,41 @@ class ShuyunOfflineBenefitBatchSendSpecTest {
 		assertTrue(crOp.path("description").asText().contains("benefitId = 本地 card_id"));
 		assertTrue(crOp.path("description").asText().contains("幂等 upsert"));
 		assertFalse(crOp.toString().contains("additionalProp"));
+
+		// 同控制器的单笔发放（2077）：同步发放，code 10000/10001/50001 均 HTTP 200
+		JsonNode ssOp =
+				root.path("paths").path("/api/v1/shuyun/open-platform/callback/offline-benefit/single-send").path("post");
+		assertFalse(ssOp.isMissingNode(), "单笔发放回调 POST operation 应存在");
+		assertEquals("数云线下权益单笔发放回调", ssOp.path("summary").asText());
+		assertEquals(5, ssOp.path("parameters").size());
+
+		JsonNode ssBody = schemas.path("ShuyunOfflineBenefitSingleSendBody").path("properties");
+		assertEquals(
+				Set.of("appId", "platCode", "limitShops", "requestId", "benefitId", "customerId", "sendRemark"),
+				fieldNames(ssBody));
+		assertFalse(ssBody.has("customerList"), "单笔用标量 customerId");
+		assertTrue(ssBody.path("customerId").path("description").asText().contains("标量"));
+
+		JsonNode ssSuccess = schemas.path("ShuyunOfflineBenefitSingleSendSuccessEnvelope").path("properties");
+		assertEquals(Set.of("code", "message", "data"), fieldNames(ssSuccess));
+		assertEquals(3, ssSuccess.path("code").path("enum").size(), "10000/10001/50001");
+		assertEquals(
+				Set.of("batchId", "benefitCode"),
+				fieldNames(schemas.path("ShuyunOfflineBenefitSingleSendData").path("properties")));
+		JsonNode ssOk = ssOp.path("responses").path("200").path("content").path("application/json");
+		assertEquals(3, ssOk.path("examples").size());
+
+		JsonNode ssBiz = schemas.path("ShuyunOfflineBenefitSingleSendBizFailEnvelope").path("properties");
+		assertEquals(4, ssBiz.path("message").path("enum").size());
+		assertEquals(
+				Set.of("batchId", "benefitCode"),
+				fieldNames(schemas.path("ShuyunOfflineBenefitSingleSendBizFailData").path("properties")));
+		assertFalse(ssOp.path("responses").path("400").isMissingNode());
+		assertFalse(ssOp.path("responses").path("403").isMissingNode());
+		assertFalse(ssOp.path("responses").path("422").isMissingNode());
+		assertTrue(ssOp.path("description").asText().contains("发放同步执行"));
+		assertTrue(ssOp.path("description").asText().contains("50001（发券失败也返回 200）"));
+		assertFalse(ssOp.toString().contains("additionalProp"));
 	}
 
 	private static Set<String> fieldNames(JsonNode properties) {
