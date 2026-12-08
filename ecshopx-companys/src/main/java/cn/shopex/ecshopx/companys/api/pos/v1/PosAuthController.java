@@ -23,8 +23,10 @@ import cn.shopex.ecshopx.common.core.domain.ApiResult;
 import cn.shopex.ecshopx.common.exception.UnauthorizedException;
 import cn.shopex.ecshopx.common.web.FlexibleBody;
 import cn.shopex.ecshopx.companys.api.pos.v1.doc.CompanysPosEmptyBody422EnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.pos.v1.doc.CompanysPosFilter401EnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.pos.v1.doc.CompanysPosLoginBodyDoc;
 import cn.shopex.ecshopx.companys.api.pos.v1.doc.CompanysPosLoginSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.pos.v1.doc.CompanysPosLogoutSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.pos.v1.doc.CompanysPosServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.pos.v1.doc.CompanysPosUnauthorized401EnvelopeDoc;
 import cn.shopex.ecshopx.companys.service.posauth.PosAuthMessages;
@@ -186,8 +188,78 @@ public class PosAuthController {
 		return ResponseEntity.ok(ApiResult.ok(posAuthService.login(employeeNo, password)));
 	}
 
+	@Operation(
+			summary = "POS账号登出",
+			description =
+					"鉴权面：**POS JWT（Authorization: Bearer {token}，token_kind=pos）**，"
+							+ "由 PosJwtAuthenticationFilter 校验；本控制器在 `api.pos` 包，"
+							+ "**不属于 admin/front/openapi 分组**，仅出现在默认规格 `/v3/api-docs`，"
+							+ "故 security 用 header 参数表达（不套用分组 scheme）。无 body、无 query。"
+							+ "**过滤器先拦截**：路径白名单（POST /pos/auth/logout 在内）、黑名单、签名与 exp、"
+							+ "token_kind/iss、**会话仍有效**（账号存在且 status=enabled，"
+							+ "且 claims 的 status/distributor_id/role 与库一致）；"
+							+ "任一不过 → **过滤器自写 401 {data:{message,status_code:401}}（无 code 字段）**。"
+							+ "进入方法后再查 POS_JWT_USER_DATA 属性与 Bearer 前缀，缺失 → "
+							+ "**401 {data:{message:登录验证错误,code:401001,status_code:401}}**。"
+							+ "**成功为标准 ApiResult，data 恒 1 键 status=true（布尔）**。"
+							+ "**副作用**：当前 token 加入 POS JWT 黑名单（TTL 至 exp），此后同 token 一律 401。",
+			operationId = "pos.auth.logout",
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.HEADER, name = "Authorization",
+						required = true,
+						description = "POS JWT：`Bearer {token}`（前缀大小写不敏感；token 为登录返回的 POS 专用 JWT）",
+						example = "Bearer eyJhbGciOiJIUzI1NiJ9.eyJ0b2tlbl9raW5kIjoicG9zIn0.signature",
+						schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description = "HTTP 200。成功：标准 ApiResult，data.status 恒布尔 true。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysPosLogoutSuccessEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "success",
+												value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"))),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401，**两种信封**：过滤器拦截 → {data:{message,status_code}}（**无 code**）；"
+								+ "方法内属性/Bearer 缺失 → {data:{message,code:401001,status_code}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									CompanysPosFilter401EnvelopeDoc.class,
+									CompanysPosUnauthorized401EnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "filter-denied",
+											summary = "过滤器拦截（黑名单/过期/会话失效；无 code）",
+											value = "{\"data\":{\"message\":\"登录验证错误\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "missing-token",
+											summary = "方法内校验失败（含 code 401001）",
+											value = "{\"data\":{\"message\":\"登录验证错误\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysPosServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@PostMapping(value = "/logout", name = "POS账号登出")
-	public ResponseEntity<ApiResult<Map<String, Object>>> logout(HttpServletRequest request) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> logout(
+			@Parameter(hidden = true) HttpServletRequest request) {
 		if (request.getAttribute(PosJwtRequestAttributes.POS_JWT_USER_DATA) == null) {
 			throw new UnauthorizedException(PosAuthMessages.loginInvalid(messageSource));
 		}

@@ -137,6 +137,36 @@ class CompanysPosLoginSpecTest {
 					g.path("paths").path("/api/v1/pos/auth/login").isMissingNode(),
 					"api.pos 不属于 " + group + " 分组");
 		}
+
+		// 同控制器的 POS 登出（2071）：header 鉴权、data.status 布尔、401 双信封
+		JsonNode loOp = root.path("paths").path("/api/v1/pos/auth/logout").path("post");
+		assertFalse(loOp.isMissingNode(), "POS 登出 POST operation 应存在");
+		assertEquals("pos.auth.logout", loOp.path("operationId").asText());
+		assertEquals("POS账号登出", loOp.path("summary").asText());
+		assertTrue(loOp.path("requestBody").isMissingNode(), "登出无请求体");
+		assertEquals(1, loOp.path("parameters").size());
+		JsonNode authParam = loOp.path("parameters").get(0);
+		assertEquals("Authorization", authParam.path("name").asText());
+		assertEquals("header", authParam.path("in").asText());
+		assertTrue(authParam.path("required").asBoolean());
+
+		JsonNode loData = schemas.path("CompanysPosLogoutData").path("properties");
+		assertEquals(Set.of("status"), fieldNames(loData));
+		assertEquals("boolean", loData.path("status").path("type").asText());
+		assertEquals(
+				Set.of("message", "status_code"),
+				fieldNames(schemas.path("CompanysPosFilter401Data").path("properties")),
+				"过滤器 401 无 code 字段");
+
+		JsonNode loOk = loOp.path("responses").path("200").path("content").path("application/json");
+		assertTrue(loOk.path("schema").path("$ref").asText().endsWith("CompanysPosLogoutSuccessEnvelope"));
+		JsonNode lo401 = loOp.path("responses").path("401").path("content").path("application/json");
+		assertEquals(2, lo401.path("schema").path("oneOf").size(), "过滤器信封 与 处理器信封");
+		assertEquals(2, lo401.path("examples").size());
+		assertFalse(loOp.path("responses").path("500").isMissingNode());
+		assertTrue(loOp.path("description").asText().contains("加入 POS JWT 黑名单"));
+		assertTrue(loOp.path("description").asText().contains("会话仍有效"));
+		assertFalse(loOp.toString().contains("additionalProp"));
 	}
 
 	private static Set<String> fieldNames(JsonNode properties) {
