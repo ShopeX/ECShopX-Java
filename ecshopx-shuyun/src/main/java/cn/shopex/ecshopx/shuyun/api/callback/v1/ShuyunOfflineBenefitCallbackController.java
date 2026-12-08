@@ -20,7 +20,19 @@ import cn.shopex.ecshopx.shuyun.auth.InboundPrepareResult;
 import cn.shopex.ecshopx.shuyun.auth.InboundSignedCallbackPreparer;
 import cn.shopex.ecshopx.shuyun.auth.InboundSignedPrepareMode;
 import cn.shopex.ecshopx.shuyun.auth.PreparedInboundCallback;
+import cn.shopex.ecshopx.shuyun.api.callback.v1.doc.ShuyunOfflineBenefitBatchSendBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.shuyun.api.callback.v1.doc.ShuyunOfflineBenefitBatchSendBodyDoc;
+import cn.shopex.ecshopx.shuyun.api.callback.v1.doc.ShuyunOfflineBenefitBatchSendSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.shuyun.api.callback.v1.doc.ShuyunOfflineBenefitPrepareFailEnvelopeDoc;
 import cn.shopex.ecshopx.shuyun.service.openplatform.OfflineBenefitCallbackService;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -34,6 +46,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+@Tag(name = "数云-线下权益回调", description = "数云线下权益创建、单笔发放与批量发放回调（签名校验 + 幂等）")
 @RestController("shuyunOfflineBenefitCallbackV1")
 @RequestMapping("/api/v1")
 public class ShuyunOfflineBenefitCallbackController {
@@ -104,6 +117,128 @@ public class ShuyunOfflineBenefitCallbackController {
 		}
 	}
 
+	@Operation(
+			summary = "数云线下权益批量发放回调",
+			description =
+					"鉴权面：**第三方签名回调**（无 admin/front JWT 注解；`api.callback` 包不属任何 springdoc 分组，"
+							+ "仅出现在默认规格 `/v3/api-docs`）。MD5 签名 = "
+							+ "`md5(secret + 排序 query(去 sign) 与请求时间 KV + rawBody + secret)`，"
+							+ "secret 为平台级 callback-identity-secret，**raw body 默认参与签名**；"
+							+ "时间窗默认 ±300s，Redis 防重放 TTL 600s。"
+							+ "**双路径等价**：/api/v1/shuyun/... 与 /api/v1/third/shuyun/... 同一方法。"
+							+ "租户识别：query appId → body appId → platCode / limitShops[].platCode → "
+							+ "**benefitId 影子反查**（shuyun_offline_benefit；多条 → 403 AMBIGUOUS_BENEFIT_ID，"
+							+ "有 benefitId 但查无登记 → 403 OFFLINE_BENEFIT_NOT_REGISTERED）。"
+							+ "**资格校验在防重放之后**：auth_value、is_enabled=1、app_id/app_secret、access_token 均须非空"
+							+ "且 is_over_due≠1，否则 **403 SHUYUN_OFFLINE_BENEFIT_NOT_ELIGIBLE**。"
+							+ "业务：requestId 必填且为**幂等键**（同公司同 requestId 直接回放已有批次状态）；"
+							+ "benefitId 须已登记；**customerList 须为 1..1000 条数组，元素只能是字符串或数字且非空**。"
+							+ "**成功恒 HTTP 200 且 code=10000**，data.batchId **回显 requestId**；"
+							+ "message 随批次状态：pending/processing → 异步处理中提示，其它 → 发送成功。"
+							+ "业务参数错误 → **真实 HTTP 422**（code 422，data.batchId 空串）；"
+							+ "前置校验失败 → **真实 400/403，仅 {code,msg} 两键、无 data**。"
+							+ "**副作用**：事务内 INSERT 批次与逐条明细（明细初始 status=FAILURE），"
+							+ "随后**异步线程池执行发放**；写入 Redis 防重放键。",
+			operationId = "shuyun.open-platform.callback.offline-benefit.batch-send",
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "appId", required = false,
+						description = "数云应用 ID（租户识别第一优先级；缺失时用 body.appId / platCode / benefitId 反查）",
+						example = "sy-app-001", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "sign", required = false,
+						description = "签名（**优先于 SY-Request-Sign 头**；均缺失 → 403 INVALID_SIGN）",
+						example = "3f2a9c1d4e5b6a7c8d9e0f1a2b3c4d5e", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "callBackTime", required = false,
+						description = "legacy 请求时间（**SY-Request-Time 头优先**；秒或毫秒 epoch；缺失 → 403 REPLAY_OR_STALE）",
+						example = "1765123200", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.HEADER, name = "SY-Request-Sign", required = false,
+						description = "签名头（query sign 缺失时使用；Sy-Request-Sign 变体同样接受）",
+						example = "3f2a9c1d4e5b6a7c8d9e0f1a2b3c4d5e", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.HEADER, name = "SY-Request-Time", required = false,
+						description = "请求时间头（**优先于 callBackTime**；参与签名材料）",
+						example = "1765123200", schema = @Schema(type = "string"))
+			},
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "批量发放 JSON（requestId + benefitId + customerList；整个 raw body 参与验签）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = ShuyunOfflineBenefitBatchSendBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "batch-send",
+															value = "{\"appId\":\"sy-app-001\",\"requestId\":\"req-20261208-0001\","
+																	+ "\"benefitId\":\"88\",\"customerList\":[\"102\",\"103\"],"
+																	+ "\"sendRemark\":\"门店周年庆\"}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description = "HTTP 200：{code:10000, message, data:{batchId}}；batchId 回显 requestId。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = ShuyunOfflineBenefitBatchSendSuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "accepted",
+											summary = "已建批次，异步发放中",
+											value = "{\"code\":10000,\"message\":\"异步批量发放处理中，请稍后重试或依赖数云明细推送获取结果\","
+													+ "\"data\":{\"batchId\":\"req-20261208-0001\"}}"),
+									@ExampleObject(
+											name = "finished",
+											summary = "批次已完成（含同 requestId 幂等回放）",
+											value = "{\"code\":10000,\"message\":\"发送成功\","
+													+ "\"data\":{\"batchId\":\"req-20261208-0001\"}}")
+								})),
+		@ApiResponse(
+				responseCode = "400",
+				description = "真实 HTTP 400：body 不是 JSON 对象 → {code:400,msg:INVALID_JSON}（**无 data 键**）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = ShuyunOfflineBenefitPrepareFailEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "invalid-json",
+												value = "{\"code\":400,\"msg\":\"INVALID_JSON\"}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403：租户/签名/防重放/资格校验失败 → {code:403,msg:标识}（**无 data 键**）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = ShuyunOfflineBenefitPrepareFailEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "invalid-sign",
+											value = "{\"code\":403,\"msg\":\"INVALID_SIGN\"}"),
+									@ExampleObject(
+											name = "not-eligible",
+											value = "{\"code\":403,\"msg\":\"SHUYUN_OFFLINE_BENEFIT_NOT_ELIGIBLE\"}"),
+									@ExampleObject(
+											name = "not-registered",
+											value = "{\"code\":403,\"msg\":\"OFFLINE_BENEFIT_NOT_REGISTERED\"}")
+								})),
+		@ApiResponse(
+				responseCode = "422",
+				description =
+						"真实 HTTP 422：业务参数错误 → {code:422,message:异常文案,data:{batchId:\"\"}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = ShuyunOfflineBenefitBatchSendBizFailEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "empty-list",
+											value = "{\"code\":422,\"message\":\"customerList must not be empty\","
+													+ "\"data\":{\"batchId\":\"\"}}"),
+									@ExampleObject(
+											name = "benefit-not-found",
+											value = "{\"code\":422,\"message\":\"benefit not found\",\"data\":{\"batchId\":\"\"}}")
+								}))
+	})
 	@PostMapping(
 			value = {
 				"/shuyun/open-platform/callback/offline-benefit/batch-send",
@@ -111,7 +246,8 @@ public class ShuyunOfflineBenefitCallbackController {
 			},
 			name = "数云线下权益批量发放回调",
 			produces = MediaType.APPLICATION_JSON_VALUE)
-	public ResponseEntity<Map<String, Object>> batchSend(HttpServletRequest request) throws IOException {
+	public ResponseEntity<Map<String, Object>> batchSend(
+			@Parameter(hidden = true) HttpServletRequest request) throws IOException {
 		InboundPrepareResult prepared = prepare(request);
 		if (prepared instanceof InboundPrepareResult.Err err) {
 			return err.response();
