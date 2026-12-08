@@ -18,7 +18,7 @@
 	<description>Ecshopx Java</description>
 
 	<properties>
-		<revision>5.9.0</revision>
+		<revision>5.9.1</revision>
 		<java.version>25</java.version>
 		<maven.compiler.proc>full</maven.compiler.proc>
 		<mybatis-plus.version>3.5.16</mybatis-plus.version>
