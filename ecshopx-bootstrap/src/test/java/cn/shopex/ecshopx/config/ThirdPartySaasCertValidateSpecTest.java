@@ -163,8 +163,18 @@ class ThirdPartySaasCertValidateSpecTest {
 		JsonNode mxPost = mxPath.path("post");
 		assertFalse(mxPost.isMissingNode(), "矩阵回打 POST 映射应存在");
 		assertEquals(mx.path("summary").asText(), mxPost.path("summary").asText());
+		assertEquals(mx.path("description").asText(), mxPost.path("description").asText());
+		assertEquals(mx.path("tags").toString(), mxPost.path("tags").toString());
 		assertEquals(mx.path("parameters").toString(), mxPost.path("parameters").toString());
 		assertEquals(mx.path("responses").toString(), mxPost.path("responses").toString());
+		assertTrue(mxPost.path("requestBody").isMissingNode(), "POST 同样不读 JSON body");
+		assertTrue(
+				mxPost.path("security").isMissingNode() || mxPost.path("security").size() == 0,
+				"POST 亦为公开端点");
+		assertEquals(
+				Set.of("third.saascert.matrix.callback", "third.saascert.matrix.callback_1"),
+				Set.of(mx.path("operationId").asText(), mxPost.path("operationId").asText()));
+		assertFalse(mxPost.toString().contains("additionalProp"));
 	}
 
 	private static Set<String> fieldNames(JsonNode properties) {
