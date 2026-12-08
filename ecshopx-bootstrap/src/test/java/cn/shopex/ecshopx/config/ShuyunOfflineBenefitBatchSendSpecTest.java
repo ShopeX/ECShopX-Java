@@ -145,6 +145,46 @@ class ShuyunOfflineBenefitBatchSendSpecTest {
 						.path("post");
 		assertFalse(alias.isMissingNode(), "third 别名路径应同样出现在规格中");
 		assertEquals(op.path("summary").asText(), alias.path("summary").asText());
+
+		// 同控制器的权益创建（2076）：benefitId 由本地券模板反查，422 的 data 为空对象
+		JsonNode crOp =
+				root.path("paths").path("/api/v1/shuyun/open-platform/callback/offline-benefit/create").path("post");
+		assertFalse(crOp.isMissingNode(), "权益创建回调 POST operation 应存在");
+		assertEquals("数云线下权益创建回调", crOp.path("summary").asText());
+		assertEquals(5, crOp.path("parameters").size());
+
+		JsonNode crBody = schemas.path("ShuyunOfflineBenefitCreateBody").path("properties");
+		assertEquals(16, crBody.size(), "appId/platCode + benefitName/4 时间/clientId + 8 个 blob 键");
+		assertTrue(crBody.has("conditionGroup") && crBody.has("limitExchangeNum"));
+		assertFalse(crBody.has("benefitId"), "benefitId 由本地 card_id 决定，不是入参");
+		assertTrue(crBody.path("benefitName").path("description").asText().contains("kq_status=0"));
+		assertTrue(crBody.path("startTime").path("description").asText().contains("yyyy-MM-dd HH:mm:ss"));
+
+		JsonNode crSuccess = schemas.path("ShuyunOfflineBenefitCreateSuccessEnvelope").path("properties");
+		assertEquals(Set.of("code", "message", "data"), fieldNames(crSuccess));
+		assertEquals(
+				Set.of("benefitId"),
+				fieldNames(schemas.path("ShuyunOfflineBenefitCreateData").path("properties")));
+		JsonNode crOk = crOp.path("responses").path("200").path("content").path("application/json");
+		assertEquals(1, crOk.path("examples").size());
+
+		JsonNode crBiz = schemas.path("ShuyunOfflineBenefitCreateBizFailEnvelope").path("properties");
+		assertEquals(Set.of("code", "message", "data"), fieldNames(crBiz));
+		assertEquals(6, crBiz.path("message").path("enum").size());
+		assertEquals(
+				0,
+				schemas.path("ShuyunOfflineBenefitCreateBizFailData").path("properties").size(),
+				"创建失败 data 为空对象");
+		assertFalse(crOp.path("responses").path("400").isMissingNode());
+		assertFalse(crOp.path("responses").path("403").isMissingNode());
+		assertFalse(crOp.path("responses").path("422").isMissingNode());
+		assertEquals(
+				3,
+				crOp.path("responses").path("422").path("content").path("application/json")
+						.path("examples").size());
+		assertTrue(crOp.path("description").asText().contains("benefitId = 本地 card_id"));
+		assertTrue(crOp.path("description").asText().contains("幂等 upsert"));
+		assertFalse(crOp.toString().contains("additionalProp"));
 	}
 
 	private static Set<String> fieldNames(JsonNode properties) {
