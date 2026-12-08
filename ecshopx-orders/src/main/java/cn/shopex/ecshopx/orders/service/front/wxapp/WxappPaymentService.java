@@ -37,6 +37,7 @@ import cn.shopex.ecshopx.orders.service.admin.OrderAssociationEffectiveTypeServi
 import cn.shopex.ecshopx.orders.service.payment.OrderPrescriptionPaymentGuardService;
 import cn.shopex.ecshopx.orders.service.payment.OrdersPaymentDoPaymentService;
 import cn.shopex.ecshopx.orders.service.payment.OrdersPaymentTradeQueryService;
+import cn.shopex.ecshopx.orders.service.presale.OrderPresaleSnapshotSupport;
 import cn.shopex.ecshopx.orders.service.presale.OrderPresaleWxappPayFeeService;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
@@ -382,7 +383,7 @@ public class WxappPaymentService {
 	}
 
 	private int resolveOrderPayFee(long companyId, NormalOrders no, OrderAssociations assoc) {
-		if (no != null && Boolean.TRUE.equals(no.getIsPresale())) {
+		if (no != null && OrderPresaleSnapshotSupport.isPresaleFlag(no.getIsPresale())) {
 			return orderPresaleWxappPayFeeService.requirePayFeeFen(companyId, no);
 		}
 		int payFee = no != null ? computeCnyFeeFromNormalOrder(no) : 0;
@@ -393,6 +394,14 @@ public class WxappPaymentService {
 			payFee = parseFeeStringToInt(no.getTotalFee());
 		}
 		return payFee;
+	}
+
+	/** 与列表/详情一致：实体或 order_info 任一侧标预售即走节点 pay_fee（避免仅用 Boolean.TRUE 漏判）。 */
+	private static boolean isPresaleForPayment(NormalOrders normalOrder, Map<String, Object> orderInfo) {
+		if (normalOrder != null && OrderPresaleSnapshotSupport.isPresaleFlag(normalOrder.getIsPresale())) {
+			return true;
+		}
+		return orderInfo != null && OrderPresaleSnapshotSupport.isPresaleFlag(orderInfo.get("is_presale"));
 	}
 
 	private static int defaultNonPresalePayFee(Map<String, Object> orderInfo) {
@@ -552,7 +561,7 @@ public class WxappPaymentService {
 			payFeeObj = data.get("pay_fee");
 			payResult.put("pay_fee", payFeeObj);
 		}
-		if (Boolean.TRUE.equals(orderInfo.get("is_presale")) && payFeeObj != null) {
+		if (OrderPresaleSnapshotSupport.isPresaleFlag(orderInfo.get("is_presale")) && payFeeObj != null) {
 			orderInfo.put("presale_payable_fee", payFeeObj);
 		}
 		payResult.put("order_id", orderIdCanonicalStr);
@@ -697,7 +706,7 @@ public class WxappPaymentService {
 		data.put("remark", str(mergedInput.get("remark")));
 
 		int payFee =
-				normalOrder != null && Boolean.TRUE.equals(normalOrder.getIsPresale())
+				normalOrder != null && isPresaleForPayment(normalOrder, orderInfo)
 						? orderPresaleWxappPayFeeService.requirePayFeeFen(companyId, normalOrder)
 						: defaultNonPresalePayFee(orderInfo);
 		int pointAmt = intFrom(orderInfo.get("point"));
