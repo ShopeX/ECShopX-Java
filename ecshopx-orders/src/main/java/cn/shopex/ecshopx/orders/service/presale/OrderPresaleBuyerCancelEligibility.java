@@ -36,9 +36,9 @@ public final class OrderPresaleBuyerCancelEligibility {
 		}
 		Integer tailStart = resolveTailStart(orderInfo);
 		Integer tailEnd = resolveTailEnd(orderInfo);
-		// 未进尾款期
+		// 未进尾款期：定金窗内已付可取消；过定金窗未开尾款窗不可取消
 		if (tailStart != null && nowEpochSeconds < tailStart) {
-			return false;
+			return inDepositPaymentWindow(orderInfo, nowEpochSeconds);
 		}
 		// 已过尾款期：留给系统超时，C 不可取消
 		if (tailEnd != null && nowEpochSeconds > tailEnd) {
@@ -83,6 +83,20 @@ public final class OrderPresaleBuyerCancelEligibility {
 			return fromRow;
 		}
 		return OrderPresaleSnapshotSupport.tailEndEpoch(snapshotJson(orderInfo));
+	}
+
+	/** 快照 {@code deposit_start..deposit_end}；缺 end 则不在定金窗。 */
+	private static boolean inDepositPaymentWindow(Map<String, Object> orderInfo, int nowEpochSeconds) {
+		String json = snapshotJson(orderInfo);
+		Integer depositEnd = OrderPresaleSnapshotSupport.depositEndEpoch(json);
+		if (depositEnd == null || depositEnd <= 0 || nowEpochSeconds > depositEnd) {
+			return false;
+		}
+		Integer depositStart = OrderPresaleSnapshotSupport.depositStartEpoch(json);
+		if (depositStart != null && depositStart > 0 && nowEpochSeconds < depositStart) {
+			return false;
+		}
+		return true;
 	}
 
 	private static boolean depositRefundable(Map<String, Object> orderInfo) {

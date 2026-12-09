@@ -38,6 +38,14 @@ public final class OrderPresaleSnapshotSupport {
 		return intField(readRoot(presaleSnapshotJson), "tail_end");
 	}
 
+	public static Integer depositStartEpoch(String presaleSnapshotJson) {
+		return intField(readRoot(presaleSnapshotJson), "deposit_start");
+	}
+
+	public static Integer depositEndEpoch(String presaleSnapshotJson) {
+		return intField(readRoot(presaleSnapshotJson), "deposit_end");
+	}
+
 	public static String shipRule(String presaleSnapshotJson) {
 		JsonNode root = readRoot(presaleSnapshotJson);
 		if (root == null) {
