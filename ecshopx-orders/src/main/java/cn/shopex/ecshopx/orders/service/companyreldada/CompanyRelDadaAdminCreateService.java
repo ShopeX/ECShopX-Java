@@ -26,7 +26,8 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.util.StringUtils;
 
 @Service
@@ -38,16 +39,19 @@ public class CompanyRelDadaAdminCreateService {
 
 	private final DadaMerchantRegisterPort dadaMerchantRegisterPort;
 
+	private final TransactionTemplate transactionTemplate;
+
 	public CompanyRelDadaAdminCreateService(
 			CompanyRelDadaMapper companyRelDadaMapper,
 			CompanyRelDadaCreateParamValidator companyRelDadaCreateParamValidator,
-			DadaMerchantRegisterPort dadaMerchantRegisterPort) {
+			DadaMerchantRegisterPort dadaMerchantRegisterPort,
+			PlatformTransactionManager platformTransactionManager) {
 		this.companyRelDadaMapper = companyRelDadaMapper;
 		this.companyRelDadaCreateParamValidator = companyRelDadaCreateParamValidator;
 		this.dadaMerchantRegisterPort = dadaMerchantRegisterPort;
+		this.transactionTemplate = new TransactionTemplate(platformTransactionManager);
 	}
 
-	@Transactional(rollbackFor = Exception.class)
 	public Map<String, Object> createCompanyRelDada(long companyId, Map<String, Object> mergedRaw) {
 		NormalizedCompanyRelDadaCreateParams p = companyRelDadaCreateParamValidator.validateAndNormalize(mergedRaw);
 
@@ -56,29 +60,47 @@ public class CompanyRelDadaAdminCreateService {
 				.last("LIMIT 1"));
 		boolean noRow = row == null;
 
-		String sourceIdPersist = p.getSourceIdOrNull();
+		boolean needRegister = ScalarEmptyCompat.isEmpty(p.getStatus())
+				&& ScalarEmptyCompat.isNotEmpty(p.getIsOpen())
+				&& (noRow
+						|| !StringUtils.hasText(row.getSourceId())
+						|| (looseNotEqual(p.getMobile(), row.getMobile())
+								&& looseNotEqual(p.getEmail(), row.getEmail())));
 
-		if (ScalarEmptyCompat.isEmpty(p.getStatus()) && ScalarEmptyCompat.isNotEmpty(p.getIsOpen())) {
-			boolean needRegister = noRow
-					|| !StringUtils.hasText(row.getSourceId())
-					|| (looseNotEqual(p.getMobile(), row.getMobile())
-							&& looseNotEqual(p.getEmail(), row.getEmail()));
-			if (needRegister) {
-				DadaMerchantRegisterBody body = new DadaMerchantRegisterBody(
-						p.getMobile(),
-						p.getCityName(),
-						p.getEnterpriseName(),
-						p.getEnterpriseAddress(),
-						p.getContactName(),
-						p.getContactPhone(),
-						p.getEmail());
-				String existing = noRow ? "" : nullToEmpty(row.getSourceId());
-				String newSid = dadaMerchantRegisterPort.registerMerchant(companyId, existing, body);
-				sourceIdPersist = newSid;
-			}
+		CompanyRelDada persisted = transactionTemplate.execute(status -> persistConfig(companyId, p, row, noRow));
+		if (persisted == null) {
+			throw new ResourceException("未查询到更新数据");
 		}
 
+		if (needRegister) {
+			DadaMerchantRegisterBody body = new DadaMerchantRegisterBody(
+					p.getMobile(),
+					p.getCityName(),
+					p.getEnterpriseName(),
+					p.getEnterpriseAddress(),
+					p.getContactName(),
+					p.getContactPhone(),
+					p.getEmail());
+			String existing = nullToEmpty(persisted.getSourceId());
+			String newSid = dadaMerchantRegisterPort.registerMerchant(companyId, existing, body);
+			CompanyRelDada withSource =
+					transactionTemplate.execute(status -> persistSourceId(persisted, newSid));
+			if (withSource == null) {
+				throw new ResourceException("未查询到更新数据");
+			}
+			return toSnakeCaseApiMap(withSource);
+		}
+
+		return toSnakeCaseApiMap(persisted);
+	}
+
+	private CompanyRelDada persistConfig(
+			long companyId, NormalizedCompanyRelDadaCreateParams p, CompanyRelDada row, boolean noRow) {
 		int now = (int) (System.currentTimeMillis() / 1000L);
+		String sourceIdPersist = p.getSourceIdOrNull();
+		if (!noRow && sourceIdPersist == null && StringUtils.hasText(row.getSourceId())) {
+			sourceIdPersist = row.getSourceId();
+		}
 
 		if (noRow) {
 			CompanyRelDada e = new CompanyRelDada();
@@ -97,7 +119,7 @@ public class CompanyRelDadaAdminCreateService {
 			e.setCreated(now);
 			e.setUpdated(now);
 			companyRelDadaMapper.insert(e);
-			return toSnakeCaseApiMap(e);
+			return e;
 		}
 
 		row.setSourceId(sourceIdPersist);
@@ -116,7 +138,18 @@ public class CompanyRelDadaAdminCreateService {
 		if (n == 0) {
 			throw new ResourceException("未查询到更新数据");
 		}
-		return toSnakeCaseApiMap(row);
+		return row;
+	}
+
+	private CompanyRelDada persistSourceId(CompanyRelDada row, String sourceId) {
+		int now = (int) (System.currentTimeMillis() / 1000L);
+		row.setSourceId(sourceId);
+		row.setUpdated(now);
+		int n = companyRelDadaMapper.updateById(row);
+		if (n == 0) {
+			throw new ResourceException("未查询到更新数据");
+		}
+		return row;
 	}
 
 	private static String nullToEmpty(String s) {
