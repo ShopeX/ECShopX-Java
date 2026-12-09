@@ -19,6 +19,7 @@ package cn.shopex.ecshopx.espier.storage;
 import cn.shopex.ecshopx.common.exception.BadRequestException;
 import cn.shopex.ecshopx.common.exception.ResourceException;
 import cn.shopex.ecshopx.espier.support.EspierUploadMessages;
+import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -30,6 +31,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.MessageSource;
@@ -51,6 +53,9 @@ public class FileStorageService {
 	private static final ZoneId ASIA_SHANGHAI = ZoneId.of("Asia/Shanghai");
 	/** Formats {@link ZonedDateTime} as {@code yyyyMMddHHmmss} for the string whose UTF-8 bytes are MD5-hashed in the key. */
 	private static final DateTimeFormatter UPLOAD_YMDHIS_FORMATTER = DateTimeFormatter.ofPattern("yyyyMMddHHmmss");
+	/** ECX-11666：对象键中用户可控段仅允许该字符集。 */
+	private static final Pattern SAFE_STORAGE_NAME = Pattern.compile("^[A-Za-z0-9._-]{1,128}$");
+	private static final int SAFE_GROUP_MAX_LEN = 64;
 
 	private final StorageFactory storageFactory;
 	private final MessageSource messageSource;
@@ -178,7 +183,7 @@ public class FileStorageService {
 		fileType = requireSupportedFileType(fileType);
 		assertEspierUploadeImageMultipart(fileType, file, EspierUploadeImageViolationKind.THROW_RESOURCE);
 		StorageDriver driver = storageFactory.disk(fileType);
-		String basenameForKey = espierUploadeBasenameForStorageKey(file);
+		String basenameForKey = safeBasenameOrNull(espierUploadeBasenameForStorageKey(file));
 		String baseKey = buildUploadKey(fileType, companyId, group, basenameForKey);
 		String key = baseKey;
 		try {
@@ -213,7 +218,7 @@ public class FileStorageService {
 		}
 		assertEspierUploadeImageMultipart(t, file, EspierUploadeImageViolationKind.THROW_BAD_REQUEST);
 		StorageDriver driver = storageFactory.disk(t);
-		String basenameForKey = espierUploadeBasenameForStorageKey(file);
+		String basenameForKey = safeBasenameOrNull(espierUploadeBasenameForStorageKey(file));
 		String key = buildUploadKey(t, companyId, group, basenameForKey);
 		try {
 			driver.put(key, file.getBytes());
@@ -339,9 +344,8 @@ public class FileStorageService {
 	 * 不在此再次追加扩展名。
 	 */
 	String buildUploadKey(String fileType, long companyId, String group, String filename) {
-		if (filename == null || filename.isEmpty()) {
-			filename = UUID.randomUUID().toString().replace("-", "");
-		}
+		String safeGroup = sanitizeGroup(group);
+		String safeFilename = sanitizeFilename(filename);
 
 		String ymdHis = ZonedDateTime.now(ASIA_SHANGHAI).format(UPLOAD_YMDHIS_FORMATTER);
 		StringBuilder sb = new StringBuilder();
@@ -352,11 +356,63 @@ public class FileStorageService {
 		sb.append(fileType).append("/")
 				.append(companyId).append("/")
 				.append(LocalDate.now().format(DATE_FMT));
-		if (StringUtils.hasText(group)) {
-			sb.append("/").append(group);
+		if (StringUtils.hasText(safeGroup)) {
+			sb.append("/").append(safeGroup);
 		}
-		sb.append("/").append(md5Hex(ymdHis)).append(filename);
+		sb.append("/").append(md5Hex(ymdHis)).append(safeFilename);
 		return sb.toString();
+	}
+
+	/**
+	 * ECX-11666：清洗 group；空白视为无 group；非法字符 / 穿越 / 编码变体 → 400。
+	 */
+	static String sanitizeGroup(String group) {
+		if (!StringUtils.hasText(group)) {
+			return null;
+		}
+		String decoded = decodeOnce(group.trim());
+		if (decoded.length() > SAFE_GROUP_MAX_LEN || !isSafeStorageName(decoded)) {
+			throw new BadRequestException("非法的上传分组");
+		}
+		return decoded;
+	}
+
+	/**
+	 * ECX-11666：清洗 filename；空白 → UUID；含路径分隔符或非法字符 → 400。
+	 */
+	static String sanitizeFilename(String filename) {
+		if (!StringUtils.hasText(filename)) {
+			return UUID.randomUUID().toString().replace("-", "");
+		}
+		String decoded = decodeOnce(filename.trim()).replace('\\', '/');
+		if (decoded.contains("/") || !isSafeStorageName(decoded)) {
+			throw new BadRequestException("非法的上传文件名");
+		}
+		return decoded;
+	}
+
+	private static boolean isSafeStorageName(String value) {
+		return SAFE_STORAGE_NAME.matcher(value).matches() && !".".equals(value) && !"..".equals(value);
+	}
+
+	/** uploadeImage 等场景：不安全 basename 回退为 null（随后 UUID）。 */
+	static String safeBasenameOrNull(String basename) {
+		if (!StringUtils.hasText(basename)) {
+			return null;
+		}
+		try {
+			return sanitizeFilename(basename);
+		} catch (BadRequestException e) {
+			return null;
+		}
+	}
+
+	private static String decodeOnce(String raw) {
+		try {
+			return URLDecoder.decode(raw, StandardCharsets.UTF_8);
+		} catch (IllegalArgumentException e) {
+			throw new BadRequestException("非法的上传路径参数");
+		}
 	}
 
 	/**

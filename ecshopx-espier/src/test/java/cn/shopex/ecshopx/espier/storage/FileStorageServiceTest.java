@@ -2,6 +2,7 @@ package cn.shopex.ecshopx.espier.storage;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import cn.shopex.ecshopx.common.exception.BadRequestException;
 import cn.shopex.ecshopx.common.exception.ResourceException;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -154,6 +155,30 @@ class FileStorageServiceTest {
 			assertTrue(key.startsWith("test-project/file/2/"));
 			assertTrue(key.endsWith("data.xlsx"));
 			assertFalse(key.contains("//"));
+		}
+
+		@Test
+		@DisplayName("buildUploadKey 拒绝目录穿越 group")
+		void testBuildUploadKeyRejectsTraversalGroup() {
+			assertThrows(
+					BadRequestException.class,
+					() -> service.buildUploadKey("image", 1L, "../etc", "photo.jpg"));
+			assertThrows(
+					BadRequestException.class,
+					() -> service.buildUploadKey("image", 1L, "..", "photo.jpg"));
+			assertThrows(
+					BadRequestException.class,
+					() -> service.buildUploadKey("image", 1L, "..%2fetc", "photo.jpg"));
+		}
+
+		@Test
+		@DisplayName("buildUploadKey 拒绝非法 filename")
+		void testBuildUploadKeyRejectsUnsafeFilename() {
+			assertThrows(
+					BadRequestException.class,
+					() -> service.buildUploadKey("image", 1L, "item", "a/../../x.jpg"));
+			assertThrows(
+					BadRequestException.class, () -> service.buildUploadKey("image", 1L, "item", "/tmp/x"));
 		}
 
 		@Test

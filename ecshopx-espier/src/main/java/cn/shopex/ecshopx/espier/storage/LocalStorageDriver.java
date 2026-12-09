@@ -19,6 +19,7 @@ package cn.shopex.ecshopx.espier.storage;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import org.springframework.util.StringUtils;
 
 /**
  * 本地文件存储驱动。
@@ -30,7 +31,7 @@ public class LocalStorageDriver implements StorageDriver {
 	private final String urlPrefix;
 
 	public LocalStorageDriver(String root, String urlPrefix) {
-		this.root = Path.of(root);
+		this.root = Path.of(root).toAbsolutePath().normalize();
 		this.urlPrefix = urlPrefix.endsWith("/") ? urlPrefix.substring(0, urlPrefix.length() - 1) : urlPrefix;
 		try {
 			Files.createDirectories(this.root);
@@ -41,7 +42,7 @@ public class LocalStorageDriver implements StorageDriver {
 
 	@Override
 	public void put(String path, byte[] contents) {
-		Path target = root.resolve(path);
+		Path target = resolveWithinRoot(path);
 		try {
 			Files.createDirectories(target.getParent());
 			Files.write(target, contents);
@@ -52,7 +53,7 @@ public class LocalStorageDriver implements StorageDriver {
 
 	@Override
 	public byte[] get(String path) {
-		Path target = root.resolve(path);
+		Path target = resolveWithinRoot(path);
 		try {
 			return Files.readAllBytes(target);
 		} catch (IOException e) {
@@ -62,7 +63,7 @@ public class LocalStorageDriver implements StorageDriver {
 
 	@Override
 	public void delete(String path) {
-		Path target = root.resolve(path);
+		Path target = resolveWithinRoot(path);
 		try {
 			Files.deleteIfExists(target);
 		} catch (IOException e) {
@@ -72,7 +73,7 @@ public class LocalStorageDriver implements StorageDriver {
 
 	@Override
 	public boolean exists(String path) {
-		return Files.exists(root.resolve(path));
+		return Files.exists(resolveWithinRoot(path));
 	}
 
 	@Override
@@ -88,5 +89,20 @@ public class LocalStorageDriver implements StorageDriver {
 	@Override
 	public String driverName() {
 		return "local";
+	}
+
+	/**
+	 * ECX-11666：规范化后强制目标位于存储根目录内，阻止目录穿越与绝对路径逃逸。
+	 */
+	Path resolveWithinRoot(String path) {
+		if (!StringUtils.hasText(path) || path.indexOf('\0') >= 0) {
+			throw new StorageException("invalid storage path");
+		}
+		String norm = path.replace('\\', '/');
+		Path target = root.resolve(norm).normalize();
+		if (!target.startsWith(root)) {
+			throw new StorageException("invalid storage path");
+		}
+		return target;
 	}
 }
