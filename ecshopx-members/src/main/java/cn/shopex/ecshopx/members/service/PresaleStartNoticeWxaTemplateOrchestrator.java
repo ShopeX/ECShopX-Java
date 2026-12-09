@@ -120,7 +120,7 @@ public class PresaleStartNoticeWxaTemplateOrchestrator {
 						targetEpochSeconds);
 				return;
 			}
-			String pageQueryStr = "id=" + detailLink.itemId() + "&dtid=" + detailLink.distributorId();
+			String pageQueryStr = "id=" + detailLink.itemId();
 			String displayName = truncateByCodePoints(goodsName, 20);
 			Map<String, Object> dataFields = new LinkedHashMap<>();
 			dataFields.put("sale_start_time", formatSaleStartTime(targetEpochSeconds));

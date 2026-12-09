@@ -84,7 +84,7 @@ class PresaleStartNoticeWxaTemplateOrchestratorTest {
 				.thenReturn(Optional.of("wxapp"));
 		when(presaleSubscribeGoodsPort.resolveGoodsName(1L, 88L, "zh-CN")).thenReturn("预售商品");
 		when(presaleSubscribeGoodsPort.resolveWxaDetailLink(1L, 88L))
-				.thenReturn(new PresaleSubscribeWxaDetailLink(10685L, 0L));
+				.thenReturn(new PresaleSubscribeWxaDetailLink(10685L));
 		when(sharedStringRedisTemplate.opsForHash()).thenReturn(hashOperations);
 		when(hashOperations.get(any(), eq("9"))).thenReturn(null);
 		when(sendPort.send(any(), eq(true))).thenReturn(true);
@@ -101,7 +101,7 @@ class PresaleStartNoticeWxaTemplateOrchestratorTest {
 									if (!"wxapp".equals(m.get("appid")) || !"oid".equals(m.get("openid"))) {
 										return false;
 									}
-									if (!"id=10685&dtid=0".equals(m.get("page_query_str"))) {
+									if (!"id=10685".equals(m.get("page_query_str"))) {
 										return false;
 									}
 									@SuppressWarnings("unchecked")

@@ -57,7 +57,6 @@ class PresaleSubscribeGoodsPortImplWxaDetailTest {
 
 		assertThat(link).isNotNull();
 		assertThat(link.itemId()).isEqualTo(10685L);
-		assertThat(link.distributorId()).isEqualTo(88L);
 	}
 
 	@Test
@@ -73,6 +72,5 @@ class PresaleSubscribeGoodsPortImplWxaDetailTest {
 
 		assertThat(link).isNotNull();
 		assertThat(link.itemId()).isEqualTo(20001L);
-		assertThat(link.distributorId()).isEqualTo(0L);
 	}
 }
