@@ -90,8 +90,8 @@ class WxappGoodsItemsBatchServiceTest {
 				.thenReturn(List.of(item));
 		DistributorItems di = new DistributorItems();
 		di.setItemId(6670L);
-		di.setPrice(420000);
-		di.setStore(0);
+		di.setPrice(420000L);
+		di.setStore(0L);
 		di.setIsTotalStore(true);
 		di.setGoodsCanSale(true);
 		di.setIsCanSale(true);
