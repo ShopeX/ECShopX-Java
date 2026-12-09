@@ -21,7 +21,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
 /**
  * 仅 OpenAPI 文档；小店上架分类成功信封（标准 ApiResult）。getWxappShopShelvesCategoryList：
  * 推广范围 user 取 shop_user_id（正 Long）否则登录会员；goodsMode=all 全部推广商品否则 require rebate=1 → 上架货品 → 关联分类顶级 id（空则不限类目范围）；
- * 导购门店 id 集（推广范围 user 前 500）优先 distributor_id_in，否则 distributor_id>0 等值；is_main_category 1/true/yes 主类目。只读。
+ * 推广货品已推导 category_id_in 时不叠导购门店 distributor；否则导购门店 id 集（推广范围 user 前 500）→ distributor_id_in 或 distributor_id>0；is_main_category 1/true/yes 主类目。只读。
  */
 @Schema(name = "GoodsFrontShopCategoryLevelSuccessEnvelope")
 public class GoodsFrontShopCategoryLevelSuccessEnvelopeDoc {

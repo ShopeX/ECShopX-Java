@@ -364,23 +364,24 @@ public class ItemsCategoryQueryService {
 		categoryFilter.put("company_id", companyId);
 		categoryFilter.put("is_main_category", parseQueryIsMainCategoryToInt(isMainCategoryRaw));
 
-		List<Long> shopDistIds = wxappItemsListSalesmanDistributorResolveService.listRawSalespersonShopIdsForWxappUser(
-				companyId, promoterUserId, 500);
-		if (!shopDistIds.isEmpty()) {
-			categoryFilter.put("distributor_id_in", new ArrayList<>(shopDistIds));
-		} else if (distributorIdRaw != null && StringUtils.hasText(distributorIdRaw.trim())) {
-			try {
-				long d = Long.parseLong(distributorIdRaw.trim());
-				if (d > 0L) {
-					categoryFilter.put("distributor_id", d);
-				}
-			} catch (NumberFormatException ignored) {
-				// skip invalid distributor_id
-			}
-		}
-
 		if (!topCategoryIds.isEmpty()) {
+			// 类目已由推广货品关联推导；平台销售分类 distributor_id=0，不可再叠导购门店 IN（>0）否则交集为空。
 			categoryFilter.put("category_id_in", new ArrayList<>(new LinkedHashSet<>(topCategoryIds)));
+		} else {
+			List<Long> shopDistIds = wxappItemsListSalesmanDistributorResolveService.listRawSalespersonShopIdsForWxappUser(
+					companyId, promoterUserId, 500);
+			if (!shopDistIds.isEmpty()) {
+				categoryFilter.put("distributor_id_in", new ArrayList<>(shopDistIds));
+			} else if (distributorIdRaw != null && StringUtils.hasText(distributorIdRaw.trim())) {
+				try {
+					long d = Long.parseLong(distributorIdRaw.trim());
+					if (d > 0L) {
+						categoryFilter.put("distributor_id", d);
+					}
+				} catch (NumberFormatException ignored) {
+					// skip invalid distributor_id
+				}
+			}
 		}
 
 		Map<String, Object> raw = itemsCategoryRepository.listsWxappLevelCategoryWithTotalCount(categoryFilter, companyId,

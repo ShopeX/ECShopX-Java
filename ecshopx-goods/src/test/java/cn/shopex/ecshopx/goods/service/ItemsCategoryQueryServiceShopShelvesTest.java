@@ -5,10 +5,13 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import cn.shopex.ecshopx.distribution.service.DistributorListQueryService;
+import cn.shopex.ecshopx.goods.domain.ItemsCategory;
+import cn.shopex.ecshopx.goods.domain.ItemsRelCats;
 import cn.shopex.ecshopx.goods.repository.ItemsCategoryProfitRepository;
 import cn.shopex.ecshopx.goods.repository.ItemsCategoryRepository;
 import cn.shopex.ecshopx.goods.repository.ItemsRelCatsRepository;
@@ -21,7 +24,9 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
+import org.mockito.ArgumentCaptor;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
@@ -93,5 +98,37 @@ class ItemsCategoryQueryServiceShopShelvesTest {
 		verify(wxappItemsListSalesmanDistributorResolveService).listRawSalespersonShopIdsForWxappUser(COMPANY_ID,
 				SHOP_OWNER_USER_ID, 500);
 		verify(promoterGoodsListForShopQueryService).listGoodsIdsJoinedItemsForShop(COMPANY_ID, SHOP_OWNER_USER_ID, false);
+	}
+
+	@Test
+	void getWxappShopShelvesCategoryList_derivedTopCategories_skipsSalespersonDistributorFilter() {
+		when(companyPopularizeConfigReadService.getGoodsMode(COMPANY_ID)).thenReturn("select");
+		when(promoterGoodsListForShopQueryService.listGoodsIdsJoinedItemsForShop(eq(COMPANY_ID), eq(SHOP_OWNER_USER_ID),
+				eq(false))).thenReturn(List.of(100L));
+		when(itemsRepository.listItemIdsForShopShelvesListing(eq(COMPANY_ID), any(), eq(true))).thenReturn(List.of(6151L));
+		ItemsRelCats rel = new ItemsRelCats();
+		rel.setCategoryId(6481L);
+		when(itemsRelCatsRepository.listByCompanyIdAndItemIdIn(eq(COMPANY_ID), any())).thenReturn(List.of(rel));
+		ItemsCategory cat = new ItemsCategory();
+		cat.setCategoryId(6481L);
+		cat.setParentId(0L);
+		when(itemsCategoryRepository.findEntityByCompanyAndCategoryId(COMPANY_ID, 6481L)).thenReturn(Optional.of(cat));
+		Map<String, Object> hit = new LinkedHashMap<>();
+		hit.put("total_count", 1L);
+		hit.put("list", List.of(Map.of("category_id", "6481")));
+		@SuppressWarnings("unchecked")
+		ArgumentCaptor<Map<String, Object>> filterCaptor = ArgumentCaptor.forClass(Map.class);
+		when(itemsCategoryRepository.listsWxappLevelCategoryWithTotalCount(filterCaptor.capture(), eq(COMPANY_ID), anyLong(),
+				anyInt(), anyInt())).thenReturn(hit);
+
+		Map<String, Object> result = service.getWxappShopShelvesCategoryList(COMPANY_ID, String.valueOf(SHOP_OWNER_USER_ID),
+				SHOP_OWNER_USER_ID, null, null, "zh-CN", 0L);
+
+		assertThat(result.get("total_count")).isEqualTo(1L);
+		Map<String, Object> filter = filterCaptor.getValue();
+		assertThat(filter).containsKey("category_id_in");
+		assertThat(filter).doesNotContainKey("distributor_id_in");
+		verify(wxappItemsListSalesmanDistributorResolveService, never()).listRawSalespersonShopIdsForWxappUser(anyLong(),
+				anyLong(), anyInt());
 	}
 }

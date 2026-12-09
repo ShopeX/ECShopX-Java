@@ -356,7 +356,8 @@ public class CategoryController {
 			description =
 					"鉴权面公开：类级 @FrontNoAuth（security=[]）。company 取拦截器属性（缺失/≤0 → 真实 401 Dingo 401001）；user_id 可选（导购门店维度）；JWT distributor_id 参与合并。"
 					+ "shop_user_id 正 Long 优先作推广范围 user（否则登录会员）；goodsMode=all 全部推广商品否则 rebate=1 → 上架货品 → 关联分类顶级 id（空则不限类目范围）。"
-					+ "推广范围 user 导购门店 id 集（前 500）非空 → distributor_id_in 优先；否则 distributor_id 宽松 Long >0 等值。is_main_category 1/true/yes 主类目；country_code 缺省 zh-CN。"
+					+ "推广货品已推导 category_id_in 时不再叠导购门店 distributor 过滤（避免平台销售分类 distributor_id=0 被门店 IN 滤空）；"
+					+ "否则推广范围 user 导购门店 id 集（前 500）→ distributor_id_in，或 distributor_id 宽松 Long >0。is_main_category 1/true/yes 主类目；country_code 缺省 zh-CN。"
 					+ "data 2 固定键 total_count/list（25 平铺键行复用 GoodsFrontCategoryFlatRow；created DESC 全量）。只读。",
 			operationId = "h5app.wxapp.goods.shopcategorylevel",
 			parameters = {
