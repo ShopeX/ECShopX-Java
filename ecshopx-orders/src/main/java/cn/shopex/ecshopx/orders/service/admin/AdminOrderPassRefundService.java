@@ -596,17 +596,7 @@ public class AdminOrderPassRefundService {
 		if (payload == null || payload.isEmpty()) {
 			return;
 		}
-		if (TransactionSynchronizationManager.isSynchronizationActive()) {
-			TransactionSynchronizationManager.registerSynchronization(
-					new TransactionSynchronization() {
-						@Override
-						public void afterCommit() {
-							thirdPartyTradeUpdateDispatchPublisher.publish(payload);
-						}
-					});
-		} else {
-			thirdPartyTradeUpdateDispatchPublisher.publish(payload);
-		}
+		thirdPartyTradeUpdateDispatchPublisher.publish(payload);
 	}
 
 	private void scheduleSaasErpOrderSyncAfterCommit(long companyId, long orderId) {
@@ -633,14 +623,8 @@ public class AdminOrderPassRefundService {
 	private void registerRejectRefundPostCommitEvents(AftersalesRefund refund) {
 		final Map<String, Object> refundCancelPayload = buildTradeRefundCancelSaasErpPayload(refund);
 		final Map<String, Object> wdtPayload = buildRejectPathWdtPayload(refund);
-		TransactionSynchronizationManager.registerSynchronization(
-				new TransactionSynchronization() {
-					@Override
-					public void afterCommit() {
-						thirdPartyTradeRefundCancelSaasErpDispatchPublisher.publish(refundCancelPayload);
-						wdtErpTradeCancelDispatchPublisher.publish(wdtPayload);
-					}
-				});
+		thirdPartyTradeRefundCancelSaasErpDispatchPublisher.publish(refundCancelPayload);
+		wdtErpTradeCancelDispatchPublisher.publish(wdtPayload);
 	}
 
 	private static Map<String, Object> buildTradeRefundCancelSaasErpPayload(AftersalesRefund refund) {

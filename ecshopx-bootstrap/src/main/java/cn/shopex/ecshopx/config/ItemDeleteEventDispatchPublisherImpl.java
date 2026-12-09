@@ -26,8 +26,6 @@ import cn.shopex.ecshopx.goods.dispatch.ItemDeleteEventDispatchPublisher;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import org.springframework.stereotype.Component;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 @Component
 public class ItemDeleteEventDispatchPublisherImpl implements ItemDeleteEventDispatchPublisher {
@@ -43,18 +41,7 @@ public class ItemDeleteEventDispatchPublisherImpl implements ItemDeleteEventDisp
 		if (eventPayload == null || eventPayload.isEmpty()) {
 			return;
 		}
-		Map<String, Object> payload = new LinkedHashMap<>(eventPayload);
-		if (TransactionSynchronizationManager.isSynchronizationActive()) {
-			TransactionSynchronizationManager.registerSynchronization(
-					new TransactionSynchronization() {
-						@Override
-						public void afterCommit() {
-							publish(payload);
-						}
-					});
-		} else {
-			publish(payload);
-		}
+		publish(new LinkedHashMap<>(eventPayload));
 	}
 
 	private void publish(Map<String, Object> payload) {

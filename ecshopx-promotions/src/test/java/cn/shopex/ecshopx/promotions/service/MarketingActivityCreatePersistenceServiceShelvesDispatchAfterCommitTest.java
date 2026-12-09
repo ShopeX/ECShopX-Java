@@ -53,7 +53,7 @@ class MarketingActivityCreatePersistenceServiceShelvesDispatchAfterCommitTest {
 	}
 
 	@Test
-	void createInTransaction_whenTransactionCommits_invokesSalespersonItemsShelvesJobPublishOnceAfterCommit() {
+	void createInTransaction_invokesShelvesPublishInTx_andSpringEventAfterCommit() {
 		MarketingActivityMapper marketingActivityMapper = mock(MarketingActivityMapper.class);
 		when(marketingActivityMapper.insert(isA(MarketingActivity.class)))
 				.thenAnswer(
@@ -125,7 +125,7 @@ class MarketingActivityCreatePersistenceServiceShelvesDispatchAfterCommitTest {
 				st -> {
 					Map<String, Object> row = svc.createInTransaction(params, "zh-CN");
 					assertNotNull(row);
-					verifyNoInteractions(shelvesPublisher);
+					verify(shelvesPublisher).publish(eq(COMPANY_ID), eq(MARKETING_ID), eq(MARKETING_TYPE));
 					verifyNoInteractions(applicationEventPublisher);
 					verify(savePromotionItemTagJobDispatchPublisher)
 							.publishSavePromotionItemTag(
@@ -140,7 +140,6 @@ class MarketingActivityCreatePersistenceServiceShelvesDispatchAfterCommitTest {
 				});
 
 		verifyNoMoreInteractions(savePromotionItemTagJobDispatchPublisher);
-		verify(shelvesPublisher).publish(eq(COMPANY_ID), eq(MARKETING_ID), eq(MARKETING_TYPE));
 		verifyNoMoreInteractions(shelvesPublisher);
 
 		ArgumentCaptor<MarketingActivityCommittedEvent> eventCaptor =

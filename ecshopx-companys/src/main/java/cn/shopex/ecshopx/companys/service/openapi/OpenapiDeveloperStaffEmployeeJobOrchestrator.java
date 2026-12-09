@@ -69,17 +69,10 @@ public class OpenapiDeveloperStaffEmployeeJobOrchestrator
 						eventPayload.put("synctype", "add");
 						payloads.add(Map.copyOf(eventPayload));
 					}
-					final List<Map<String, Object>> toEnqueue = List.copyOf(payloads);
-					TransactionSynchronizationManager.registerSynchronization(
-							new TransactionSynchronization() {
-								@Override
-								public void afterCommit() {
-									for (Map<String, Object> eventPayload : toEnqueue) {
-										employeeJobDispatchPublisher.enqueueAfterCommit(
-												CompanysBundleDispatchJobNames.EMPLOYEE_JOB_JOB196, eventPayload);
-									}
-								}
-							});
+					for (Map<String, Object> eventPayload : payloads) {
+						employeeJobDispatchPublisher.enqueueAfterCommit(
+								CompanysBundleDispatchJobNames.EMPLOYEE_JOB_JOB196, eventPayload);
+					}
 				});
 	}
 }

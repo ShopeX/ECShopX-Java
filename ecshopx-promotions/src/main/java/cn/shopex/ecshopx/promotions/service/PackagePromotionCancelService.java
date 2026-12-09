@@ -115,20 +115,7 @@ public class PackagePromotionCancelService {
 				}
 			}
 
-			final long shelvesCompanyId = companyId;
-			final long shelvesPackageId = packageId;
-			if (TransactionSynchronizationManager.isSynchronizationActive()) {
-				TransactionSynchronizationManager.registerSynchronization(
-						new TransactionSynchronization() {
-							@Override
-							public void afterCommit() {
-								salespersonItemsShelvesJobDispatchPublisher.publish(
-										shelvesCompanyId, shelvesPackageId, "package");
-							}
-						});
-			} else {
-				salespersonItemsShelvesJobDispatchPublisher.publish(companyId, packageId, "package");
-			}
+			salespersonItemsShelvesJobDispatchPublisher.publish(companyId, packageId, "package");
 
 			PackagePromotions fresh = packagePromotionsMapper.selectById(packageId);
 			if (fresh == null || !Objects.equals(fresh.getCompanyId(), companyId)) {

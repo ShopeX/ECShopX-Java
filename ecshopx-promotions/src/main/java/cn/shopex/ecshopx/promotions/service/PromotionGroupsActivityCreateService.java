@@ -57,7 +57,6 @@ public class PromotionGroupsActivityCreateService {
 	private final SavePromotionItemTagJobDispatchPublisher savePromotionItemTagJobDispatchPublisher;
 	private final MarketingActivityPostCommitJobsService marketingActivityPostCommitJobsService;
 	private final PromotionGroupsRelGoodsWriteService promotionGroupsRelGoodsWriteService;
-	private final PresalePromotionItemGuard presalePromotionItemGuard;
 
 	public PromotionGroupsActivityCreateService(
 			MessageSource messageSource,
@@ -70,8 +69,7 @@ public class PromotionGroupsActivityCreateService {
 			PromotionGroupsActivityGroupParamValidationService promotionGroupsActivityGroupParamValidationService,
 			SavePromotionItemTagJobDispatchPublisher savePromotionItemTagJobDispatchPublisher,
 			MarketingActivityPostCommitJobsService marketingActivityPostCommitJobsService,
-			PromotionGroupsRelGoodsWriteService promotionGroupsRelGoodsWriteService,
-			PresalePromotionItemGuard presalePromotionItemGuard) {
+			PromotionGroupsRelGoodsWriteService promotionGroupsRelGoodsWriteService) {
 		this.messageSource = messageSource;
 		this.marketingActivityCrossPromotionGuardService = marketingActivityCrossPromotionGuardService;
 		this.marketingActivityCatalogAccess = marketingActivityCatalogAccess;
@@ -83,7 +81,6 @@ public class PromotionGroupsActivityCreateService {
 		this.savePromotionItemTagJobDispatchPublisher = savePromotionItemTagJobDispatchPublisher;
 		this.marketingActivityPostCommitJobsService = marketingActivityPostCommitJobsService;
 		this.promotionGroupsRelGoodsWriteService = promotionGroupsRelGoodsWriteService;
-		this.presalePromotionItemGuard = presalePromotionItemGuard;
 	}
 
 	@Transactional(rollbackFor = Exception.class)
@@ -108,10 +105,6 @@ public class PromotionGroupsActivityCreateService {
 
 		List<NormalizedGroupSkuItem> skuItems =
 				promotionGroupsRelGoodsWriteService.normalizeAndValidateItems(params, companyId, locale);
-		presalePromotionItemGuard.assertNoActivePresaleItems(
-				companyId,
-				skuItems.stream().map(NormalizedGroupSkuItem::itemId).toList(),
-				"预售商品不可加入拼团活动");
 		long actPriceFen =
 				skuItems.stream().mapToLong(NormalizedGroupSkuItem::activityPriceFen).min().orElseThrow();
 		long storeSum = skuItems.stream().mapToLong(NormalizedGroupSkuItem::activityStore).sum();
@@ -229,13 +222,7 @@ public class PromotionGroupsActivityCreateService {
 
 		if (id > 0L) {
 			applicationEventPublisher.publishEvent(new PromotionGroupActivityCommittedEvent(companyId, id));
-			TransactionSynchronizationManager.registerSynchronization(
-					new TransactionSynchronization() {
-						@Override
-						public void afterCommit() {
-							marketingActivityPostCommitJobsService.enqueueGroupSalespersonItemsShelves(companyId, id);
-						}
-					});
+			marketingActivityPostCommitJobsService.enqueueGroupSalespersonItemsShelves(companyId, id);
 		}
 
 		return toResponseMap(entity, now);

@@ -32,8 +32,6 @@ import cn.shopex.ecshopx.common.port.distribution.DistributorAftersalesAddressDe
 import cn.shopex.ecshopx.common.port.distribution.OfflineAftersalesDistributorHeadReadPort;
 import cn.shopex.ecshopx.common.port.aftersales.AftersalesBrokeragePort;
 import cn.shopex.ecshopx.common.port.order.OrderItemsProfitWritePort;
-import cn.shopex.ecshopx.common.order.presale.PresaleAftersalesRefundAllocator;
-import cn.shopex.ecshopx.common.port.order.AftersalesPresaleRefundScopePort;
 import cn.shopex.ecshopx.common.port.order.OrderNormalOrderItemsReadPort;
 import cn.shopex.ecshopx.common.port.order.OrderProcessLogPublishPort;
 import cn.shopex.ecshopx.common.port.order.OrderValidityPlatformSettingReadPort;
@@ -115,7 +113,6 @@ public class AftersalesApplyShopApplyByNumHandleService {
 	private final SendAfterSaleWaitDealNoticeJobDispatchPublisher sendAfterSaleWaitDealNoticeJobDispatchPublisher;
 	private final OrderValidityPlatformSettingReadPort orderValidityPlatformSettingReadPort;
 	private final OrderNormalOrderItemsReadPort orderNormalOrderItemsReadPort;
-	private final AftersalesPresaleRefundScopePort aftersalesPresaleRefundScopePort;
 	private final StringRedisTemplate companysRedisTemplate;
 	private final ObjectMapper objectMapper;
 	private final TransactionTemplate transactionTemplate;
@@ -158,8 +155,7 @@ public class AftersalesApplyShopApplyByNumHandleService {
 			@Qualifier("tradeRefundAsyncFanOut") TradeRefundDispatchPublisher tradeRefundDispatchPublisher,
 			@Qualifier("tradeAftersalesAsyncFanOut") TradeAftersalesDispatchPublisher tradeAftersalesDispatchPublisher,
 			ThirdPartyTradeAftersalesSaasErpDispatchPublisher thirdPartyTradeAftersalesSaasErpDispatchPublisher,
-			MessageSource messageSource,
-			AftersalesPresaleRefundScopePort aftersalesPresaleRefundScopePort) {
+			MessageSource messageSource) {
 		this.aftersalesMapper = aftersalesMapper;
 		this.aftersalesDetailMapper = aftersalesDetailMapper;
 		this.aftersalesRefundService = aftersalesRefundService;
@@ -176,7 +172,6 @@ public class AftersalesApplyShopApplyByNumHandleService {
 		this.sendAfterSaleWaitDealNoticeJobDispatchPublisher = sendAfterSaleWaitDealNoticeJobDispatchPublisher;
 		this.orderValidityPlatformSettingReadPort = orderValidityPlatformSettingReadPort;
 		this.orderNormalOrderItemsReadPort = orderNormalOrderItemsReadPort;
-		this.aftersalesPresaleRefundScopePort = aftersalesPresaleRefundScopePort;
 		this.companysRedisTemplate = companysRedisTemplate;
 		this.objectMapper = objectMapper;
 		this.transactionTemplate = new TransactionTemplate(platformTransactionManager);
@@ -203,8 +198,6 @@ public class AftersalesApplyShopApplyByNumHandleService {
 	public void shopApplyByNumHandle(
 			Map<String, Object> orderInfo, Map<String, Object> trade, Map<String, Object> data) {
 		long companyId = longVal(data.get("company_id"));
-		aftersalesPresaleRefundScopePort.resolveScope(companyId, longVal(data.get("order_id")))
-				.ifPresent(scope -> data.put("presale_node_types", scope.nodeTypes()));
 		String rt0 = strOrDefault(data.get("return_type"), "logistics");
 		if ("offline".equalsIgnoreCase(rt0) && longVal(data.get("aftersales_address_id")) > 0L) {
 			resolveOfflineAftersalesReturn(companyId, orderInfo, data);
@@ -254,6 +247,30 @@ public class AftersalesApplyShopApplyByNumHandleService {
 	 * {@code listener:thirdparty.listeners.TradeRefundSendSaasErp}); register that listener only once
 	 * in {@code SystemLinkTradeRefundDispatchListenerRegistrationConfig}.
 	 */
+	private void publishApplyRedisDispatchesInTransaction(
+			long companyId, Map<String, Object> data, TxOutcome outcome, AftersalesApplyPostCommitCommand cmd) {
+		String ast = str(data.get("aftersales_type"));
+		if ("REFUND_GOODS".equals(ast) || "EXCHANGING_GOODS".equals(ast)) {
+			tradeAftersalesDispatchPublisher.publish(outcome.aftersalesPayload());
+			thirdPartyTradeAftersalesSaasErpDispatchPublisher.publish(outcome.aftersalesPayload());
+		} else {
+			Map<String, Object> refundRow = outcome.refundPayload();
+			mergeAftersalesHeadIntoRefundMapInPlace(refundRow, outcome.aftersalesPayload());
+			tradeRefundDispatchPublisher.publish(refundRow);
+			Map<String, Object> invoiceSnapshot = outcome.aftersalesPayload();
+			if (invoiceSnapshot != null) {
+				invoiceRedJobDispatchPublisher.publish(new LinkedHashMap<>(invoiceSnapshot));
+			}
+		}
+
+		sendAfterSaleWaitDealNoticeJobDispatchPublisher.publish(companyId, cmd.aftersalesBn());
+		Map<String, Object> jstPayload = outcome.jushuitanBusPayload();
+		if (jstPayload != null && !jstPayload.isEmpty()) {
+			jushuitanTradeAftersalesDispatchPublisher.publish(jstPayload);
+		}
+		aftersalesApplyAsyncPort.dispatchPostCommitSideEffects(cmd);
+	}
+
 	private void performPostCommitOrdered(
 			long companyId,
 			Map<String, Object> orderInfo,
@@ -275,27 +292,14 @@ public class AftersalesApplyShopApplyByNumHandleService {
 					.increment(redisKey, merchantRaw + "_merchant_orderAftersales", 1L);
 		}
 
-		String ast = str(data.get("aftersales_type"));
-		if ("REFUND_GOODS".equals(ast) || "EXCHANGING_GOODS".equals(ast)) {
-			tradeAftersalesDispatchPublisher.publish(outcome.aftersalesPayload());
-			thirdPartyTradeAftersalesSaasErpDispatchPublisher.publish(outcome.aftersalesPayload());
-		} else {
+		if (!"REFUND_GOODS".equals(str(data.get("aftersales_type")))
+				&& !"EXCHANGING_GOODS".equals(str(data.get("aftersales_type")))) {
 			Map<String, Object> refundRow = outcome.refundPayload();
 			mergeAftersalesHeadIntoRefundMapInPlace(refundRow, outcome.aftersalesPayload());
-			tradeRefundDispatchPublisher.publish(refundRow);
 			applicationEventPublisher.publishEvent(new SaasErpRefundSpringEvent(this, refundRow));
-			Map<String, Object> invoiceSnapshot = outcome.aftersalesPayload();
-			if (invoiceSnapshot != null) {
-				invoiceRedJobDispatchPublisher.publish(new LinkedHashMap<>(invoiceSnapshot));
-			}
 		}
 
-		sendAfterSaleWaitDealNoticeJobDispatchPublisher.publish(companyId, cmd.aftersalesBn());
-		Map<String, Object> jstPayload = outcome.jushuitanBusPayload();
-		if (jstPayload != null && !jstPayload.isEmpty()) {
-			jushuitanTradeAftersalesDispatchPublisher.publish(jstPayload);
-		}
-
+		// WDT bus payload uses a post-commit reload of the aftersales header row.
 		Aftersales persisted =
 				aftersalesMapper.selectOne(
 						new LambdaQueryWrapper<Aftersales>()
@@ -306,8 +310,6 @@ public class AftersalesApplyShopApplyByNumHandleService {
 			wdtErpTradeAfterSaleDispatchPublisher.publish(
 					wdtErpTradeAfterSaleBusPayloadBuilder.build(persisted));
 		}
-
-		aftersalesApplyAsyncPort.dispatchPostCommitSideEffects(cmd);
 	}
 
 	private TxOutcome runTransactionalCore(
@@ -340,24 +342,6 @@ public class AftersalesApplyShopApplyByNumHandleService {
 		BigDecimal subItemFeeBd = BigDecimal.ZERO;
 		BigDecimal subItemPointBd = BigDecimal.ZERO;
 		boolean isRefundFreightFlag = false;
-
-		// 预售已发货售后：按节点快照封顶（定金+尾款均可申请）
-		BigDecimal presaleCashCapBd = null;
-		BigDecimal presalePointCapBd = null;
-		Optional<AftersalesPresaleRefundScopePort.PresaleRefundScope> presaleScope =
-				aftersalesPresaleRefundScopePort.resolveScope(companyId, orderId);
-		if (presaleScope.isPresent()) {
-			presaleCashCapBd = bdInt(presaleScope.get().refundableCash());
-			presalePointCapBd = bdInt(presaleScope.get().refundablePoint());
-			// 同一订单可能已分多次申请，扣掉历史已申请金额
-			for (Map<String, Object> ol : orderLines) {
-				long subOrderId = longVal(ol.get("id"));
-				presaleCashCapBd = presaleCashCapBd.subtract(
-						bdInt(aftersalesApplyDetailQueryService.sumAppliedRefundFee(companyId, orderId, subOrderId)));
-				presalePointCapBd = presalePointCapBd.subtract(
-						bdInt(aftersalesApplyDetailQueryService.sumAppliedRefundPoint(companyId, orderId, subOrderId)));
-			}
-		}
 
 		for (Map<String, Object> v : detailList) {
 			long subId = longVal(v.get("id"));
@@ -405,15 +389,6 @@ public class AftersalesApplyShopApplyByNumHandleService {
 				} else {
 					throw new ResourceException(message(MSG_DATA_ABNORMAL, DEFAULT_DATA_ABNORMAL));
 				}
-			}
-
-			if (presaleCashCapBd != null && refundFeeBd.compareTo(presaleCashCapBd) > 0) {
-				refundFeeBd = presaleCashCapBd.max(BigDecimal.ZERO);
-				subItemFeeBd = refundFeeBd;
-			}
-			if (presalePointCapBd != null && refundPointBd.compareTo(presalePointCapBd) > 0) {
-				refundPointBd = presalePointCapBd.max(BigDecimal.ZERO);
-				subItemPointBd = refundPointBd;
 			}
 
 			totalRefundFeeBd = totalRefundFeeBd.add(refundFeeBd);
@@ -594,31 +569,24 @@ public class AftersalesApplyShopApplyByNumHandleService {
 		refundParam.put("return_point", bdToNonNegInt(totalReturnPointBd));
 		refundParam.put("merchant_id", longVal(orderInfo.get("merchant_id")));
 		refundParam.put("refund_status", "READY");
-		refundParam.put("presale_node_types", data.getOrDefault("presale_node_types", ""));
 		refundParam.put("supplier_id", longVal(aftersalesData.get("supplier_id")));
-		int freightFen = 0;
 		if (refundFreight) {
 			boolean returnFreight = freightBd.signum() > 0 || freightPointBd.signum() > 0;
 			refundParam.put("return_freight", returnFreight ? 1 : 0);
 			refundParam.put("freight_type", orderFreightType);
 			if ("cash".equals(orderFreightType)) {
-				freightFen = bdToNonNegInt(freightBd);
+				refundParam.put("freight", bdToNonNegInt(freightBd));
 			} else {
-				freightFen = bdToNonNegInt(freightPointBd);
+				refundParam.put("freight", bdToNonNegInt(freightPointBd));
 			}
-			refundParam.put("freight", freightFen);
 		} else {
 			refundParam.put(
 					"freight_type", str(orderInfo.get("freight_type")).isEmpty() ? "cash" : orderFreightType);
 			refundParam.put("freight", 0);
 		}
 
-		long refundBn = createPresaleAwareRefunds(
-				refundParam,
-				presaleScope.orElse(null),
-				bdToNonNegInt(subItemFeeBd),
-				bdToNonNegInt(subItemPointBd),
-				freightFen);
+		aftersalesRefundService.createRefund(refundParam);
+		long refundBn = longVal(refundParam.get("refund_bn"));
 
 		Map<String, Object> log = new LinkedHashMap<>();
 		log.put("order_id", orderId);
@@ -641,6 +609,8 @@ public class AftersalesApplyShopApplyByNumHandleService {
 						buildRefundPayload(refundParam, refundBn),
 						jushuitanTradeAftersalesBusPayloadBuilder.build(main, data));
 		AftersalesApplyPostCommitCommand cmd = asyncCmdHolder[0];
+
+		publishApplyRedisDispatchesInTransaction(companyId, data, outcome, cmd);
 
 		if (TransactionSynchronizationManager.isSynchronizationActive()) {
 			final long cid = companyId;
@@ -731,84 +701,6 @@ public class AftersalesApplyShopApplyByNumHandleService {
 				retDist != null ? longVal(retDist) : longVal(data.get("distributor_id")));
 		m.put("freight", 0);
 		return m;
-	}
-
-	/**
-	 * 定金预售且节点含 deposit+tail：拆成两张 READY 退款单（运费只落尾款）；否则单张。
-	 *
-	 * @return 首张退款单 bn（兼容后置事件）
-	 */
-	private long createPresaleAwareRefunds(
-			Map<String, Object> baseParam,
-			AftersalesPresaleRefundScopePort.PresaleRefundScope scope,
-			int refundFee,
-			int refundPoint,
-			int freightFen) {
-		if (scope == null || scope.nodes() == null || scope.nodes().size() < 2) {
-			aftersalesRefundService.createRefund(baseParam);
-			return longVal(baseParam.get("refund_bn"));
-		}
-		boolean hasDeposit = false;
-		boolean hasTail = false;
-		int depositCash = 0;
-		int depositPoint = 0;
-		int tailCash = 0;
-		int tailPoint = 0;
-		String depositTradeId = "";
-		String tailTradeId = "";
-		for (AftersalesPresaleRefundScopePort.NodeCap n : scope.nodes()) {
-			if ("deposit".equals(n.nodeType())) {
-				hasDeposit = true;
-				depositCash = n.cashCap();
-				depositPoint = n.pointCap();
-				depositTradeId = n.tradeId() == null ? "" : n.tradeId();
-			} else if ("tail".equals(n.nodeType())) {
-				hasTail = true;
-				tailCash = n.cashCap();
-				tailPoint = n.pointCap();
-				tailTradeId = n.tradeId() == null ? "" : n.tradeId();
-			}
-		}
-		if (!hasDeposit || !hasTail) {
-			aftersalesRefundService.createRefund(baseParam);
-			return longVal(baseParam.get("refund_bn"));
-		}
-		List<PresaleAftersalesRefundAllocator.Slice> slices =
-				PresaleAftersalesRefundAllocator.splitPreferTail(
-						refundFee,
-						refundPoint,
-						freightFen,
-						depositCash,
-						depositPoint,
-						tailCash,
-						tailPoint,
-						true,
-						true);
-		long firstBn = 0L;
-		for (PresaleAftersalesRefundAllocator.Slice slice : slices) {
-			Map<String, Object> p = new LinkedHashMap<>(baseParam);
-			p.put("presale_node_types", slice.nodeType());
-			p.put("refund_fee", slice.refundFee());
-			p.put("refund_point", slice.refundPoint());
-			p.put("freight", slice.freight());
-			p.put("return_freight", slice.returnFreight());
-			String tid = "tail".equals(slice.nodeType()) ? tailTradeId : depositTradeId;
-			if (!tid.isEmpty()) {
-				p.put("trade_id", tid);
-			}
-			BigDecimal rate = toBd(p.get("cur_fee_rate"));
-			p.put(
-					"cur_pay_fee",
-					BigDecimal.valueOf(slice.refundFee())
-							.multiply(rate)
-							.setScale(0, RoundingMode.HALF_UP)
-							.toPlainString());
-			aftersalesRefundService.createRefund(p);
-			if (firstBn == 0L) {
-				firstBn = longVal(p.get("refund_bn"));
-			}
-		}
-		return firstBn;
 	}
 
 	private boolean isRefundFinishByNum(

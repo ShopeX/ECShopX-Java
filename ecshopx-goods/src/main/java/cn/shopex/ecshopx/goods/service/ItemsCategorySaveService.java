@@ -86,11 +86,11 @@ public class ItemsCategorySaveService {
 				|| !TransactionSynchronizationManager.isSynchronizationActive()) {
 			return;
 		}
+		goodsItemCategoryAddDispatchPublisher.publish(companyId);
 		List<Long> ids = new ArrayList<>(syncCategoryIds);
 		TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
 			@Override
 			public void afterCommit() {
-				goodsItemCategoryAddDispatchPublisher.publish(companyId);
 				for (Long cid : ids) {
 					if (cid != null && cid > 0) {
 						openPlatformCategorySyncPort.dispatchIfAuthAllows(companyId, cid);

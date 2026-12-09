@@ -219,13 +219,7 @@ public class ServiceOrderZitiWriteoffService {
 	}
 
 	private void scheduleWxOrderShippingDispatchAfterCommit(Map<String, Object> shippingPayload) {
-		TransactionSynchronizationManager.registerSynchronization(
-				new TransactionSynchronization() {
-					@Override
-					public void afterCommit() {
-						wxOrderShippingDispatchPublisher.publish(shippingPayload);
-					}
-				});
+		wxOrderShippingDispatchPublisher.publish(shippingPayload);
 	}
 
 	private int sumSubOrderNumsForAftersalesPolicy(long companyId, long orderId) {

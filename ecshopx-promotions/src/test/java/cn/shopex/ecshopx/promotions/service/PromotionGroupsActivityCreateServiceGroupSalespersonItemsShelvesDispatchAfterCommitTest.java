@@ -14,13 +14,13 @@ import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 import cn.shopex.ecshopx.common.dispatch.SavePromotionItemTagJobDispatchPublisher;
 import cn.shopex.ecshopx.common.goods.MarketingActivityCatalogAccess;
 import cn.shopex.ecshopx.promotions.domain.PromotionGroupsActivity;
+import cn.shopex.ecshopx.promotions.service.event.PromotionGroupActivityCommittedEvent;
 import cn.shopex.ecshopx.promotions.mapper.PromotionGroupsActivityMapper;
 import cn.shopex.ecshopx.promotions.service.PromotionGroupsRelGoodsWriteService.NormalizedGroupSkuItem;
 import cn.shopex.ecshopx.promotions.service.multilang.PromotionGroupsActivityMultiLangWriteService;
@@ -56,7 +56,7 @@ class PromotionGroupsActivityCreateServiceGroupSalespersonItemsShelvesDispatchAf
 	}
 
 	@Test
-	void createPromotionGroupsActivity_whenTransactionCommits_invokesEnqueueGroupSalespersonItemsShelvesOnceAfterCommit_withGroupActivityType() {
+	void createPromotionGroupsActivity_invokesGroupShelvesEnqueueInTx_andSpringEventInTx() {
 		MessageSource messageSource = mock(MessageSource.class);
 		when(messageSource.getMessage(anyString(), any(), any(Locale.class)))
 				.thenAnswer(invocation -> String.valueOf(invocation.getArgument(0)));
@@ -127,8 +127,7 @@ class PromotionGroupsActivityCreateServiceGroupSalespersonItemsShelvesDispatchAf
 						validationService,
 						tagPublisher,
 						marketingActivityPostCommitJobsService,
-						relGoodsWriteService,
-				mock(PresalePromotionItemGuard.class));
+						relGoodsWriteService);
 
 		PlatformTransactionManager txMgr = mock(PlatformTransactionManager.class);
 		when(txMgr.getTransaction(any()))
@@ -176,12 +175,14 @@ class PromotionGroupsActivityCreateServiceGroupSalespersonItemsShelvesDispatchAf
 									eq(Map.of(ITEM_ID, new BigDecimal("9.99"))));
 					verify(relGoodsWriteService)
 							.replaceRelGoods(eq(GROUPS_ACTIVITY_ID), eq(COMPANY_ID), anyList(), anyInt());
-					verifyNoInteractions(marketingActivityPostCommitJobsService);
+					verify(applicationEventPublisher)
+							.publishEvent(isA(PromotionGroupActivityCommittedEvent.class));
+					verify(marketingActivityPostCommitJobsService)
+							.enqueueGroupSalespersonItemsShelves(eq(COMPANY_ID), eq(GROUPS_ACTIVITY_ID));
 				});
 
-		verify(marketingActivityPostCommitJobsService)
-				.enqueueGroupSalespersonItemsShelves(eq(COMPANY_ID), eq(GROUPS_ACTIVITY_ID));
 		verifyNoMoreInteractions(marketingActivityPostCommitJobsService);
+		verifyNoMoreInteractions(applicationEventPublisher);
 	}
 
 	private static Map<String, Object> baselineCreateParams() {

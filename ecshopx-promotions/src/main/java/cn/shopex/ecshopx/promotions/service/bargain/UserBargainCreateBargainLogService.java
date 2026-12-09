@@ -290,27 +290,12 @@ public class UserBargainCreateBargainLogService {
 		final Long promotionEndTimeForNotify = promotion.getEndTime();
 		final long bargainOwnerUserId = targetUserId;
 		if (!ordered && (umkt - floor - totalCutdown) <= 0) {
-			if (TransactionSynchronizationManager.isSynchronizationActive()) {
-				TransactionSynchronizationManager.registerSynchronization(
-						new TransactionSynchronization() {
-							@Override
-							public void afterCommit() {
-								bargainFinishSendSmsNoticeJobDispatchPublisher.publishBargainFinishSendSmsNotice(
-										companyId,
-										bargainOwnerUserId,
-										bargainSnapshotFieldsForNotify(snapshotForNotify),
-										promotionEndTimeForNotify,
-										locale);
-							}
-						});
-			} else {
-				bargainFinishSendSmsNoticeJobDispatchPublisher.publishBargainFinishSendSmsNotice(
-						companyId,
-						bargainOwnerUserId,
-						bargainSnapshotFieldsForNotify(snapshotForNotify),
-						promotionEndTimeForNotify,
-						locale);
-			}
+			bargainFinishSendSmsNoticeJobDispatchPublisher.publishBargainFinishSendSmsNotice(
+					companyId,
+					bargainOwnerUserId,
+					bargainSnapshotFieldsForNotify(snapshotForNotify),
+					promotionEndTimeForNotify,
+					locale);
 		}
 
 		return row;

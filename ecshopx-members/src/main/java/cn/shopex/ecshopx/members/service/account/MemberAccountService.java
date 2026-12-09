@@ -397,10 +397,10 @@ public class MemberAccountService {
 		if (!TransactionSynchronizationManager.isSynchronizationActive()) {
 			throw new BadRequestException("createMemberForWxappBind requires active transaction synchronization");
 		}
+		membersCreateMemberSuccessDispatchPublisher.publish(eventData);
 		TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
 			@Override
 			public void afterCommit() {
-				membersCreateMemberSuccessDispatchPublisher.publish(eventData);
 				String ymd = LocalDate.now().format(DateTimeFormatter.BASIC_ISO_DATE);
 				sharedStringRedisTemplate.opsForSet().add("Member:" + companyId + ":" + ymd, String.valueOf(userId));
 			}
@@ -634,32 +634,13 @@ public class MemberAccountService {
 		if (!TransactionSynchronizationManager.isSynchronizationActive()) {
 			throw new BadRequestException("createMemberLocalAutoRegister requires active transaction synchronization");
 		}
+		membersCreateMemberSuccessDispatchPublisher.publish(eventData);
+		enqueueBindSalespersonAfterMemberCreateIfNeeded(companyId, userId, mobilePlain, ext);
 		TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
 			@Override
 			public void afterCommit() {
-				membersCreateMemberSuccessDispatchPublisher.publish(eventData);
 				String ymd = LocalDate.now().format(DateTimeFormatter.BASIC_ISO_DATE);
 				sharedStringRedisTemplate.opsForSet().add("Member:" + companyId + ":" + ymd, String.valueOf(userId));
-				String workUseridRaw = stringVal(ext.get("work_userid"));
-				if (StringUtils.hasText(workUseridRaw.trim()) && numberOrZero(ext.get("channel")) == 1) {
-					// work_userid + channel 1: enqueue bind-salesperson; DM-after-member-create vs standard path per point-integration gate.
-					if (dmCrmSettingReadPort.isPointIntegrationOpen(companyId)) {
-						bindSalsepersonJobDispatchPublisher.enqueueBindSalsepersonAfterDmMemberCreate(
-								companyId,
-								stringVal(ext.get("unionid")).trim(),
-								workUseridRaw.trim(),
-								1,
-								mobilePlain);
-					} else {
-						bindSalsepersonJobDispatchPublisher.enqueueBindSalseperson(
-								companyId,
-								stringVal(ext.get("unionid")).trim(),
-								workUseridRaw.trim(),
-								1,
-								mobilePlain,
-								userId);
-					}
-				}
 			}
 		});
 
@@ -2007,10 +1988,10 @@ public class MemberAccountService {
 		if (!TransactionSynchronizationManager.isSynchronizationActive()) {
 			throw new BadRequestException("registerShuyunMember requires active transaction synchronization");
 		}
+		membersCreateMemberSuccessDispatchPublisher.publish(eventData);
 		TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
 			@Override
 			public void afterCommit() {
-				membersCreateMemberSuccessDispatchPublisher.publish(eventData);
 				String ymd = LocalDate.now().format(DateTimeFormatter.BASIC_ISO_DATE);
 				sharedStringRedisTemplate.opsForSet().add("Member:" + companyId + ":" + ymd, String.valueOf(userId));
 			}
@@ -2516,26 +2497,51 @@ public class MemberAccountService {
 		if (!TransactionSynchronizationManager.isSynchronizationActive()) {
 			throw new BadRequestException("creatMemberForH5Post requires active transaction synchronization");
 		}
-		TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-			@Override
-			public void afterCommit() {
-				membersCreateMemberSuccessDispatchPublisher.publish(eventData);
-				if (includeDailyRedisSet) {
+		membersCreateMemberSuccessDispatchPublisher.publish(eventData);
+		String workUseridRaw = stringVal(postData.get("work_userid"));
+		if (StringUtils.hasText(workUseridRaw.trim()) && numberOrZero(postData.get("channel")) == 1) {
+			bindSalsepersonJobDispatchPublisher.enqueueBindSalseperson(
+					companyId,
+					stringVal(postData.get("unionid")).trim(),
+					workUseridRaw.trim(),
+					1,
+					mobilePlain,
+					userId);
+		}
+		if (includeDailyRedisSet) {
+			TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+				@Override
+				public void afterCommit() {
 					String ymd = LocalDate.now().format(DateTimeFormatter.BASIC_ISO_DATE);
 					sharedStringRedisTemplate.opsForSet().add("Member:" + companyId + ":" + ymd, String.valueOf(userId));
 				}
-				String workUseridRaw = stringVal(postData.get("work_userid"));
-				if (StringUtils.hasText(workUseridRaw.trim()) && numberOrZero(postData.get("channel")) == 1) {
-					bindSalsepersonJobDispatchPublisher.enqueueBindSalseperson(
-							companyId,
-							stringVal(postData.get("unionid")).trim(),
-							workUseridRaw.trim(),
-							1,
-							mobilePlain,
-							userId);
-				}
-			}
-		});
+			});
+		}
+	}
+
+	private void enqueueBindSalespersonAfterMemberCreateIfNeeded(
+			long companyId, long userId, String mobilePlain, Map<String, Object> ext) {
+		String workUseridRaw = stringVal(ext.get("work_userid"));
+		if (!StringUtils.hasText(workUseridRaw.trim()) || numberOrZero(ext.get("channel")) != 1) {
+			return;
+		}
+		// work_userid + channel 1: enqueue bind-salesperson; DM-after-member-create vs standard path per point-integration gate.
+		if (dmCrmSettingReadPort.isPointIntegrationOpen(companyId)) {
+			bindSalsepersonJobDispatchPublisher.enqueueBindSalsepersonAfterDmMemberCreate(
+					companyId,
+					stringVal(ext.get("unionid")).trim(),
+					workUseridRaw.trim(),
+					1,
+					mobilePlain);
+		} else {
+			bindSalsepersonJobDispatchPublisher.enqueueBindSalseperson(
+					companyId,
+					stringVal(ext.get("unionid")).trim(),
+					workUseridRaw.trim(),
+					1,
+					mobilePlain,
+					userId);
+		}
 	}
 
 	private static boolean shouldCreateMemberAssociationForH5(String apiFrom, String authType) {

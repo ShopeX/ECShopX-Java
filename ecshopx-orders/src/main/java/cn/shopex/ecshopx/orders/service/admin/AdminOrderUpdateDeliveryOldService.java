@@ -38,8 +38,6 @@ import java.util.Map;
 import java.util.Set;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 /**
  * Admin API to revise delivery details on already-shipped normal orders. On success, publishes an
@@ -291,18 +289,7 @@ public class AdminOrderUpdateDeliveryOldService {
 	}
 
 	private void scheduleNormalOrderDeliveryDispatchAfterCommit(Map<String, Object> normalDeliveryPayload) {
-		Runnable publish = () -> normalOrderDeliveryDispatchPublisher.publish(normalDeliveryPayload);
-		if (TransactionSynchronizationManager.isSynchronizationActive()) {
-			TransactionSynchronizationManager.registerSynchronization(
-					new TransactionSynchronization() {
-						@Override
-						public void afterCommit() {
-							publish.run();
-						}
-					});
-		} else {
-			publish.run();
-		}
+		normalOrderDeliveryDispatchPublisher.publish(normalDeliveryPayload);
 	}
 
 	private JsonNode parseSepInfoRoot(Object sepRaw) {

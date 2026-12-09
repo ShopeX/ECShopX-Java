@@ -246,19 +246,19 @@ public class EmployeeService {
 		boolean subDealer = "dealer".equals(opType) && isDealerSubAccount(deletedOperatorSnapshot);
 		long adapayRelId = subDealer ? toLong(deletedOperatorSnapshot.get("dealer_parent_id")) : deletedOperatorId;
 
-		TransactionSynchronizationManager.registerSynchronization(
-				new TransactionSynchronization() {
-					@Override
-					public void afterCommit() {
-						employeeUserSyncPublisher.publishAfterCommit(syncPayload);
-						if ("dealer".equals(opType)) {
+		employeeUserSyncPublisher.publishAfterCommit(syncPayload);
+		if ("dealer".equals(opType)) {
+			TransactionSynchronizationManager.registerSynchronization(
+					new TransactionSynchronization() {
+						@Override
+						public void afterCommit() {
 							adapayOperationLogRecordPort.logRecord(
 									logParams, actingOperatorId, "delete_operator_dealer", "merchant", actingOperatorId);
 							adapayOperationLogRecordPort.logRecord(
 									logParams, adapayRelId, "delete_operator_dealer", "dealer", actingOperatorId);
 						}
-					}
-				});
+					});
+		}
 	}
 
 	private Map<String, Object> updateOperatorStaffTransactional(
@@ -352,12 +352,12 @@ public class EmployeeService {
 		syncPayload.put("password", updatedRow.get("password"));
 		syncPayload.put("synctype", EMPLOYEE_USER_SYNC_TYPE_UPDATE);
 
+		employeeUserSyncPublisher.publishAfterCommit(syncPayload);
 		TransactionSynchronizationManager.registerSynchronization(
 				new TransactionSynchronization() {
 					@Override
 					public void afterCommit() {
 						companysActivationService.setBlackTokenCache(targetOperatorId, operatorTypeForBlacklist);
-						employeeUserSyncPublisher.publishAfterCommit(syncPayload);
 					}
 				});
 	}
@@ -505,19 +505,19 @@ public class EmployeeService {
 		boolean subDealer = "dealer".equals(params.get("operator_type")) && isDealerSubAccount(createdRow);
 		long adapayRelId = subDealer ? toLong(createdRow.get("dealer_parent_id")) : newOperatorId;
 
-		TransactionSynchronizationManager.registerSynchronization(
-				new TransactionSynchronization() {
-					@Override
-					public void afterCommit() {
-						employeeUserSyncPublisher.publishAfterCommit(syncPayload);
-						if ("dealer".equals(params.get("operator_type"))) {
+		employeeUserSyncPublisher.publishAfterCommit(syncPayload);
+		if ("dealer".equals(params.get("operator_type"))) {
+			TransactionSynchronizationManager.registerSynchronization(
+					new TransactionSynchronization() {
+						@Override
+						public void afterCommit() {
 							adapayOperationLogRecordPort.logRecord(
 									logParams, jwtOperatorId, "create_operator_dealer", "merchant", jwtOperatorId);
 							adapayOperationLogRecordPort.logRecord(
 									logParams, adapayRelId, "create_operator_dealer", "dealer", jwtOperatorId);
 						}
-					}
-				});
+					});
+		}
 	}
 
 	private static boolean isDealerSubAccount(Map<String, Object> createdRow) {

@@ -6,7 +6,6 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
@@ -53,7 +52,7 @@ class PackagePromotionCancelServiceShelvesDispatchAfterCommitTest {
 	}
 
 	@Test
-	void cancel_whenTransactionCommits_invokesSalespersonItemsShelvesJobPublishOnceAfterCommit() {
+	void cancel_invokesSalespersonItemsShelvesJobPublishInTransaction() {
 		MessageSource messageSource = mock(MessageSource.class);
 		when(messageSource.getMessage(any(), any(), any(Locale.class))).thenReturn("err");
 
@@ -116,10 +115,9 @@ class PackagePromotionCancelServiceShelvesDispatchAfterCommitTest {
 				st -> {
 					Map<String, Object> row = svc.cancel(PACKAGE_ID, COMPANY_ID);
 					assertNotNull(row);
-					verifyNoInteractions(shelvesPublisher);
+					verify(shelvesPublisher).publish(eq(COMPANY_ID), eq(PACKAGE_ID), eq("package"));
 				});
 
-		verify(shelvesPublisher).publish(eq(COMPANY_ID), eq(PACKAGE_ID), eq("package"));
 		verifyNoMoreInteractions(shelvesPublisher);
 	}
 }

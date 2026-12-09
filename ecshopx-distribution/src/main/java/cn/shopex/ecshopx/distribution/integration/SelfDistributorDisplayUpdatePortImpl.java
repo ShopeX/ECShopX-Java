@@ -67,22 +67,19 @@ public class SelfDistributorDisplayUpdatePortImpl implements SelfDistributorDisp
 		scheduleDistributionEditAndDistributorUpdateDispatch(row);
 	}
 
-	/** Same ordering as {@code DistributorUpdateOrchestrator#update} after-commit publishes; immediate if no tx sync. */
+	/** Same ordering as {@code DistributorUpdateOrchestrator#update}: REDIS in-tx, SYNC distributor.update after commit. */
 	private void scheduleDistributionEditAndDistributorUpdateDispatch(Map<String, Object> row) {
 		Map<String, Object> rowSnapshot = new LinkedHashMap<>(row);
-		Runnable publishBoth = () -> {
-			distributionEditEventDispatchPublisher.publish(rowSnapshot);
-			distributorUpdateEventDispatchPublisher.publish(rowSnapshot);
-		};
+		distributionEditEventDispatchPublisher.publish(rowSnapshot);
 		if (TransactionSynchronizationManager.isSynchronizationActive()) {
 			TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
 				@Override
 				public void afterCommit() {
-					publishBoth.run();
+					distributorUpdateEventDispatchPublisher.publish(rowSnapshot);
 				}
 			});
 		} else {
-			publishBoth.run();
+			distributorUpdateEventDispatchPublisher.publish(rowSnapshot);
 		}
 	}
 }

@@ -26,8 +26,6 @@ import cn.shopex.ecshopx.goods.dispatch.ItemAddEventDispatchPublisher;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import org.springframework.stereotype.Component;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 @Component
 public class ItemAddEventDispatchPublisherImpl implements ItemAddEventDispatchPublisher {
@@ -40,18 +38,8 @@ public class ItemAddEventDispatchPublisherImpl implements ItemAddEventDispatchPu
 
 	@Override
 	public void schedulePublishAfterCommit(long itemId, long companyId) {
-		Map<String, Object> payload = buildPayload(itemId, companyId);
-		if (TransactionSynchronizationManager.isSynchronizationActive()) {
-			TransactionSynchronizationManager.registerSynchronization(
-					new TransactionSynchronization() {
-						@Override
-						public void afterCommit() {
-							publish(payload);
-						}
-					});
-		} else {
-			publish(payload);
-		}
+		// Invoke during the active business transaction so Redis outbox captures the intent.
+		publish(buildPayload(itemId, companyId));
 	}
 
 	private void publish(Map<String, Object> payload) {

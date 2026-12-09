@@ -36,8 +36,6 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.crypto.bcrypt.BCrypt;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.util.StringUtils;
 
 @Service
@@ -147,7 +145,8 @@ public class OperatorsOpenService {
 		eventPayload.put("notify_email", notifyEmail);
 		eventPayload.put("active_at_epoch_seconds", activeAt);
 		eventPayload.put("expired_at_epoch_seconds", notifyExpiredAt);
-		schedulePublishCompanyCreateAfterCommit(eventPayload);
+		// Redis outbox: publish during the active business transaction.
+		publishCompanyCreate(eventPayload);
 
 		Map<String, Object> out = new LinkedHashMap<>();
 		out.put("operator_id", operatorId);
@@ -166,20 +165,6 @@ public class OperatorsOpenService {
 		}
 		String s = o.toString().trim();
 		return s.isEmpty() ? null : s;
-	}
-
-	private void schedulePublishCompanyCreateAfterCommit(LinkedHashMap<String, Object> eventPayload) {
-		if (TransactionSynchronizationManager.isSynchronizationActive()) {
-			TransactionSynchronizationManager.registerSynchronization(
-					new TransactionSynchronization() {
-						@Override
-						public void afterCommit() {
-							publishCompanyCreate(eventPayload);
-						}
-					});
-		} else {
-			publishCompanyCreate(eventPayload);
-		}
 	}
 
 	private void publishCompanyCreate(LinkedHashMap<String, Object> eventPayload) {

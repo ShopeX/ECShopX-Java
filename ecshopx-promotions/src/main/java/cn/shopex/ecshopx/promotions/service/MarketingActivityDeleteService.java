@@ -143,11 +143,11 @@ public class MarketingActivityDeleteService {
 						List.of(),
 						Map.of(),
 						false);
+		salespersonItemsShelvesJobDispatchPublisher.publish(companyId, marketingId, tagType);
 		TransactionSynchronizationManager.registerSynchronization(
 				new TransactionSynchronization() {
 					@Override
 					public void afterCommit() {
-						salespersonItemsShelvesJobDispatchPublisher.publish(companyId, marketingId, tagType);
 						applicationEventPublisher.publishEvent(event);
 					}
 				});
@@ -194,11 +194,11 @@ public class MarketingActivityDeleteService {
 						List.of(),
 						Map.of(),
 						false);
+		salespersonItemsShelvesJobDispatchPublisher.publish(companyId, marketingId, tagType);
 		TransactionSynchronizationManager.registerSynchronization(
 				new TransactionSynchronization() {
 					@Override
 					public void afterCommit() {
-						salespersonItemsShelvesJobDispatchPublisher.publish(companyId, marketingId, tagType);
 						applicationEventPublisher.publishEvent(event);
 					}
 				});

@@ -9,7 +9,6 @@ import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
@@ -64,7 +63,7 @@ class PackagePromotionCreateServiceUpdateShelvesDispatchAfterCommitTest {
 	}
 
 	@Test
-	void update_whenTransactionCommits_invokesSalespersonItemsShelvesJobPublishOnceAfterCommit() {
+	void update_invokesSalespersonItemsShelvesJobPublishInTransaction() {
 		MessageSource messageSource = mock(MessageSource.class);
 		when(messageSource.getMessage(any(), any(), any(Locale.class))).thenReturn("err");
 
@@ -124,8 +123,7 @@ class PackagePromotionCreateServiceUpdateShelvesDispatchAfterCommitTest {
 						mainRelMapper,
 						itemMapper,
 						shelvesPublisher,
-						new ObjectMapper(),
-				mock(PresalePromotionItemGuard.class));
+						new ObjectMapper());
 
 		PlatformTransactionManager txMgr = mock(PlatformTransactionManager.class);
 		when(txMgr.getTransaction(any()))
@@ -158,10 +156,9 @@ class PackagePromotionCreateServiceUpdateShelvesDispatchAfterCommitTest {
 					Map<String, Object> row =
 							svc.update(Long.toString(PACKAGE_ID), params, "zh-CN");
 					assertNotNull(row);
-					verifyNoInteractions(shelvesPublisher);
+					verify(shelvesPublisher).publish(eq(COMPANY_ID), eq(PACKAGE_ID), eq("package"));
 				});
 
-		verify(shelvesPublisher).publish(eq(COMPANY_ID), eq(PACKAGE_ID), eq("package"));
 		verifyNoMoreInteractions(shelvesPublisher);
 	}
 

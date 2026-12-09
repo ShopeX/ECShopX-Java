@@ -153,10 +153,10 @@ public class OpenapiThirdApiV2DistributorUpdateService {
 			internalHolder[0] = internal;
 			Map<String, Object> rowSnapshot = new LinkedHashMap<>(internal);
 
+			distributionEditEventDispatchPublisher.publish(rowSnapshot);
 			TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
 				@Override
 				public void afterCommit() {
-					distributionEditEventDispatchPublisher.publish(rowSnapshot);
 					distributorUpdateEventDispatchPublisher.publish(rowSnapshot);
 				}
 			});

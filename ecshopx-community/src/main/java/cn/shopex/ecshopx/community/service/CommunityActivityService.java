@@ -311,19 +311,8 @@ public class CommunityActivityService {
 			validateChiefManualSuccessConditions(activityId, companyId, distributorRaw);
 		}
 		List<List<CommunityActivityCancelOrderRow>> pendingBatches = new ArrayList<>();
-		boolean[] syncRegistered = { false };
 		transactionTemplate.executeWithoutResult(
 				st -> {
-					if (TransactionSynchronizationManager.isSynchronizationActive()) {
-						syncRegistered[0] = true;
-						TransactionSynchronizationManager.registerSynchronization(
-								new TransactionSynchronization() {
-									@Override
-									public void afterCommit() {
-										publishChiefCancelBatches(pendingBatches);
-									}
-								});
-					}
 					int nowSec = (int) (System.currentTimeMillis() / 1000L);
 					LambdaUpdateWrapper<CommunityActivity> uw = new LambdaUpdateWrapper<>();
 					uw.eq(CommunityActivity::getActivityId, activityId)
@@ -335,10 +324,8 @@ public class CommunityActivityService {
 					} else if ("success".equals(activityStatus)) {
 						buildChiefCancelOrderBatches(activityId, ActivityOrderCancelScope.SUCCESS, chiefId, pendingBatches);
 					}
+					publishChiefCancelBatches(pendingBatches);
 				});
-		if (!syncRegistered[0]) {
-			publishChiefCancelBatches(pendingBatches);
-		}
 		return Map.of("activity_id", activityId, "activity_status", activityStatus);
 	}
 
@@ -394,17 +381,7 @@ public class CommunityActivityService {
 		if (rows == null || rows.isEmpty()) {
 			return;
 		}
-		if (TransactionSynchronizationManager.isSynchronizationActive()) {
-			TransactionSynchronizationManager.registerSynchronization(
-					new TransactionSynchronization() {
-						@Override
-						public void afterCommit() {
-							cancelActivityOrdersJobDispatchPublisher.publishBatch(rows);
-						}
-					});
-		} else {
-			cancelActivityOrdersJobDispatchPublisher.publishBatch(rows);
-		}
+		cancelActivityOrdersJobDispatchPublisher.publishBatch(rows);
 	}
 
 	private void buildChiefCancelOrderBatches(

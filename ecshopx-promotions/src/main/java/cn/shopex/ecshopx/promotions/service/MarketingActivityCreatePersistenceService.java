@@ -147,10 +147,10 @@ public class MarketingActivityCreatePersistenceService {
 				Map.of(),
 				false);
 		params.remove("_tag_job_item_ids");
+		salespersonItemsShelvesJobDispatchPublisher.publish(companyId, marketingId, marketingTypeRaw);
 		TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
 			@Override
 			public void afterCommit() {
-				salespersonItemsShelvesJobDispatchPublisher.publish(companyId, marketingId, marketingTypeRaw);
 				applicationEventPublisher.publishEvent(event);
 			}
 		});
@@ -235,11 +235,11 @@ public class MarketingActivityCreatePersistenceService {
 						Map.of(),
 						false);
 		params.remove("_tag_job_item_ids");
+		salespersonItemsShelvesJobDispatchPublisher.publish(companyId, marketingId, marketingTypeRaw);
 		TransactionSynchronizationManager.registerSynchronization(
 				new TransactionSynchronization() {
 					@Override
 					public void afterCommit() {
-						salespersonItemsShelvesJobDispatchPublisher.publish(companyId, marketingId, marketingTypeRaw);
 						applicationEventPublisher.publishEvent(event);
 					}
 				});

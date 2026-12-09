@@ -9,7 +9,6 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.same;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doNothing;
-import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -31,7 +30,6 @@ import java.util.Optional;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
-import org.mockito.InOrder;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.MessageSource;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -55,7 +53,7 @@ class MarketingActivityDeleteServiceShelvesDispatchAfterCommitTest {
 	}
 
 	@Test
-	void deleteMarketingActivity_whenPhysicalDeleteAndTransactionCommits_invokesShelvesPublishBeforeCommittedEvent() {
+	void deleteMarketingActivity_whenPhysicalDelete_invokesShelvesPublishInTx_andSpringEventAfterCommit() {
 		MarketingActivity row = new MarketingActivity();
 		row.setCompanyId(COMPANY_ID);
 		row.setMarketingId(MARKETING_ID);
@@ -132,16 +130,14 @@ class MarketingActivityDeleteServiceShelvesDispatchAfterCommitTest {
 				st -> {
 					Object out = svc.deleteMarketingActivity(COMPANY_ID, MARKETING_ID, true, "zh-CN");
 					assertNotNull(out);
-					verifyNoInteractions(shelvesPublisher);
+					verify(shelvesPublisher).publish(eq(COMPANY_ID), eq(MARKETING_ID), eq(MARKETING_TYPE));
 					verifyNoInteractions(applicationEventPublisher);
 				});
 
-		InOrder order = inOrder(shelvesPublisher, applicationEventPublisher);
-		order.verify(shelvesPublisher).publish(eq(COMPANY_ID), eq(MARKETING_ID), eq(MARKETING_TYPE));
+		verifyNoMoreInteractions(shelvesPublisher);
 		ArgumentCaptor<MarketingActivityCommittedEvent> eventCaptor =
 				ArgumentCaptor.forClass(MarketingActivityCommittedEvent.class);
-		order.verify(applicationEventPublisher).publishEvent(eventCaptor.capture());
-		verifyNoMoreInteractions(shelvesPublisher);
+		verify(applicationEventPublisher).publishEvent(eventCaptor.capture());
 		verifyNoMoreInteractions(applicationEventPublisher);
 
 		MarketingActivityCommittedEvent published = eventCaptor.getValue();

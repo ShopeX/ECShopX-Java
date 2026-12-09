@@ -30,7 +30,6 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.util.StringUtils;
 
@@ -156,12 +155,7 @@ public class AdminMemberMembersInfoUpdateService {
 		if (!TransactionSynchronizationManager.isSynchronizationActive()) {
 			throw new BadRequestException("updateMember requires active transaction synchronization");
 		}
-		TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-			@Override
-			public void afterCommit() {
-				membersUpdateMemberSuccessDispatchPublisher.publish(new LinkedHashMap<>(data));
-			}
-		});
+		membersUpdateMemberSuccessDispatchPublisher.publish(new LinkedHashMap<>(data));
 		return data;
 	}
 

@@ -33,8 +33,6 @@ import java.util.List;
 import java.util.Map;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.util.StringUtils;
 
 /**
@@ -125,13 +123,8 @@ public class DistributorCreateOrchestrator {
 		}
 
 		Map<String, Object> rowSnapshot = new LinkedHashMap<>(row);
-		TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-			@Override
-			public void afterCommit() {
-				createDistributorJobDispatchPublisher.enqueueAfterDistributorCreate(rowSnapshot);
-				distributionAddEventDispatchPublisher.publish(rowSnapshot);
-			}
-		});
+		createDistributorJobDispatchPublisher.enqueueAfterDistributorCreate(rowSnapshot);
+		distributionAddEventDispatchPublisher.publish(rowSnapshot);
 		return row;
 	}
 

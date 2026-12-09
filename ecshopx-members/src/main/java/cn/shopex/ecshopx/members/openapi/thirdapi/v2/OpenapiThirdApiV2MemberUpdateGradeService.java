@@ -173,18 +173,7 @@ public class OpenapiThirdApiV2MemberUpdateGradeService {
 	}
 
 	private void scheduleMemberUpgradeJobAfterCommit(long companyId, Map<String, Object> activityMemberInfo) {
-		if (!TransactionSynchronizationManager.isSynchronizationActive()) {
-			firePromotionsActivityDispatchPublisher.publish(companyId, activityMemberInfo, "member_upgrade");
-			return;
-		}
-		TransactionSynchronizationManager.registerSynchronization(
-				new TransactionSynchronization() {
-					@Override
-					public void afterCommit() {
-						firePromotionsActivityDispatchPublisher.publish(
-								companyId, activityMemberInfo, "member_upgrade");
-					}
-				});
+		firePromotionsActivityDispatchPublisher.publish(companyId, activityMemberInfo, "member_upgrade");
 	}
 
 	private static int phpIntTotalConsumption(Object promotionCondition) {

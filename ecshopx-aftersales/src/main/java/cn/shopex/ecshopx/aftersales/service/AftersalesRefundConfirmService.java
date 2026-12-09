@@ -83,7 +83,6 @@ public class AftersalesRefundConfirmService {
 	private final AftersalesAgreedCouponRestorePort aftersalesAgreedCouponRestorePort;
 	private final PosOrderDocAccessPort posOrderDocAccessPort;
 	private final AftersalesRefuseWxaNotifyService aftersalesRefuseWxaNotifyService;
-	private final AftersalesPresaleRefundAmountApplier aftersalesPresaleRefundAmountApplier;
 
 	public AftersalesRefundConfirmService(
 			AftersalesMapper aftersalesMapper,
@@ -105,8 +104,7 @@ public class AftersalesRefundConfirmService {
 			ThirdPartyTradeAftersalesUpdateSaasErpDispatchPublisher thirdPartyTradeAftersalesUpdateSaasErpDispatchPublisher,
 			AftersalesAgreedCouponRestorePort aftersalesAgreedCouponRestorePort,
 			PosOrderDocAccessPort posOrderDocAccessPort,
-			AftersalesRefuseWxaNotifyService aftersalesRefuseWxaNotifyService,
-			AftersalesPresaleRefundAmountApplier aftersalesPresaleRefundAmountApplier) {
+			AftersalesRefuseWxaNotifyService aftersalesRefuseWxaNotifyService) {
 		this.aftersalesMapper = aftersalesMapper;
 		this.aftersalesDetailMapper = aftersalesDetailMapper;
 		this.aftersalesRefundService = aftersalesRefundService;
@@ -127,7 +125,6 @@ public class AftersalesRefundConfirmService {
 		this.aftersalesAgreedCouponRestorePort = aftersalesAgreedCouponRestorePort;
 		this.posOrderDocAccessPort = posOrderDocAccessPort;
 		this.aftersalesRefuseWxaNotifyService = aftersalesRefuseWxaNotifyService;
-		this.aftersalesPresaleRefundAmountApplier = aftersalesPresaleRefundAmountApplier;
 	}
 
 	/**
@@ -349,6 +346,17 @@ public class AftersalesRefundConfirmService {
 			refundFields.put("refund_status", "AUDIT_SUCCESS");
 			String channel = "offline_pay".equals(refund.getPayType()) ? "offline" : "original";
 			refundFields.put("refund_channel", channel);
+			if (param.containsKey("refund_fee")) {
+				refundFields.put("refund_fee", intVal(param.get("refund_fee")));
+			}
+			if (param.containsKey("refund_point")) {
+				refundFields.put("refund_point", intVal(param.get("refund_point")));
+			}
+			if (param.containsKey("freight")) {
+				int freight = intVal(param.get("freight"));
+				refundFields.put("freight", freight);
+				refundFields.put("return_freight", freight != 0 ? 1 : 0);
+			}
 		}
 		if (param.containsKey("refunds_memo") && !isLooseEmpty(param.get("refunds_memo"))) {
 			refundFields.put("refunds_memo", str(param.get("refunds_memo")));
@@ -359,16 +367,7 @@ public class AftersalesRefundConfirmService {
 		}
 		String refundRowMemo = resolveRefundRowMemo(param);
 		refundFields.put("update_time", now);
-		int ru;
-		if (reject) {
-			ru = aftersalesRefundService.updateRefundByAftersalesKeys(companyId, aftersalesBn, refundFields);
-		} else {
-			Integer fee = param.containsKey("refund_fee") ? intVal(param.get("refund_fee")) : null;
-			Integer point = param.containsKey("refund_point") ? intVal(param.get("refund_point")) : null;
-			Integer freight = param.containsKey("freight") ? intVal(param.get("freight")) : null;
-			ru = aftersalesPresaleRefundAmountApplier.applyAgreedAmounts(
-					companyId, orderId, aftersalesBn, fee, point, freight, refundFields);
-		}
+		int ru = aftersalesRefundService.updateRefundByAftersalesKeys(companyId, aftersalesBn, refundFields);
 		if (ru == 0) {
 			throw new ResourceException("需要退款的售后单不存在");
 		}
@@ -484,53 +483,48 @@ public class AftersalesRefundConfirmService {
 	 */
 	private void registerPostCommitCallbacks(
 			long companyId, long orderId, boolean reject, Map<String, Object> resultRow) {
-		if (TransactionSynchronizationManager.isSynchronizationActive()) {
-			final boolean r = reject;
-			final long cid = companyId;
-			final long oid = orderId;
-			final Map<String, Object> row = new LinkedHashMap<>(resultRow);
+		if (!TransactionSynchronizationManager.isSynchronizationActive()) {
+			return;
+		}
+		final Map<String, Object> row = new LinkedHashMap<>(resultRow);
+		long reloadCompanyId = longVal(row.get("company_id"));
+		long reloadBn = longVal(row.get("aftersales_bn"));
+		Aftersales reloaded =
+				aftersalesMapper.selectOne(
+						new LambdaQueryWrapper<Aftersales>()
+								.eq(Aftersales::getCompanyId, reloadCompanyId)
+								.eq(Aftersales::getAftersalesBn, reloadBn));
+		if (reject) {
+			if (reloaded != null) {
+				jushuitanTradeAftersalesDispatchPublisher.publish(
+						jushuitanTradeAftersalesBusPayloadBuilder.build(reloaded, new LinkedHashMap<>()));
+				final Map<String, Object> syncPayload = aftersalesToSnakeMap(reloaded);
+				TransactionSynchronizationManager.registerSynchronization(
+						new TransactionSynchronization() {
+							@Override
+							public void afterCommit() {
+								applicationEventPublisher.publishEvent(
+										new JushuitanTradeAftersalesSyncSpringEvent(
+												AftersalesRefundConfirmService.this, syncPayload));
+							}
+						});
+			}
+			return;
+		}
+		aftersalesRefundAsyncPort.scheduleOrderRefundComplete(companyId, orderId);
+		if (reloaded != null) {
+			jushuitanTradeAftersalesDispatchPublisher.publish(
+					jushuitanTradeAftersalesBusPayloadBuilder.build(reloaded, new LinkedHashMap<>()));
+			wdtErpTradeAfterSaleDispatchPublisher.publish(wdtErpTradeAfterSaleBusPayloadBuilder.build(reloaded));
+			aftersalesRefundAsyncPort.scheduleInvoiceRed(aftersalesToSnakeMap(reloaded));
+			final Map<String, Object> syncPayload = aftersalesToSnakeMap(reloaded);
 			TransactionSynchronizationManager.registerSynchronization(
 					new TransactionSynchronization() {
 						@Override
 						public void afterCommit() {
-							if (r) {
-								long reloadCompanyId = longVal(row.get("company_id"));
-								long reloadBn = longVal(row.get("aftersales_bn"));
-								Aftersales reloaded =
-										aftersalesMapper.selectOne(
-												new LambdaQueryWrapper<Aftersales>()
-														.eq(Aftersales::getCompanyId, reloadCompanyId)
-														.eq(Aftersales::getAftersalesBn, reloadBn));
-								if (reloaded != null) {
-									jushuitanTradeAftersalesDispatchPublisher.publish(
-											jushuitanTradeAftersalesBusPayloadBuilder.build(reloaded, new LinkedHashMap<>()));
-									applicationEventPublisher.publishEvent(
-											new JushuitanTradeAftersalesSyncSpringEvent(
-													AftersalesRefundConfirmService.this, aftersalesToSnakeMap(reloaded)));
-								}
-							} else {
-								aftersalesRefundAsyncPort.scheduleOrderRefundComplete(cid, oid);
-								long reloadCompanyIdApprove = longVal(row.get("company_id"));
-								long reloadBnApprove = longVal(row.get("aftersales_bn"));
-								Aftersales reloadedApprove =
-										aftersalesMapper.selectOne(
-												new LambdaQueryWrapper<Aftersales>()
-														.eq(Aftersales::getCompanyId, reloadCompanyIdApprove)
-														.eq(Aftersales::getAftersalesBn, reloadBnApprove));
-								if (reloadedApprove != null) {
-									jushuitanTradeAftersalesDispatchPublisher.publish(
-											jushuitanTradeAftersalesBusPayloadBuilder.build(
-													reloadedApprove, new LinkedHashMap<>()));
-									applicationEventPublisher.publishEvent(
-											new JushuitanTradeAftersalesSyncSpringEvent(
-													AftersalesRefundConfirmService.this,
-													aftersalesToSnakeMap(reloadedApprove)));
-									wdtErpTradeAfterSaleDispatchPublisher.publish(
-											wdtErpTradeAfterSaleBusPayloadBuilder.build(reloadedApprove));
-									aftersalesRefundAsyncPort.scheduleInvoiceRed(
-											aftersalesToSnakeMap(reloadedApprove));
-								}
-							}
+							applicationEventPublisher.publishEvent(
+									new JushuitanTradeAftersalesSyncSpringEvent(
+											AftersalesRefundConfirmService.this, syncPayload));
 						}
 					});
 		}

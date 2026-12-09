@@ -132,12 +132,7 @@ public class WxappMemberUpdateMemberService {
 		if (!TransactionSynchronizationManager.isSynchronizationActive()) {
 			throw new BadRequestException("updateMember requires active transaction synchronization");
 		}
-		TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-			@Override
-			public void afterCommit() {
-				membersUpdateMemberSuccessDispatchPublisher.publish(new LinkedHashMap<>(dispatchSnapshot));
-			}
-		});
+		membersUpdateMemberSuccessDispatchPublisher.publish(new LinkedHashMap<>(dispatchSnapshot));
 
 		if (authClaims != null
 				&& StringUtils.hasText(stringVal(authClaims.get("unionid")))

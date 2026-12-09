@@ -397,26 +397,24 @@ public class AftersalesService {
 						throw new ResourceException("没有售后信息");
 					}
 					final LinkedHashMap<String, Object> mainTableResultMap = mainTableToSnakeMap(updated);
+					Map<String, Object> dispatchPayload = new LinkedHashMap<>(mainTableResultMap);
+					tradeAftersalesCancelDispatchPublisher.publish(new LinkedHashMap<>(dispatchPayload));
+					thirdPartyTradeAftersalesCancelSaasErpDispatchPublisher.publish(
+							new LinkedHashMap<>(dispatchPayload));
+					jushuitanTradeAftersalesDispatchPublisher.publish(
+							jushuitanTradeAftersalesBusPayloadBuilder.build(updated, new LinkedHashMap<>()));
+					aftersalesCancelNoticeJobPort.scheduleSendAftersaleCancelNotice(companyId, aftersalesBn);
 
 					TransactionSynchronizationManager.registerSynchronization(
 							new TransactionSynchronization() {
 								@Override
 								public void afterCommit() {
-									Map<String, Object> payload = new LinkedHashMap<>(mainTableResultMap);
 									applicationEventPublisher.publishEvent(
-											new TradeAftersalesCancelSpringEvent(eventSource, new LinkedHashMap<>(payload)));
-									tradeAftersalesCancelDispatchPublisher.publish(new LinkedHashMap<>(payload));
-									thirdPartyTradeAftersalesCancelSaasErpDispatchPublisher.publish(
-											new LinkedHashMap<>(payload));
-									if (updated != null) {
-										jushuitanTradeAftersalesDispatchPublisher.publish(
-												jushuitanTradeAftersalesBusPayloadBuilder.build(
-														updated, new LinkedHashMap<>()));
-									}
+											new TradeAftersalesCancelSpringEvent(
+													eventSource, new LinkedHashMap<>(dispatchPayload)));
 									applicationEventPublisher.publishEvent(
 											new JushuitanTradeAftersalesSyncSpringEvent(
-													eventSource, new LinkedHashMap<>(payload)));
-									aftersalesCancelNoticeJobPort.scheduleSendAftersaleCancelNotice(cid, bn);
+													eventSource, new LinkedHashMap<>(dispatchPayload)));
 								}
 							});
 

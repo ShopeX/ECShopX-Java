@@ -325,16 +325,7 @@ public class RefundByOrderUpdateOrderStatusJobService {
 	}
 
 	private void scheduleThirdPartyTradeUpdateDispatchAfterCommit(Map<String, Object> payload) {
-		if (TransactionSynchronizationManager.isSynchronizationActive()) {
-			TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-				@Override
-				public void afterCommit() {
-					thirdPartyTradeUpdateDispatchPublisher.publish(payload);
-				}
-			});
-		} else {
-			thirdPartyTradeUpdateDispatchPublisher.publish(payload);
-		}
+		thirdPartyTradeUpdateDispatchPublisher.publish(payload);
 	}
 
 	private static String safe(String s) {

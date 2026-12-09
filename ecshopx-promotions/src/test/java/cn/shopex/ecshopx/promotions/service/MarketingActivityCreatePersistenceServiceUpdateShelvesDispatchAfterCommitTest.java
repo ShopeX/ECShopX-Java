@@ -12,7 +12,6 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isA;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doNothing;
-import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -33,7 +32,6 @@ import java.util.Map;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
-import org.mockito.InOrder;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionStatus;
@@ -56,7 +54,7 @@ class MarketingActivityCreatePersistenceServiceUpdateShelvesDispatchAfterCommitT
 	}
 
 	@Test
-	void updateInTransaction_whenTransactionCommits_invokesSalespersonItemsShelvesPublishOnceAfterCommit_andEventOmitsShelvesFlag() {
+	void updateInTransaction_invokesShelvesPublishInTx_andSpringEventAfterCommit() {
 		MarketingActivity existing = new MarketingActivity();
 		existing.setMarketingId(MARKETING_ID);
 		existing.setCompanyId(COMPANY_ID);
@@ -130,7 +128,7 @@ class MarketingActivityCreatePersistenceServiceUpdateShelvesDispatchAfterCommitT
 				st -> {
 					Map<String, Object> row = svc.updateInTransaction(existing, params, "zh-CN");
 					assertNotNull(row);
-					verifyNoInteractions(shelvesPublisher);
+					verify(shelvesPublisher).publish(eq(COMPANY_ID), eq(MARKETING_ID), eq(MARKETING_TYPE));
 					verifyNoInteractions(applicationEventPublisher);
 					verify(savePromotionItemTagJobDispatchPublisher)
 							.publishSavePromotionItemTag(
@@ -145,14 +143,12 @@ class MarketingActivityCreatePersistenceServiceUpdateShelvesDispatchAfterCommitT
 				});
 
 		verifyNoMoreInteractions(savePromotionItemTagJobDispatchPublisher);
+		verifyNoMoreInteractions(shelvesPublisher);
 		ArgumentCaptor<MarketingActivityCommittedEvent> eventCaptor =
 				ArgumentCaptor.forClass(MarketingActivityCommittedEvent.class);
-		InOrder inOrder = inOrder(shelvesPublisher, applicationEventPublisher);
-		inOrder.verify(shelvesPublisher).publish(eq(COMPANY_ID), eq(MARKETING_ID), eq(MARKETING_TYPE));
-		inOrder.verify(applicationEventPublisher).publishEvent(eventCaptor.capture());
+		verify(applicationEventPublisher).publishEvent(eventCaptor.capture());
 		assertFalse(eventCaptor.getValue().dispatchSalespersonItemsShelves());
 		assertFalse(eventCaptor.getValue().savePromotionItemTag());
-		verifyNoMoreInteractions(shelvesPublisher);
 	}
 
 	private static Map<String, Object> baselineUpdateParams() {

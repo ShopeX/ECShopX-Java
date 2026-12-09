@@ -30,8 +30,6 @@ import java.util.List;
 import java.util.Map;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 @Service
 public class DiscountNewGiftCardCreateService {
@@ -103,15 +101,8 @@ public class DiscountNewGiftCardCreateService {
 		}
 		Map<String, Object> langSource = new HashMap<>(data);
 		multiLangWriteService.writeAfterCreate(cardId, companyId, langSource);
-		final long publishCardId = cardId;
-		final long publishCompanyId = companyId;
-		TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-			@Override
-			public void afterCommit() {
-				couponAddEventDispatchPublisher.publish(
-						publishCardId, publishCompanyId, KaquanDispatchEventNames.EVENT_COUPON_ADD_NEW_GIFT);
-			}
-		});
+		couponAddEventDispatchPublisher.publish(
+				cardId, companyId, KaquanDispatchEventNames.EVENT_COUPON_ADD_NEW_GIFT);
 		DiscountCards loaded = discountCardsMapper.selectById(cardId);
 		if (loaded == null) {
 			throw new ResourceException(KaquanDiscountCardMessages.DATA_CREATE_FAILED_RETRY);

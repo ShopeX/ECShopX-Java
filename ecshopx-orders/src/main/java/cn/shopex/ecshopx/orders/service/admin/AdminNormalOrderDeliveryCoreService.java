@@ -347,13 +347,7 @@ public class AdminNormalOrderDeliveryCoreService {
 	}
 
 	private void scheduleWxOrderShippingDispatchAfterCommit(Map<String, Object> shippingPayload) {
-		TransactionSynchronizationManager.registerSynchronization(
-				new TransactionSynchronization() {
-					@Override
-					public void afterCommit() {
-						wxOrderShippingDispatchPublisher.publish(shippingPayload);
-					}
-				});
+		wxOrderShippingDispatchPublisher.publish(shippingPayload);
 	}
 
 	private void scheduleSaasErpAfterCommit(long companyId, long orderId, String tradeId) {
@@ -375,23 +369,13 @@ public class AdminNormalOrderDeliveryCoreService {
 	}
 
 	private void scheduleNormalOrderDeliveryDispatchAfterCommit(Map<String, Object> normalDeliveryPayload) {
-		Runnable publish = () -> normalOrderDeliveryDispatchPublisher.publish(normalDeliveryPayload);
-		if (TransactionSynchronizationManager.isSynchronizationActive()) {
-			TransactionSynchronizationManager.registerSynchronization(
-					new TransactionSynchronization() {
-						@Override
-						public void afterCommit() {
-							publish.run();
-						}
-					});
-		} else {
-			publish.run();
-		}
+		normalOrderDeliveryDispatchPublisher.publish(normalDeliveryPayload);
 	}
 
 	private void scheduleThirdPartyTradeUpdateDispatchAfterCommit(long companyId, long orderId) {
 		Runnable publishAfterRead =
 				() -> {
+					// Reload associations after commit so trade/update payload matches persisted order header.
 					Map<String, Object> payload = buildThirdPartyTradeUpdateEntitiesPayload(companyId, orderId);
 					if (payload == null || payload.isEmpty()) {
 						return;

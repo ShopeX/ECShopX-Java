@@ -34,8 +34,6 @@ import java.util.HashMap;
 import java.util.Map;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 @Service
 public class SalespersonTaskShareService {
@@ -111,16 +109,7 @@ public class SalespersonTaskShareService {
 		} catch (Exception e) {
 			throw new ResourceException("任务记录保存失败");
 		}
-		final long cid = companyId;
-		final long tid = taskId;
-		final long sid = salespersonId;
-		final String uname = username;
-		TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-			@Override
-			public void afterCommit() {
-				sendTaskProgressNoticeJobDispatchPublisher.publish(cid, tid, sid, uname);
-			}
-		});
+		sendTaskProgressNoticeJobDispatchPublisher.publish(companyId, taskId, salespersonId, username);
 		return true;
 	}
 

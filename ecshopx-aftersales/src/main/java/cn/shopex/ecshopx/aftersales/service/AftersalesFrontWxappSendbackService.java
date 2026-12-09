@@ -326,14 +326,18 @@ public class AftersalesFrontWxappSendbackService {
 					logMap.put("params", new LinkedHashMap<>(merged));
 					orderProcessLogPublishPort.publish(logMap);
 
+					Map<String, Object> r =
+							aftersalesAdminDetailService.loadFullAftersalesForMember(cid, bn, uid);
+					resultRef.set(r);
+					publishRedisMemberSendbackDispatches(cid, bn, r);
+					final Map<String, Object> springPayload = new LinkedHashMap<>(r);
 					TransactionSynchronizationManager.registerSynchronization(
 							new TransactionSynchronization() {
 								@Override
 								public void afterCommit() {
-									Map<String, Object> r =
-											aftersalesAdminDetailService.loadFullAftersalesForMember(cid, bn, uid);
-									resultRef.set(r);
-									publishMemberSideEffects(cid, bn, r);
+									applicationEventPublisher.publishEvent(
+											new JushuitanTradeAftersalesSyncSpringEvent(
+													AftersalesFrontWxappSendbackService.this, springPayload));
 								}
 							});
 					return null;
@@ -362,7 +366,7 @@ public class AftersalesFrontWxappSendbackService {
 	 * @param aftersalesBn aftersales document number
 	 * @param result aggregate view reloaded after commit; copied before {@code publish} and before other effects
 	 */
-	private void publishMemberSideEffects(long companyId, long aftersalesBn, Map<String, Object> result) {
+	private void publishRedisMemberSendbackDispatches(long companyId, long aftersalesBn, Map<String, Object> result) {
 		tradeAftersalesLogiDispatchPublisher.publish(new LinkedHashMap<>(result));
 		aftersalesRefundAsyncPort.scheduleSendAfterSaleWaitConfirmNotice(companyId, aftersalesBn);
 		long memberUserId = longVal(result.get("user_id"));
@@ -374,10 +378,6 @@ public class AftersalesFrontWxappSendbackService {
 		if (persisted != null) {
 			jushuitanTradeAftersalesDispatchPublisher.publish(
 					jushuitanTradeAftersalesBusPayloadBuilder.build(persisted, new LinkedHashMap<>()));
-		}
-		applicationEventPublisher.publishEvent(
-				new JushuitanTradeAftersalesSyncSpringEvent(this, new LinkedHashMap<>(result)));
-		if (persisted != null) {
 			wdtErpTradeAfterSaleDispatchPublisher.publish(
 					wdtErpTradeAfterSaleBusPayloadBuilder.build(persisted));
 		}

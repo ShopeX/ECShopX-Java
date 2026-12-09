@@ -102,13 +102,13 @@ public class DiscountCardDeleteFacadeService {
 						.eq(RelItems::getCardId, cardId));
 			}
 			final int committedMainDeleted = mainDeleted;
+			couponDeleteEventDispatchPublisher.publish(publishCardId, publishCompanyId);
 			TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
 				@Override
 				public void afterCommit() {
 					if (committedMainDeleted > 0 && StringUtils.hasText(publishAuthorizerAppid)) {
 						deleteWechatMappingIfPresent(publishCompanyId, publishCardId, publishAuthorizerAppid);
 					}
-					couponDeleteEventDispatchPublisher.publish(publishCardId, publishCompanyId);
 				}
 			});
 		});

@@ -19,6 +19,10 @@ import cn.shopex.ecshopx.common.dispatch.EspierDispatchJobNames;
 import cn.shopex.ecshopx.common.dispatch.GoodsDispatchEventNames;
 import cn.shopex.ecshopx.config.ImportDataJobDispatchPublisherImpl;
 import cn.shopex.ecshopx.config.ItemAddEventDispatchPublisherImpl;
+import cn.shopex.ecshopx.dispatch.outbox.DispatchOutboxRelay;
+import cn.shopex.ecshopx.dispatch.outbox.DispatchOutboxStatus;
+import cn.shopex.ecshopx.dispatch.outbox.DispatchOutboxWriter;
+import cn.shopex.ecshopx.dispatch.outbox.InMemoryDispatchOutboxStore;
 import cn.shopex.ecshopx.espier.dispatch.ImportDataJobHandler;
 import cn.shopex.ecshopx.espier.service.UploadeFileRepository;
 import cn.shopex.ecshopx.espier.service.UploadFileImportDataService;
@@ -91,9 +95,14 @@ class ImportDataJobHandlerItemAddPublishProbeTest {
 				mock(DispatchListener.class));
 
 		List<DispatchMessage> captured = new ArrayList<>();
+		InMemoryDispatchOutboxStore outboxStore = new InMemoryDispatchOutboxStore();
+		DispatchOutboxWriter outboxWriter = new DispatchOutboxWriter(outboxStore, new ObjectMapper());
 		DispatchCore core =
 				DispatchCore.asyncReady(
-						registry, new SyncDispatchDriver(registry), Map.of(DispatchDriverType.REDIS, captured::add));
+						registry,
+						new SyncDispatchDriver(registry),
+						Map.of(DispatchDriverType.REDIS, captured::add),
+						outboxWriter);
 		DispatchFacade facade = new DispatchFacade(core, new DispatchFanOutPlanner(registry));
 
 		ItemAddEventDispatchPublisherImpl itemPublisherBean = new ItemAddEventDispatchPublisherImpl(facade);
@@ -104,7 +113,9 @@ class ImportDataJobHandlerItemAddPublishProbeTest {
 					assertEquals(
 							1,
 							captured.size(),
-							"ITEM_ADD must not be enqueued before commit (expect afterCommit path, not immediate publish)");
+							"ITEM_ADD must stay in outbox during TX (not Redis-enqueued before relay)");
+					assertEquals(1, outboxStore.snapshot().size());
+					assertEquals(DispatchOutboxStatus.PENDING, outboxStore.snapshot().get(0).getStatus());
 					return null;
 				})
 				.when(itemAddPublisherSpy)
@@ -194,6 +205,8 @@ class ImportDataJobHandlerItemAddPublishProbeTest {
 		assertEquals(55_001L, itemIdCaptor.getValue().longValue());
 		assertEquals(8801L, companyIdCaptor.getValue().longValue());
 
+		assertEquals(1, captured.size(), "ITEM_ADD remains in outbox until relay");
+		assertEquals(1, new DispatchOutboxRelay(outboxStore, captured::add, new ObjectMapper()).poll());
 		assertEquals(2, captured.size());
 		DispatchMessage fanOut = captured.get(1);
 		assertEquals(DispatchMessageType.EVENT, fanOut.messageType());
@@ -201,8 +214,8 @@ class ImportDataJobHandlerItemAddPublishProbeTest {
 		assertEquals("listener:youshu.items_item_add", fanOut.listenerName());
 		assertEquals("default", fanOut.queue());
 		assertNull(fanOut.delay());
-		assertEquals(55_001L, fanOut.payload().get("item_id"));
-		assertEquals(8801L, fanOut.payload().get("company_id"));
+		assertEquals(55_001L, ((Number) fanOut.payload().get("item_id")).longValue());
+		assertEquals(8801L, ((Number) fanOut.payload().get("company_id")).longValue());
 	}
 
 	private static PlatformItemsAddService newPlatformItemsAddService(ItemAddEventDispatchPublisher itemAddPublisher) {

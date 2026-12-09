@@ -85,7 +85,6 @@ public class SeckillActivityCreateService {
 	private final SavePromotionItemTagJobDispatchPublisher savePromotionItemTagJobDispatchPublisher;
 	private final SalespersonItemsShelvesJobDispatchPublisher salespersonItemsShelvesJobDispatchPublisher;
 	private final MemberAudienceTagValidator memberAudienceTagValidator;
-	private final PresalePromotionItemGuard presalePromotionItemGuard;
 
 	public SeckillActivityCreateService(
 			MessageSource messageSource,
@@ -100,8 +99,7 @@ public class SeckillActivityCreateService {
 			ObjectMapper objectMapper,
 			SavePromotionItemTagJobDispatchPublisher savePromotionItemTagJobDispatchPublisher,
 			SalespersonItemsShelvesJobDispatchPublisher salespersonItemsShelvesJobDispatchPublisher,
-			MemberAudienceTagValidator memberAudienceTagValidator,
-			PresalePromotionItemGuard presalePromotionItemGuard) {
+			MemberAudienceTagValidator memberAudienceTagValidator) {
 		this.messageSource = messageSource;
 		this.marketingActivityCatalogAccess = marketingActivityCatalogAccess;
 		this.marketingActivityCrossPromotionGuardService = marketingActivityCrossPromotionGuardService;
@@ -115,7 +113,6 @@ public class SeckillActivityCreateService {
 		this.savePromotionItemTagJobDispatchPublisher = savePromotionItemTagJobDispatchPublisher;
 		this.salespersonItemsShelvesJobDispatchPublisher = salespersonItemsShelvesJobDispatchPublisher;
 		this.memberAudienceTagValidator = memberAudienceTagValidator;
-		this.presalePromotionItemGuard = presalePromotionItemGuard;
 	}
 
 	@Transactional(rollbackFor = Exception.class)
@@ -170,7 +167,6 @@ public class SeckillActivityCreateService {
 		}
 
 		List<Long> itemIds = validateSeckillItemsForAdminWrite(companyId, seckillTypeStr, items, locale);
-		presalePromotionItemGuard.assertNoActivePresaleItems(companyId, itemIds, "预售商品不可加入秒杀活动");
 
 		List<Long> shopIds =
 				SeckillShopIdCsvParser.parsePositiveShopIdsFromCsv(Objects.toString(params.get("distributor_id"), "").trim());
@@ -325,11 +321,11 @@ public class SeckillActivityCreateService {
 		String activityTypeRaw = isNormalSeckill ? "seckill" : "limited_time_sale";
 		SeckillActivityCommittedEvent committedEvent =
 				new SeckillActivityCommittedEvent(companyId, seckillId, List.copyOf(itemIds), false);
+		salespersonItemsShelvesJobDispatchPublisher.publish(companyId, seckillId, activityTypeRaw);
 		TransactionSynchronizationManager.registerSynchronization(
 				new TransactionSynchronization() {
 					@Override
 					public void afterCommit() {
-						salespersonItemsShelvesJobDispatchPublisher.publish(companyId, seckillId, activityTypeRaw);
 						applicationEventPublisher.publishEvent(committedEvent);
 					}
 				});
@@ -364,7 +360,6 @@ public class SeckillActivityCreateService {
 		}
 
 		List<Long> itemIds = validateSeckillItemsForAdminWrite(companyId, seckillTypeStr, items, locale);
-		presalePromotionItemGuard.assertNoActivePresaleItems(companyId, itemIds, "预售商品不可加入秒杀活动");
 
 		SeckillActivity existing =
 				seckillActivityMapper.selectOne(
@@ -562,12 +557,11 @@ public class SeckillActivityCreateService {
 		String activityTypeRawUpdate = isNormalSeckillUpdate ? "seckill" : "limited_time_sale";
 		SeckillActivityCommittedEvent committedEventUpdate =
 				new SeckillActivityCommittedEvent(companyId, seckillId, List.copyOf(itemIds), false);
+		salespersonItemsShelvesJobDispatchPublisher.publish(companyId, seckillId, activityTypeRawUpdate);
 		TransactionSynchronizationManager.registerSynchronization(
 				new TransactionSynchronization() {
 					@Override
 					public void afterCommit() {
-						salespersonItemsShelvesJobDispatchPublisher.publish(
-								companyId, seckillId, activityTypeRawUpdate);
 						applicationEventPublisher.publishEvent(committedEventUpdate);
 					}
 				});

@@ -35,8 +35,6 @@ import java.util.List;
 import java.util.Map;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.util.StringUtils;
 
 @Service
@@ -178,15 +176,8 @@ public class DiscountNewGiftCardUpdateService {
 			}
 		}
 		multiLangWriteService.writeAfterUpdate(cardId, companyId, data);
-		final long publishCardId = cardId;
-		final long publishCompanyId = companyId;
-		TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-			@Override
-			public void afterCommit() {
-				couponEditEventDispatchPublisher.publish(
-						publishCardId, publishCompanyId, KaquanDispatchEventNames.EVENT_COUPON_EDIT_NEW_GIFT);
-			}
-		});
+		couponEditEventDispatchPublisher.publish(
+				cardId, companyId, KaquanDispatchEventNames.EVENT_COUPON_EDIT_NEW_GIFT);
 		DiscountCards loaded = discountCardsMapper.selectById(cardId);
 		if (loaded == null) {
 			throw new ResourceException(KaquanDiscountCardMessages.NO_UPDATE_DATA_FOUND);

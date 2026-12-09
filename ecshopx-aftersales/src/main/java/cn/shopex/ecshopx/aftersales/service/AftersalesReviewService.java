@@ -99,7 +99,6 @@ public class AftersalesReviewService {
 	private final TradeAftersalesDispatchPublisher tradeAftersalesDispatchPublisher;
 	private final AftersalesAgreedCouponRestorePort aftersalesAgreedCouponRestorePort;
 	private final AftersalesRefuseWxaNotifyService aftersalesRefuseWxaNotifyService;
-	private final AftersalesPresaleRefundAmountApplier aftersalesPresaleRefundAmountApplier;
 
 	public AftersalesReviewService(
 			AftersalesMapper aftersalesMapper,
@@ -126,8 +125,7 @@ public class AftersalesReviewService {
 					thirdPartyTradeAftersalesUpdateSaasErpDispatchPublisher,
 			TradeAftersalesDispatchPublisher tradeAftersalesDispatchPublisher,
 			AftersalesAgreedCouponRestorePort aftersalesAgreedCouponRestorePort,
-			AftersalesRefuseWxaNotifyService aftersalesRefuseWxaNotifyService,
-			AftersalesPresaleRefundAmountApplier aftersalesPresaleRefundAmountApplier) {
+			AftersalesRefuseWxaNotifyService aftersalesRefuseWxaNotifyService) {
 		this.aftersalesMapper = aftersalesMapper;
 		this.aftersalesDetailMapper = aftersalesDetailMapper;
 		this.aftersalesRefundService = aftersalesRefundService;
@@ -153,7 +151,6 @@ public class AftersalesReviewService {
 		this.tradeAftersalesDispatchPublisher = tradeAftersalesDispatchPublisher;
 		this.aftersalesAgreedCouponRestorePort = aftersalesAgreedCouponRestorePort;
 		this.aftersalesRefuseWxaNotifyService = aftersalesRefuseWxaNotifyService;
-		this.aftersalesPresaleRefundAmountApplier = aftersalesPresaleRefundAmountApplier;
 	}
 
 	public Map<String, Object> aftersalesReview(LinkedHashMap<String, Object> merged, HttpServletRequest request) {
@@ -302,9 +299,12 @@ public class AftersalesReviewService {
 			Map<String, Object> rf = new LinkedHashMap<>();
 			rf.put("refund_status", "AUDIT_SUCCESS");
 			rf.put("refund_channel", channel);
+			rf.put("refund_fee", refundFee);
+			rf.put("freight", freight);
+			rf.put("return_freight", freight != 0 ? 1 : 0);
+			rf.put("refund_point", refundPoint);
 			rf.put("update_time", now);
-			int ru = aftersalesPresaleRefundAmountApplier.applyAgreedAmounts(
-					companyId, orderId, aftersalesBn, refundFee, refundPoint, freight, rf);
+			int ru = aftersalesRefundService.updateRefundByAftersalesKeys(companyId, aftersalesBn, rf);
 			if (ru == 0) {
 				throw new ResourceException("售后单数据异常");
 			}
@@ -450,14 +450,15 @@ public class AftersalesReviewService {
 			return;
 		}
 		final long cid = companyId;
-		final long oid = orderId;
+		final long bn = longVal(postRow.get("aftersales_bn"));
 		final Map<String, Object> row = new LinkedHashMap<>(postRow);
+		aftersalesRefundAsyncPort.scheduleOrderRefundComplete(companyId, orderId);
+		aftersalesRefundAsyncPort.scheduleInvoiceRed(row);
 		TransactionSynchronizationManager.registerSynchronization(
 				new TransactionSynchronization() {
 					@Override
 					public void afterCommit() {
-						aftersalesRefundAsyncPort.scheduleOrderRefundComplete(cid, oid);
-						long bn = longVal(row.get("aftersales_bn"));
+						// JST/WDT bus payloads reload the aftersales header after commit.
 						Aftersales persisted =
 								aftersalesMapper.selectOne(
 										new LambdaQueryWrapper<Aftersales>()
@@ -470,7 +471,6 @@ public class AftersalesReviewService {
 							wdtErpTradeAfterSaleDispatchPublisher.publish(
 									wdtErpTradeAfterSaleBusPayloadBuilder.build(persisted));
 						}
-						aftersalesRefundAsyncPort.scheduleInvoiceRed(row);
 					}
 				});
 	}

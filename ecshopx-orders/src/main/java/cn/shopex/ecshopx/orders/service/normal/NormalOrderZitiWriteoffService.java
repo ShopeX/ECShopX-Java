@@ -418,13 +418,7 @@ public class NormalOrderZitiWriteoffService {
 	}
 
 	private void scheduleWxOrderShippingDispatchAfterCommit(Map<String, Object> shippingPayload) {
-		TransactionSynchronizationManager.registerSynchronization(
-				new TransactionSynchronization() {
-					@Override
-					public void afterCommit() {
-						wxOrderShippingDispatchPublisher.publish(shippingPayload);
-					}
-				});
+		wxOrderShippingDispatchPublisher.publish(shippingPayload);
 	}
 
 	private Trade findPrimarySuccessTrade(long companyId, long orderId) {

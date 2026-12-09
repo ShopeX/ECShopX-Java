@@ -26,8 +26,6 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
@@ -78,13 +76,7 @@ public class AftersalesMerchantSendbackConfirmService {
 					.set(AftersalesDetail::getUpdateTime, now);
 			aftersalesDetailMapper.update(null, duw);
 			if ("REFUND_GOODS".equalsIgnoreCase(aftersalesType)) {
-				TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-					@Override
-					public void afterCommit() {
-						aftersalesRefundAsyncPort.scheduleDigiOsStoreAdjustmentOnAftersalesReturn(
-								companyId, aftersalesBn);
-					}
-				});
+				aftersalesRefundAsyncPort.scheduleDigiOsStoreAdjustmentOnAftersalesReturn(companyId, aftersalesBn);
 			}
 		});
 	}

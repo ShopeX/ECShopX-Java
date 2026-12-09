@@ -204,14 +204,21 @@ public class AftersalesSendbackService {
 					logMap.put("params", new LinkedHashMap<>(merged));
 					orderProcessLogPublishPort.publish(logMap);
 
+					Map<String, Object> r =
+							aftersalesAdminDetailService.loadFullAftersalesForAdmin(cid, bn);
+					resultRef.set(r);
+					publishRedisSendbackDispatches(cid, bn, r);
+					final Map<String, Object> springPayload = new LinkedHashMap<>(r);
 					TransactionSynchronizationManager.registerSynchronization(
 							new TransactionSynchronization() {
 								@Override
 								public void afterCommit() {
-									Map<String, Object> r =
-											aftersalesAdminDetailService.loadFullAftersalesForAdmin(cid, bn);
-									resultRef.set(r);
-									publishSideEffects(cid, bn, r);
+									applicationEventPublisher.publishEvent(
+											new JushuitanTradeAftersalesSyncSpringEvent(
+													AftersalesSendbackService.this, springPayload));
+									applicationEventPublisher.publishEvent(
+											new WdtErpTradeAfterSaleSyncSpringEvent(
+													AftersalesSendbackService.this, springPayload));
 								}
 							});
 					return null;
@@ -224,13 +231,7 @@ public class AftersalesSendbackService {
 		return result;
 	}
 
-	/**
-	 * Invoked after the enclosing transaction commits. Publishes trade-aftersales logistics on the unified dispatch bus,
-	 * reloads the persisted aftersales row and publishes the Jushuitan trade-aftersales dispatch-bus payload, followed
-	 * by Jushuitan and WDT Spring synchronization events, the WDT ERP dispatch-bus payload when a persisted row
-	 * exists, then schedules the wait-confirm notice job.
-	 */
-	private void publishSideEffects(long companyId, long aftersalesBn, Map<String, Object> result) {
+	private void publishRedisSendbackDispatches(long companyId, long aftersalesBn, Map<String, Object> result) {
 		tradeAftersalesLogiDispatchPublisher.publish(new LinkedHashMap<>(result));
 		Aftersales persisted =
 				aftersalesMapper.selectOne(
@@ -240,12 +241,6 @@ public class AftersalesSendbackService {
 		if (persisted != null) {
 			jushuitanTradeAftersalesDispatchPublisher.publish(
 					jushuitanTradeAftersalesBusPayloadBuilder.build(persisted, new LinkedHashMap<>()));
-		}
-		applicationEventPublisher.publishEvent(
-				new JushuitanTradeAftersalesSyncSpringEvent(this, new LinkedHashMap<>(result)));
-		applicationEventPublisher.publishEvent(
-				new WdtErpTradeAfterSaleSyncSpringEvent(this, new LinkedHashMap<>(result)));
-		if (persisted != null) {
 			wdtErpTradeAfterSaleDispatchPublisher.publish(wdtErpTradeAfterSaleBusPayloadBuilder.build(persisted));
 		}
 		aftersalesRefundAsyncPort.scheduleSendAfterSaleWaitConfirmNotice(companyId, aftersalesBn);

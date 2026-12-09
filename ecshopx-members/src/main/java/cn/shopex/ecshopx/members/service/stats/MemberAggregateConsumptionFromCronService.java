@@ -35,8 +35,6 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.util.StringUtils;
 
 /**
@@ -114,16 +112,7 @@ public class MemberAggregateConsumptionFromCronService {
 	}
 
 	private void scheduleMemberUpgradeJobAfterCommit(long companyId, Map<String, Object> activityMember) {
-		if (!TransactionSynchronizationManager.isSynchronizationActive()) {
-			firePromotionsActivityDispatchPublisher.publishMemberUpgradeAfterOrderConsumption(companyId, activityMember);
-			return;
-		}
-		TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-			@Override
-			public void afterCommit() {
-				firePromotionsActivityDispatchPublisher.publishMemberUpgradeAfterOrderConsumption(companyId, activityMember);
-			}
-		});
+		firePromotionsActivityDispatchPublisher.publishMemberUpgradeAfterOrderConsumption(companyId, activityMember);
 	}
 
 	private Members loadMember(long userId, long companyId) {

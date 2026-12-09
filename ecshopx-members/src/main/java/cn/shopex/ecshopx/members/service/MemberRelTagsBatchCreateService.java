@@ -33,8 +33,6 @@ import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.util.StringUtils;
 
 @Service
@@ -296,16 +294,7 @@ public class MemberRelTagsBatchCreateService {
 	}
 
 	private void schedulePushAfterCommit(List<Long> userIds, List<Long> tagIds, long companyId) {
-		if (TransactionSynchronizationManager.isSynchronizationActive()) {
-			TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-				@Override
-				public void afterCommit() {
-					runPushPlaceholderWarn(userIds, tagIds, companyId);
-				}
-			});
-		} else {
-			runPushPlaceholderWarn(userIds, tagIds, companyId);
-		}
+		runPushPlaceholderWarn(userIds, tagIds, companyId);
 	}
 
 	private void runPushPlaceholderWarn(List<Long> userIds, List<Long> tagIds, long companyId) {
@@ -322,16 +311,7 @@ public class MemberRelTagsBatchCreateService {
 	}
 
 	private void scheduleRemovePushAfterCommit(long companyId, long userId, long tagId) {
-		if (TransactionSynchronizationManager.isSynchronizationActive()) {
-			TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-				@Override
-				public void afterCommit() {
-					runPushRemovePlaceholderWarn(companyId, userId, tagId);
-				}
-			});
-		} else {
-			runPushRemovePlaceholderWarn(companyId, userId, tagId);
-		}
+		runPushRemovePlaceholderWarn(companyId, userId, tagId);
 	}
 
 	private void runPushRemovePlaceholderWarn(long companyId, long userId, long tagId) {

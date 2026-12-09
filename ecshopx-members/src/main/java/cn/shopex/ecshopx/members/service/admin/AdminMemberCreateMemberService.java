@@ -237,12 +237,7 @@ public class AdminMemberCreateMemberService {
 		if (!TransactionSynchronizationManager.isSynchronizationActive()) {
 			throw new BadRequestException("createMember requires active transaction synchronization");
 		}
-		TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-			@Override
-			public void afterCommit() {
-				membersCreateMemberSuccessDispatchPublisher.publish(eventData);
-			}
-		});
+		membersCreateMemberSuccessDispatchPublisher.publish(eventData);
 
 		Map<String, Object> rawMember = memberAccountService.getMemberInfo(userId, companyId);
 		Map<String, Object> body = buildCreateMemberSuccessBody(rawMember);
@@ -391,12 +386,7 @@ public class AdminMemberCreateMemberService {
 		if (!TransactionSynchronizationManager.isSynchronizationActive()) {
 			throw new BadRequestException("createMemberWithEmail requires active transaction synchronization");
 		}
-		TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-			@Override
-			public void afterCommit() {
-				membersCreateMemberSuccessDispatchPublisher.publish(eventData);
-			}
-		});
+		membersCreateMemberSuccessDispatchPublisher.publish(eventData);
 
 		Map<String, Object> out = new LinkedHashMap<>(4);
 		out.put("user_id", userId);

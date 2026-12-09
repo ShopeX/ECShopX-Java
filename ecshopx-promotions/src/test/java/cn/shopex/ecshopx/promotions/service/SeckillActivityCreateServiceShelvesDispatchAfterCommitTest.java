@@ -59,12 +59,12 @@ class SeckillActivityCreateServiceShelvesDispatchAfterCommitTest {
 	}
 
 	@Test
-	void createSeckillActivity_whenTransactionCommits_invokesSalespersonItemsShelvesPublishOnceAfterCommit_withSeckillActivityType() {
+	void createSeckillActivity_invokesShelvesPublishInTx_andSpringEventAfterCommit_withSeckillActivityType() {
 		runCreateWithSeckillTypeAndAssertActivityType("normal", "seckill");
 	}
 
 	@Test
-	void createSeckillActivity_whenTransactionCommits_withLimitedTimeSale_invokesPublishWithLimitedTimeSaleActivityType() {
+	void createSeckillActivity_withLimitedTimeSale_invokesShelvesInTx_andSpringEventAfterCommit() {
 		runCreateWithSeckillTypeAndAssertActivityType("limited_time_sale", "limited_time_sale");
 	}
 
@@ -129,8 +129,7 @@ class SeckillActivityCreateServiceShelvesDispatchAfterCommitTest {
 						new ObjectMapper(),
 						tagPublisher,
 						shelvesPublisher,
-						mock(cn.shopex.ecshopx.members.service.systemtag.MemberAudienceTagValidator.class),
-				mock(PresalePromotionItemGuard.class));
+						mock(cn.shopex.ecshopx.members.service.systemtag.MemberAudienceTagValidator.class));
 
 		PlatformTransactionManager txMgr = mock(PlatformTransactionManager.class);
 		when(txMgr.getTransaction(any()))
@@ -172,11 +171,10 @@ class SeckillActivityCreateServiceShelvesDispatchAfterCommitTest {
 									eq("normal"),
 									eq(List.of(100L)),
 									eq(Map.of(100L, new BigDecimal("9.99"))));
-					verifyNoInteractions(shelvesPublisher);
+					verify(shelvesPublisher).publish(eq(COMPANY_ID), eq(SECKILL_ID), eq(expectedBusActivityType));
 					verifyNoInteractions(applicationEventPublisher);
 				});
 
-		verify(shelvesPublisher).publish(eq(COMPANY_ID), eq(SECKILL_ID), eq(expectedBusActivityType));
 		verifyNoMoreInteractions(shelvesPublisher);
 
 		ArgumentCaptor<SeckillActivityCommittedEvent> eventCaptor =

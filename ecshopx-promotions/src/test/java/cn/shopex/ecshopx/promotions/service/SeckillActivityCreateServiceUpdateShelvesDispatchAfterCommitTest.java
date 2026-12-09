@@ -14,7 +14,6 @@ import static org.mockito.ArgumentMatchers.isA;
 import static org.mockito.ArgumentMatchers.nullable;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doNothing;
-import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -39,7 +38,6 @@ import java.util.Map;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
-import org.mockito.InOrder;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.MessageSource;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -62,12 +60,12 @@ class SeckillActivityCreateServiceUpdateShelvesDispatchAfterCommitTest {
 	}
 
 	@Test
-	void updateSeckillActivity_whenTransactionCommits_normalSeckill_invokesThreeArgPublishThenCommittedEventWithShelvesFlagFalse() {
+	void updateSeckillActivity_normalSeckill_invokesShelvesPublishInTx_andSpringEventAfterCommit() {
 		runUpdateWithSeckillTypeAndAssertActivityType("normal", "seckill");
 	}
 
 	@Test
-	void updateSeckillActivity_whenTransactionCommits_limitedTimeSale_invokesThreeArgPublishThenCommittedEventWithShelvesFlagFalse() {
+	void updateSeckillActivity_limitedTimeSale_invokesShelvesPublishInTx_andSpringEventAfterCommit() {
 		runUpdateWithSeckillTypeAndAssertActivityType("limited_time_sale", "limited_time_sale");
 	}
 
@@ -145,8 +143,7 @@ class SeckillActivityCreateServiceUpdateShelvesDispatchAfterCommitTest {
 						new ObjectMapper(),
 						tagPublisher,
 						shelvesPublisher,
-						mock(cn.shopex.ecshopx.members.service.systemtag.MemberAudienceTagValidator.class),
-				mock(PresalePromotionItemGuard.class));
+						mock(cn.shopex.ecshopx.members.service.systemtag.MemberAudienceTagValidator.class));
 
 		PlatformTransactionManager txMgr = mock(PlatformTransactionManager.class);
 		when(txMgr.getTransaction(any()))
@@ -188,16 +185,15 @@ class SeckillActivityCreateServiceUpdateShelvesDispatchAfterCommitTest {
 									eq("normal"),
 									eq(List.of(100L)),
 									eq(Map.of(100L, new BigDecimal("9.99"))));
-					verifyNoInteractions(shelvesPublisher);
+					verify(shelvesPublisher).publish(eq(COMPANY_ID), eq(SECKILL_ID), eq(expectedBusActivityType));
 					verifyNoInteractions(applicationEventPublisher);
 				});
 
-		InOrder inOrder = inOrder(shelvesPublisher, applicationEventPublisher);
-		inOrder.verify(shelvesPublisher).publish(eq(COMPANY_ID), eq(SECKILL_ID), eq(expectedBusActivityType));
+		verifyNoMoreInteractions(shelvesPublisher);
 
 		ArgumentCaptor<SeckillActivityCommittedEvent> eventCaptor =
 				ArgumentCaptor.forClass(SeckillActivityCommittedEvent.class);
-		inOrder.verify(applicationEventPublisher).publishEvent(eventCaptor.capture());
+		verify(applicationEventPublisher).publishEvent(eventCaptor.capture());
 		SeckillActivityCommittedEvent published = eventCaptor.getValue();
 		assertFalse(published.dispatchSalespersonItemsShelves());
 		assertEquals(COMPANY_ID, published.companyId());

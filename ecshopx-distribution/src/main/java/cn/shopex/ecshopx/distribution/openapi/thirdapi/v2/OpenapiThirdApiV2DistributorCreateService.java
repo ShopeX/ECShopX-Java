@@ -219,11 +219,11 @@ public class OpenapiThirdApiV2DistributorCreateService {
 			internalHolder[0] = internal;
 			Map<String, Object> rowSnapshot = new LinkedHashMap<>(internal);
 
+			createDistributorJobDispatchPublisher.enqueueAfterDistributorCreate(rowSnapshot);
+			distributionAddEventDispatchPublisher.publish(rowSnapshot);
 			TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
 				@Override
 				public void afterCommit() {
-					createDistributorJobDispatchPublisher.enqueueAfterDistributorCreate(rowSnapshot);
-					distributionAddEventDispatchPublisher.publish(rowSnapshot);
 					distributorCreateEventDispatchPublisher.publish(rowSnapshot);
 				}
 			});

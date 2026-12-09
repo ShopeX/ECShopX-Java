@@ -31,18 +31,23 @@ import cn.shopex.ecshopx.dispatch.FailedJobRecorder;
 import cn.shopex.ecshopx.dispatch.InMemoryDispatchConsumerStateRecorder;
 import cn.shopex.ecshopx.dispatch.InMemoryDispatchRegistry;
 import cn.shopex.ecshopx.dispatch.SyncDispatchDriver;
+import cn.shopex.ecshopx.dispatch.outbox.DispatchOutboxRelay;
+import cn.shopex.ecshopx.dispatch.outbox.DispatchOutboxStore;
+import cn.shopex.ecshopx.dispatch.outbox.DispatchOutboxWriter;
 import cn.shopex.ecshopx.dispatch.rabbit.RabbitDispatchMessageConverter;
 import cn.shopex.ecshopx.dispatch.redis.RedisDelayedDispatchMover;
 import cn.shopex.ecshopx.dispatch.redis.RedisDispatchDriver;
 import cn.shopex.ecshopx.dispatch.redis.RedisDispatchMessageCodec;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
+import java.time.Duration;
 import java.util.Map;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.jdbc.core.JdbcTemplate;
 
 @Configuration
 public class DispatchBusConfig {
@@ -76,12 +81,42 @@ public class DispatchBusConfig {
     }
 
     @Bean
+    public DispatchOutboxStore dispatchOutboxStore(JdbcTemplate jdbcTemplate) {
+        return new JdbcDispatchOutboxStore(jdbcTemplate);
+    }
+
+    @Bean
+    public DispatchOutboxWriter dispatchOutboxWriter(
+            DispatchOutboxStore dispatchOutboxStore, ObjectMapper objectMapper) {
+        return new DispatchOutboxWriter(dispatchOutboxStore, objectMapper);
+    }
+
+    @Bean
+    public DispatchOutboxRelay dispatchOutboxRelay(
+            DispatchOutboxStore dispatchOutboxStore,
+            RedisDispatchDriver redisDispatchDriver,
+            ObjectMapper objectMapper,
+            @Value("${dispatch.outbox.batch-size:50}") int batchSize,
+            @Value("${dispatch.outbox.retry-backoff-ms:3000}") long retryBackoffMs) {
+        return new DispatchOutboxRelay(
+                dispatchOutboxStore,
+                redisDispatchDriver,
+                objectMapper,
+                batchSize,
+                Duration.ofMillis(retryBackoffMs));
+    }
+
+    @Bean
     public DispatchCore dispatchCore(
             DispatchRegistry dispatchRegistry,
             SyncDispatchDriver syncDispatchDriver,
-            RedisDispatchDriver redisDispatchDriver) {
+            RedisDispatchDriver redisDispatchDriver,
+            DispatchOutboxWriter dispatchOutboxWriter) {
         return DispatchCore.asyncReady(
-                dispatchRegistry, syncDispatchDriver, Map.of(DispatchDriverType.REDIS, redisDispatchDriver));
+                dispatchRegistry,
+                syncDispatchDriver,
+                Map.of(DispatchDriverType.REDIS, redisDispatchDriver),
+                dispatchOutboxWriter);
     }
 
     @Bean

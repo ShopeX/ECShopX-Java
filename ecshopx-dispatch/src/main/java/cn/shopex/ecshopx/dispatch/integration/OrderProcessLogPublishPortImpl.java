@@ -23,8 +23,6 @@ import cn.shopex.ecshopx.dispatch.DispatchOptions;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import org.springframework.stereotype.Component;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 @Component
 public class OrderProcessLogPublishPortImpl implements OrderProcessLogPublishPort {
@@ -41,20 +39,8 @@ public class OrderProcessLogPublishPortImpl implements OrderProcessLogPublishPor
 			return;
 		}
 		Map<String, Object> payload = new LinkedHashMap<>(entities);
-		if (TransactionSynchronizationManager.isSynchronizationActive()) {
-			TransactionSynchronizationManager.registerSynchronization(
-					new TransactionSynchronization() {
-						@Override
-						public void afterCommit() {
-							dispatchFacade.publishEvent(
-									OrdersDispatchEventNames.EVENT_ORDER_PROCESS_LOG,
-									payload,
-									DispatchOptions.oplQueuedAfterCommit());
-						}
-					});
-		} else {
-			dispatchFacade.publishEvent(
-					OrdersDispatchEventNames.EVENT_ORDER_PROCESS_LOG, payload, DispatchOptions.oplQueuedAfterCommit());
-		}
+		// Call during the business transaction so DispatchCore writes the Redis outbox atomically.
+		dispatchFacade.publishEvent(
+				OrdersDispatchEventNames.EVENT_ORDER_PROCESS_LOG, payload, DispatchOptions.oplQueuedAfterCommit());
 	}
 }

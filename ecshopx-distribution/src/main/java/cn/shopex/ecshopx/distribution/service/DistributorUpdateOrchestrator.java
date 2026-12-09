@@ -131,10 +131,10 @@ public class DistributorUpdateOrchestrator {
 		Map<String, Object> row = distributorUpdateService.performUpdateAndEvents(merged, pathDistributorId, requestLangTag);
 
 		Map<String, Object> rowSnapshot = new LinkedHashMap<>(row);
+		distributionEditEventDispatchPublisher.publish(rowSnapshot);
 		TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
 			@Override
 			public void afterCommit() {
-				distributionEditEventDispatchPublisher.publish(rowSnapshot);
 				distributorUpdateEventDispatchPublisher.publish(rowSnapshot);
 			}
 		});

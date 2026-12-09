@@ -25,8 +25,6 @@ import java.util.HashMap;
 import java.util.Map;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 @Service
 public class DiscountStandardCardCreateService {
@@ -71,14 +69,7 @@ public class DiscountStandardCardCreateService {
 		relItemsPersistenceService.persist(dataInfo, cardId, companyId);
 		Map<String, Object> langSource = new HashMap<>(postdata);
 		multiLangWriteService.writeAfterCreate(cardId, companyId, langSource);
-		final long publishCardId = cardId;
-		final long publishCompanyId = companyId;
-		TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-			@Override
-			public void afterCommit() {
-				couponAddEventDispatchPublisher.publish(publishCardId, publishCompanyId);
-			}
-		});
+		couponAddEventDispatchPublisher.publish(cardId, companyId);
 		DiscountCards loaded = discountCardsMapper.selectById(cardId);
 		if (loaded == null) {
 			throw new ResourceException(KaquanDiscountCardMessages.DATA_CREATE_FAILED_RETRY);

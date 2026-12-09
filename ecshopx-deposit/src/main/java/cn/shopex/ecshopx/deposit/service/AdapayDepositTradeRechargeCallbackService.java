@@ -94,19 +94,8 @@ public class AdapayDepositTradeRechargeCallbackService {
 
 	private void scheduleRechargeSendSmsNoticeAfterCommit(
 			long companyId, long userId, String mobile, long totalFeeFen) {
-		if (TransactionSynchronizationManager.isSynchronizationActive()) {
-			TransactionSynchronizationManager.registerSynchronization(
-					new TransactionSynchronization() {
-						@Override
-						public void afterCommit() {
-							rechargeSendSmsNoticeJobDispatchPublisher.publishRechargeSendSmsNotice(
-									companyId, userId, mobile, totalFeeFen);
-						}
-					});
-		} else {
-			rechargeSendSmsNoticeJobDispatchPublisher.publishRechargeSendSmsNotice(
-					companyId, userId, mobile, totalFeeFen);
-		}
+		rechargeSendSmsNoticeJobDispatchPublisher.publishRechargeSendSmsNotice(
+				companyId, userId, mobile, totalFeeFen);
 	}
 
 	private long resolveRechargeNoticeTotalFeeFen(DepositTrade row) {

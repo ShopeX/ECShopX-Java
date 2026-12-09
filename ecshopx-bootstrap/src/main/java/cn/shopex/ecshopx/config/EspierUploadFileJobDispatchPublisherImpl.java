@@ -27,8 +27,6 @@ import cn.shopex.ecshopx.espier.service.upload.EspierUploadFileQueuedPayload;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import org.springframework.stereotype.Component;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 @Component
 public class EspierUploadFileJobDispatchPublisherImpl implements EspierUploadFileJobEnqueuePort {
@@ -41,23 +39,9 @@ public class EspierUploadFileJobDispatchPublisherImpl implements EspierUploadFil
 
 	@Override
 	public void publishAfterCommit(EspierUploadFileQueuedPayload payload) {
-		Map<String, Object> map = toPayloadMap(payload);
-		if (!TransactionSynchronizationManager.isSynchronizationActive()) {
-			dispatchAfterCommit(map);
-			return;
-		}
-		TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-			@Override
-			public void afterCommit() {
-				dispatchAfterCommit(map);
-			}
-		});
-	}
-
-	private void dispatchAfterCommit(Map<String, Object> map) {
 		dispatchFacade.dispatchJob(
 				EspierDispatchJobNames.UPLOAD_FILE_JOB,
-				map,
+				toPayloadMap(payload),
 				new DispatchOptions(
 						DispatchMode.ASYNC,
 						DispatchDriverType.REDIS,
