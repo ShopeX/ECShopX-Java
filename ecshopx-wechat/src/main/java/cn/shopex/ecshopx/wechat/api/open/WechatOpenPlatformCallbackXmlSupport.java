@@ -52,9 +52,7 @@ final class WechatOpenPlatformCallbackXmlSupport {
 			return Optional.empty();
 		}
 		try {
-			DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
-			factory.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
-			factory.setNamespaceAware(false);
+			DocumentBuilderFactory factory = newSecureDocumentBuilderFactory();
 			Document doc =
 					factory.newDocumentBuilder()
 							.parse(new ByteArrayInputStream(rawBody.getBytes(StandardCharsets.UTF_8)));
@@ -76,6 +74,22 @@ final class WechatOpenPlatformCallbackXmlSupport {
 		} catch (Exception e) {
 			return Optional.empty();
 		}
+	}
+
+	/**
+	 * Fail-closed: any unsupported feature/attribute aborts configuration and the caller treats parse as
+	 * empty.
+	 */
+	private static DocumentBuilderFactory newSecureDocumentBuilderFactory() throws Exception {
+		DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
+		factory.setNamespaceAware(false);
+		factory.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
+		factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+		factory.setFeature("http://xml.org/sax/features/external-general-entities", false);
+		factory.setFeature("http://xml.org/sax/features/external-parameter-entities", false);
+		factory.setAttribute(XMLConstants.ACCESS_EXTERNAL_DTD, "");
+		factory.setAttribute(XMLConstants.ACCESS_EXTERNAL_SCHEMA, "");
+		return factory;
 	}
 
 	private static String firstNonEmptyText(Document doc, String... localNames) {
