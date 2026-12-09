@@ -75,6 +75,25 @@ class OrderPresaleWxappPayFeeServiceTest {
 				.hasMessageContaining("尾款");
 	}
 
+	@Test
+	void peekPayFeeEmptyWhenAdvancePayOutsideTailWindow() {
+		when(tailTimeoutService.inTailWindow(SNAPSHOT, anyInt())).thenReturn(false);
+
+		NormalOrders order = presaleOrder("ADVANCE_PAY");
+		assertThat(service.peekPayFeeFen(COMPANY_ID, order)).isEmpty();
+	}
+
+	@Test
+	void peekPayFeeReturnsTailCashWhenInTailWindow() {
+		OrderPresalePaymentNode tail = node("tail", 4000, 0, 0, "NOTPAY");
+		when(nodeMapper.selectOne(any())).thenReturn(tail);
+		when(tailTimeoutService.inTailWindow(SNAPSHOT, anyInt())).thenReturn(true);
+		when(paymentStateService.cashPayable(tail)).thenReturn(4000);
+
+		NormalOrders order = presaleOrder("ADVANCE_PAY");
+		assertThat(service.peekPayFeeFen(COMPANY_ID, order)).hasValue(4000);
+	}
+
 	private NormalOrders presaleOrder(String payStatus) {
 		NormalOrders o = new NormalOrders();
 		o.setCompanyId(COMPANY_ID);

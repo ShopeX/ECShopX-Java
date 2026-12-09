@@ -2,12 +2,15 @@ package cn.shopex.ecshopx.orders.service.presale;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.when;
 
 import cn.shopex.ecshopx.common.dispatch.PresaleTailPayNoticeSchedulePort;
 import cn.shopex.ecshopx.orders.domain.OrderPresalePaymentNode;
 import cn.shopex.ecshopx.orders.mapper.OrderPresalePaymentNodeMapper;
 import cn.shopex.ecshopx.orders.service.normal.create.OrderPresalePaymentStateService;
+import cn.shopex.ecshopx.orders.service.normal.create.OrderPresaleTailTimeoutService;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -33,6 +36,9 @@ class OrderPresaleListPayableEnricherTest {
 	@Mock
 	ObjectProvider<cn.shopex.ecshopx.common.port.order.PresaleLimitReservationPort> limitReservationPort;
 
+	@Mock
+	OrderPresaleTailTimeoutService tailTimeoutService;
+
 	OrderPresalePaymentStateService paymentStateService;
 	OrderPresaleListPayableEnricher enricher;
 
@@ -40,7 +46,7 @@ class OrderPresaleListPayableEnricherTest {
 	void setUp() {
 		paymentStateService =
 				new OrderPresalePaymentStateService(nodeMapper, null, tailPayNoticeSchedulePort, limitReservationPort);
-		enricher = new OrderPresaleListPayableEnricher(nodeMapper, paymentStateService);
+		enricher = new OrderPresaleListPayableEnricher(nodeMapper, paymentStateService, tailTimeoutService);
 	}
 
 	@Test
@@ -78,6 +84,24 @@ class OrderPresaleListPayableEnricherTest {
 		row.put("is_presale", true);
 		row.put("presale_type", "full");
 		row.put("pay_status", "NOTPAY");
+		row.put("order_id", ORDER_ID);
+
+		enricher.enrichRows(COMPANY_ID, List.of(row));
+
+		assertThat(row).doesNotContainKey("presale_payable_fee");
+	}
+
+	@Test
+	void enrichRowsSkipsTailWhenAdvancePayOutsideWindow() {
+		OrderPresalePaymentNode tail = node("tail", 14000, 0, 0, "NOTPAY");
+		when(nodeMapper.selectList(any())).thenReturn(List.of(tail));
+		when(tailTimeoutService.inTailWindow(anyString(), anyInt())).thenReturn(false);
+
+		Map<String, Object> row = new LinkedHashMap<>();
+		row.put("is_presale", true);
+		row.put("presale_type", "deposit");
+		row.put("pay_status", "ADVANCE_PAY");
+		row.put("presale_snapshot", "{\"presale_type\":\"deposit\",\"tail_start\":1790000000}");
 		row.put("order_id", ORDER_ID);
 
 		enricher.enrichRows(COMPANY_ID, List.of(row));

@@ -52,6 +52,7 @@ public class WxappOrderNewCreateResponsePayFieldsEnricher {
 
 		boolean isPresale = OrderPresaleSnapshotSupport.isPresaleFlag(order.getIsPresale());
 		out.put("is_presale", isPresale);
+		putPayStatus(order, out);
 		if (!isPresale) {
 			out.put("pay_fee", resolveNonPresalePayFeeFen(order, out.get("total_fee")));
 			return;
@@ -67,6 +68,13 @@ public class WxappOrderNewCreateResponsePayFieldsEnricher {
 		if ("deposit".equals(presaleType)) {
 			putNodeAmount(companyId, orderId, "deposit", "presale_deposit_fee", out);
 			putNodeAmount(companyId, orderId, "tail", "presale_tail_fee", out);
+		}
+	}
+
+	private static void putPayStatus(NormalOrders order, Map<String, Object> out) {
+		String payStatus = order.getPayStatus();
+		if (StringUtils.hasText(payStatus)) {
+			out.put("pay_status", payStatus.trim());
 		}
 	}
 
@@ -87,6 +95,9 @@ public class WxappOrderNewCreateResponsePayFieldsEnricher {
 	private static void putNonPresaleDefaults(Map<String, Object> out) {
 		out.put("is_presale", false);
 		out.put("pay_fee", parseFeeToInt(out.get("total_fee")));
+		if (!out.containsKey("pay_status")) {
+			out.put("pay_status", "NOTPAY");
+		}
 	}
 
 	private static int resolveNonPresalePayFeeFen(NormalOrders order, Object totalFeeFallback) {

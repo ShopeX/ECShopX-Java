@@ -48,6 +48,7 @@ class WxappOrderNewCreateResponsePayFieldsEnricherTest {
 	void enrich_nonPresale_setsPayFeeFromOrder() {
 		NormalOrders order = new NormalOrders();
 		order.setIsPresale(false);
+		order.setPayStatus("NOTPAY");
 		order.setTotalFee("19900");
 		order.setFeeRate(1.0f);
 		when(normalOrdersMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(order);
@@ -60,6 +61,7 @@ class WxappOrderNewCreateResponsePayFieldsEnricherTest {
 
 		assertThat(out)
 				.containsEntry("is_presale", false)
+				.containsEntry("pay_status", "NOTPAY")
 				.containsEntry("pay_fee", 19900)
 				.doesNotContainKey("presale_type");
 	}
@@ -68,6 +70,7 @@ class WxappOrderNewCreateResponsePayFieldsEnricherTest {
 	void enrich_depositPresale_setsTypePayFeeAndNodeAmounts() {
 		NormalOrders order = new NormalOrders();
 		order.setIsPresale(true);
+		order.setPayStatus("NOTPAY");
 		order.setPresaleSnapshot("{\"presale_type\":\"deposit\"}");
 		when(normalOrdersMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(order);
 		when(orderPresaleWxappPayFeeService.peekPayFeeFen(COMPANY_ID, order)).thenReturn(OptionalInt.of(5000));
@@ -89,7 +92,40 @@ class WxappOrderNewCreateResponsePayFieldsEnricherTest {
 		assertThat(out)
 				.containsEntry("is_presale", true)
 				.containsEntry("presale_type", "deposit")
+				.containsEntry("pay_status", "NOTPAY")
 				.containsEntry("pay_fee", 5000)
+				.containsEntry("presale_deposit_fee", 6000)
+				.containsEntry("presale_tail_fee", 14000);
+	}
+
+	@Test
+	void enrich_zeroCashDepositPaid_setsPayFeeZeroAndAdvancePayStatus() {
+		NormalOrders order = new NormalOrders();
+		order.setIsPresale(true);
+		order.setPayStatus("ADVANCE_PAY");
+		order.setPresaleSnapshot("{\"presale_type\":\"deposit\"}");
+		when(normalOrdersMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(order);
+		when(orderPresaleWxappPayFeeService.peekPayFeeFen(COMPANY_ID, order)).thenReturn(OptionalInt.empty());
+
+		OrderPresalePaymentNode deposit = new OrderPresalePaymentNode();
+		deposit.setAmount(6000);
+		OrderPresalePaymentNode tail = new OrderPresalePaymentNode();
+		tail.setAmount(14000);
+		when(orderPresalePaymentNodeMapper.selectOne(any(LambdaQueryWrapper.class)))
+				.thenReturn(deposit)
+				.thenReturn(tail);
+
+		Map<String, Object> out = new LinkedHashMap<>();
+		out.put("order_id", ORDER_ID);
+		out.put("total_fee", 20000);
+
+		enricher.enrich(COMPANY_ID, out);
+
+		assertThat(out)
+				.containsEntry("is_presale", true)
+				.containsEntry("presale_type", "deposit")
+				.containsEntry("pay_status", "ADVANCE_PAY")
+				.containsEntry("pay_fee", 0)
 				.containsEntry("presale_deposit_fee", 6000)
 				.containsEntry("presale_tail_fee", 14000);
 	}
@@ -98,6 +134,7 @@ class WxappOrderNewCreateResponsePayFieldsEnricherTest {
 	void enrich_fullPresale_setsPayFeeWithoutDepositTailBreakdown() {
 		NormalOrders order = new NormalOrders();
 		order.setIsPresale(true);
+		order.setPayStatus("NOTPAY");
 		order.setPresaleSnapshot("{\"presale_type\":\"full\"}");
 		when(normalOrdersMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(order);
 		when(orderPresaleWxappPayFeeService.peekPayFeeFen(eq(COMPANY_ID), eq(order)))
@@ -112,6 +149,7 @@ class WxappOrderNewCreateResponsePayFieldsEnricherTest {
 		assertThat(out)
 				.containsEntry("is_presale", true)
 				.containsEntry("presale_type", "full")
+				.containsEntry("pay_status", "NOTPAY")
 				.containsEntry("pay_fee", 18000)
 				.doesNotContainKey("presale_deposit_fee")
 				.doesNotContainKey("presale_tail_fee");

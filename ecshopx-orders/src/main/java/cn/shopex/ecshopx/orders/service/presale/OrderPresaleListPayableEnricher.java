@@ -3,6 +3,7 @@ package cn.shopex.ecshopx.orders.service.presale;
 import cn.shopex.ecshopx.orders.domain.OrderPresalePaymentNode;
 import cn.shopex.ecshopx.orders.mapper.OrderPresalePaymentNodeMapper;
 import cn.shopex.ecshopx.orders.service.normal.create.OrderPresalePaymentStateService;
+import cn.shopex.ecshopx.orders.service.normal.create.OrderPresaleTailTimeoutService;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -14,17 +15,22 @@ import org.springframework.stereotype.Service;
  * C 端订单列表：当前阶段应付现金（分），口径与支付单一致（ECX-10800 / F-104）。
  *
  * <p>字段 {@code presale_payable_fee}：仅预售且当前节点待付时写入；付清/关闭不写。
+ * 定金已付且未到尾款窗（ADVANCE_PAY）不写，避免首页把尾款现金当成当前应付。
  */
 @Service
 public class OrderPresaleListPayableEnricher {
 
 	private final OrderPresalePaymentNodeMapper nodeMapper;
 	private final OrderPresalePaymentStateService paymentStateService;
+	private final OrderPresaleTailTimeoutService tailTimeoutService;
 
 	public OrderPresaleListPayableEnricher(
-			OrderPresalePaymentNodeMapper nodeMapper, OrderPresalePaymentStateService paymentStateService) {
+			OrderPresalePaymentNodeMapper nodeMapper,
+			OrderPresalePaymentStateService paymentStateService,
+			OrderPresaleTailTimeoutService tailTimeoutService) {
 		this.nodeMapper = nodeMapper;
 		this.paymentStateService = paymentStateService;
+		this.tailTimeoutService = tailTimeoutService;
 	}
 
 	public void enrichRows(long companyId, List<Map<String, Object>> rows) {
@@ -60,6 +66,14 @@ public class OrderPresaleListPayableEnricher {
 			if (nodeType == null) {
 				continue;
 			}
+			if ("tail".equals(nodeType) && "ADVANCE_PAY".equalsIgnoreCase(str(row.get("pay_status")))) {
+				int now = (int) (System.currentTimeMillis() / 1000L);
+				Object snap = row.get("presale_snapshot");
+				String snapJson = snap == null ? null : String.valueOf(snap);
+				if (!tailTimeoutService.inTailWindow(snapJson, now)) {
+					continue;
+				}
+			}
 			Map<String, OrderPresalePaymentNode> nodeMap = byOrder.get(orderId);
 			if (nodeMap == null) {
 				continue;
@@ -73,6 +87,10 @@ public class OrderPresaleListPayableEnricher {
 				row.put("presale_payable_fee", cash);
 			}
 		}
+	}
+
+	private static String str(Object o) {
+		return o == null ? "" : String.valueOf(o).trim();
 	}
 
 	private static long longVal(Object o) {

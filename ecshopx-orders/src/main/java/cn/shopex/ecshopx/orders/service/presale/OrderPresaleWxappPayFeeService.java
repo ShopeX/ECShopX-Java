@@ -62,8 +62,13 @@ public class OrderPresaleWxappPayFeeService {
 		if (nodeType == null) {
 			return null;
 		}
-		if ("tail".equals(nodeType) && forPayment) {
-			assertTailPaymentAllowed(companyId, order);
+		if ("tail".equals(nodeType)) {
+			if (forPayment) {
+				assertTailPaymentAllowed(companyId, order);
+			} else if (!inTailWindowNow(order)) {
+				// 定金已付、未到尾款窗：当前无可付现金，避免创单/首页把尾款金额当成 pay_fee
+				return null;
+			}
 		}
 		OrderPresalePaymentNode node = nodeMapper.selectOne(new LambdaQueryWrapper<OrderPresalePaymentNode>()
 				.eq(OrderPresalePaymentNode::getCompanyId, companyId)
@@ -77,13 +82,17 @@ public class OrderPresaleWxappPayFeeService {
 	}
 
 	private void assertTailPaymentAllowed(long companyId, NormalOrders order) {
-		int now = (int) (System.currentTimeMillis() / 1000L);
-		if (!tailTimeoutService.inTailWindow(order.getPresaleSnapshot(), now)) {
+		if (!inTailWindowNow(order)) {
 			throw new BadRequestException("未到尾款支付时间");
 		}
 		String payStatus = order.getPayStatus() == null ? "" : order.getPayStatus().trim();
 		if ("ADVANCE_PAY".equals(payStatus)) {
 			paymentStateService.enterTailWindow(companyId, order.getOrderId());
 		}
+	}
+
+	private boolean inTailWindowNow(NormalOrders order) {
+		int now = (int) (System.currentTimeMillis() / 1000L);
+		return tailTimeoutService.inTailWindow(order.getPresaleSnapshot(), now);
 	}
 }
