@@ -28,11 +28,11 @@ public class DispatchFacade {
     private final DispatchMessageRecorder messageRecorder;
 
     public DispatchFacade(DispatchCore core) {
-        this(core, null, new InMemoryDispatchMessageRecorder(1024));
+        this(core, null, DispatchMessageRecorder.disabled());
     }
 
     public DispatchFacade(DispatchCore core, DispatchFanOutPlanner fanOutPlanner) {
-        this(core, fanOutPlanner, new InMemoryDispatchMessageRecorder(1024));
+        this(core, fanOutPlanner, DispatchMessageRecorder.disabled());
     }
 
     public DispatchFacade(DispatchCore core, DispatchFanOutPlanner fanOutPlanner,

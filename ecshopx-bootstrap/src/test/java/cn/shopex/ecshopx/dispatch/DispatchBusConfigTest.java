@@ -10,6 +10,7 @@ import org.springframework.context.annotation.AnnotationConfigApplicationContext
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.jdbc.core.JdbcTemplate;
 
 class DispatchBusConfigTest {
 
@@ -18,6 +19,11 @@ class DispatchBusConfigTest {
         @Bean(name = "dispatchBusStringRedisTemplate")
         StringRedisTemplate dispatchBusStringRedisTemplate() {
             return Mockito.mock(StringRedisTemplate.class);
+        }
+
+        @Bean
+        JdbcTemplate jdbcTemplate() {
+            return Mockito.mock(JdbcTemplate.class);
         }
     }
 

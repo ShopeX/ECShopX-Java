@@ -18,6 +18,7 @@ package cn.shopex.ecshopx.config;
 
 import cn.shopex.ecshopx.common.dispatch.MerchantDispatchJobNames;
 import cn.shopex.ecshopx.common.dispatch.MerchantEnterSuccessNoticeDispatchPublisher;
+import cn.shopex.ecshopx.common.dispatch.MerchantPasswordNoticeCredentialStore;
 import cn.shopex.ecshopx.dispatch.DispatchDriverType;
 import cn.shopex.ecshopx.dispatch.DispatchFacade;
 import cn.shopex.ecshopx.dispatch.DispatchMode;
@@ -30,16 +31,20 @@ import org.springframework.stereotype.Component;
 public class MerchantEnterSuccessNoticeDispatchPublisherImpl implements MerchantEnterSuccessNoticeDispatchPublisher {
 
 	private final DispatchFacade dispatchFacade;
+	private final MerchantPasswordNoticeCredentialStore credentialStore;
 
-	public MerchantEnterSuccessNoticeDispatchPublisherImpl(DispatchFacade dispatchFacade) {
+	public MerchantEnterSuccessNoticeDispatchPublisherImpl(
+			DispatchFacade dispatchFacade, MerchantPasswordNoticeCredentialStore credentialStore) {
 		this.dispatchFacade = dispatchFacade;
+		this.credentialStore = credentialStore;
 	}
 
 	@Override
 	public void publish(long companyId, String mobilePlain, String plainPassword) {
+		String token = credentialStore.store(plainPassword);
 		dispatchFacade.dispatchJob(
 				MerchantDispatchJobNames.MERCHANT_ENTER_SUCCESS_NOTICE,
-				Map.of("company_id", companyId, "mobile", mobilePlain, "password", plainPassword),
+				Map.of("company_id", companyId, "mobile", mobilePlain, "token", token),
 				new DispatchOptions(
 						DispatchMode.ASYNC,
 						DispatchDriverType.REDIS,

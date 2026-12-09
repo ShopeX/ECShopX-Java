@@ -36,4 +36,32 @@ class FailedJobRecorderTest {
         assertEquals("listener:sms", captor.getValue().getListenerName());
         assertEquals("sms", captor.getValue().getQueueName());
     }
+
+    @Test
+    void recordFailure_redactsPasswordInPayloadJson() throws Exception {
+        FailedJobMapper mapper = Mockito.mock(FailedJobMapper.class);
+        ObjectMapper objectMapper = new ObjectMapper();
+        FailedJobRecorder recorder = new FailedJobRecorder(mapper, objectMapper);
+        DispatchMessage message = new DispatchMessage(
+                DispatchMessageType.JOB,
+                DispatchMode.ASYNC,
+                DispatchDriverType.REDIS,
+                "job:merchant_reset",
+                Map.of("company_id", 1L, "password", "SecretPass1!", "token", "t1"),
+                "sms",
+                null,
+                RetryPolicy.platformDefault(),
+                Instant.parse("2026-05-02T00:00:00Z"),
+                "trace-2",
+                null);
+
+        recorder.recordFailure(message, 1, "consumer-1", new IllegalStateException("boom"));
+
+        ArgumentCaptor<FailedJobEntity> captor = ArgumentCaptor.forClass(FailedJobEntity.class);
+        Mockito.verify(mapper).insert(captor.capture());
+        @SuppressWarnings("unchecked")
+        Map<String, Object> payload = objectMapper.readValue(captor.getValue().getPayloadJson(), Map.class);
+        assertEquals("***", payload.get("password"));
+        assertEquals("t1", payload.get("token"));
+    }
 }

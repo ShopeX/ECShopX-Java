@@ -117,7 +117,7 @@ public class MerchantCreateService {
 			Map<String, Object> body = new HashMap<>(2);
 			body.put("mobile", mobilePlain);
 			if ("1".equals(MerchantCreateParamNormalizer.normalizeScalarToString(params.get("settled_succ_sendsms")))) {
-				body.put("password", operatorPassword);
+				body.put("password", "已短信通知");
 			} else {
 				body.put("password", "确认协议后显示");
 			}

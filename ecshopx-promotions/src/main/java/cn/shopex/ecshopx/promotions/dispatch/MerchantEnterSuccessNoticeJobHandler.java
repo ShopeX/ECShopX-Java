@@ -17,9 +17,11 @@
 package cn.shopex.ecshopx.promotions.dispatch;
 
 import cn.shopex.ecshopx.common.dispatch.DispatchHandler;
+import cn.shopex.ecshopx.common.dispatch.MerchantPasswordNoticeCredentialStore;
 import cn.shopex.ecshopx.companys.service.operator.sms.CompanySceneSmsSendPort;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Optional;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -30,18 +32,31 @@ public class MerchantEnterSuccessNoticeJobHandler implements DispatchHandler {
 	private static final Logger log = LoggerFactory.getLogger(MerchantEnterSuccessNoticeJobHandler.class);
 
 	private final CompanySceneSmsSendPort companySceneSmsSendPort;
+	private final MerchantPasswordNoticeCredentialStore credentialStore;
 
-	public MerchantEnterSuccessNoticeJobHandler(CompanySceneSmsSendPort companySceneSmsSendPort) {
+	public MerchantEnterSuccessNoticeJobHandler(
+			CompanySceneSmsSendPort companySceneSmsSendPort,
+			MerchantPasswordNoticeCredentialStore credentialStore) {
 		this.companySceneSmsSendPort = companySceneSmsSendPort;
+		this.credentialStore = credentialStore;
 	}
 
 	@Override
 	public void handle(Map<String, Object> payload) {
 		long companyId = extractCompanyId(payload.get("company_id"));
 		String mobile = payload.get("mobile") == null ? "" : String.valueOf(payload.get("mobile"));
+		String token = payload.get("token") == null ? "" : String.valueOf(payload.get("token")).trim();
+		Optional<String> passwordOpt = credentialStore.consume(token);
+		if (passwordOpt.isEmpty()) {
+			log.warn(
+					"merchant_enter_success_notice skipped: credential missing/expired companyId={} mobileTail={}",
+					companyId,
+					maskTail(mobile));
+			return;
+		}
 		try {
 			Map<String, String> data = new HashMap<>(4);
-			data.put("password", String.valueOf(payload.get("password")));
+			data.put("password", passwordOpt.get());
 			data.put("phone", mobile);
 			companySceneSmsSendPort.sendSceneTemplatedSms(
 					companyId, mobile, "merchant_enter_success_notice", data);

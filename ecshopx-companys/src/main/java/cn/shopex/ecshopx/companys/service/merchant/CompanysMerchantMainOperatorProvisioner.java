@@ -20,8 +20,8 @@ import cn.shopex.ecshopx.common.crypto.SensitiveFieldEncryptor;
 import cn.shopex.ecshopx.common.exception.ResourceException;
 import cn.shopex.ecshopx.companys.domain.Operators;
 import cn.shopex.ecshopx.companys.mapper.OperatorsMapper;
+import cn.shopex.ecshopx.companys.service.operator.OperatorTemporaryPlainPassword;
 import cn.shopex.ecshopx.merchant.port.MerchantMainOperatorProvisioner;
-import java.security.SecureRandom;
 import java.util.Map;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -35,7 +35,6 @@ public class CompanysMerchantMainOperatorProvisioner implements MerchantMainOper
 	private final OperatorsMapper operatorsMapper;
 	private final SensitiveFieldEncryptor sensitiveFieldEncryptor;
 	private final BCryptPasswordEncoder bcrypt = new BCryptPasswordEncoder();
-	private final SecureRandom secureRandom = new SecureRandom();
 
 	public CompanysMerchantMainOperatorProvisioner(
 			OperatorsMapper operatorsMapper, SensitiveFieldEncryptor sensitiveFieldEncryptor) {
@@ -61,7 +60,7 @@ public class CompanysMerchantMainOperatorProvisioner implements MerchantMainOper
 		if (byLogin != null && !byLogin.isEmpty()) {
 			throw new ResourceException("该账号名已被使用");
 		}
-		String plainPassword = String.valueOf(100000 + secureRandom.nextInt(900000));
+		String plainPassword = OperatorTemporaryPlainPassword.generate();
 		int now = (int) (System.currentTimeMillis() / 1000L);
 		Operators op = new Operators();
 		op.setCompanyId(companyId);

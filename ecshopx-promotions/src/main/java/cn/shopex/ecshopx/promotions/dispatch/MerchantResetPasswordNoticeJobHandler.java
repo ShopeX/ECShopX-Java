@@ -17,8 +17,10 @@
 package cn.shopex.ecshopx.promotions.dispatch;
 
 import cn.shopex.ecshopx.common.dispatch.DispatchHandler;
+import cn.shopex.ecshopx.common.dispatch.MerchantPasswordNoticeCredentialStore;
 import cn.shopex.ecshopx.companys.service.operator.sms.CompanySceneSmsSendPort;
 import java.util.Map;
+import java.util.Optional;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -29,19 +31,34 @@ public class MerchantResetPasswordNoticeJobHandler implements DispatchHandler {
 	private static final Logger log = LoggerFactory.getLogger(MerchantResetPasswordNoticeJobHandler.class);
 
 	private final CompanySceneSmsSendPort companySceneSmsSendPort;
+	private final MerchantPasswordNoticeCredentialStore credentialStore;
 
-	public MerchantResetPasswordNoticeJobHandler(CompanySceneSmsSendPort companySceneSmsSendPort) {
+	public MerchantResetPasswordNoticeJobHandler(
+			CompanySceneSmsSendPort companySceneSmsSendPort,
+			MerchantPasswordNoticeCredentialStore credentialStore) {
 		this.companySceneSmsSendPort = companySceneSmsSendPort;
+		this.credentialStore = credentialStore;
 	}
 
 	@Override
 	public void handle(Map<String, Object> payload) {
 		long companyId = extractCompanyId(payload.get("company_id"));
 		String mobile = payload.get("mobile") == null ? "" : String.valueOf(payload.get("mobile"));
-		String passwordPlain = String.valueOf(payload.get("password"));
+		String token = payload.get("token") == null ? "" : String.valueOf(payload.get("token")).trim();
+		Optional<String> passwordOpt = credentialStore.consume(token);
+		if (passwordOpt.isEmpty()) {
+			log.warn(
+					"merchant_reset_password_notice skipped: credential missing/expired companyId={} mobileTail={}",
+					companyId,
+					maskTail(mobile));
+			return;
+		}
 		try {
 			companySceneSmsSendPort.sendSceneTemplatedSms(
-					companyId, mobile, "merchant_reset_password_notice", Map.of("password", passwordPlain));
+					companyId,
+					mobile,
+					"merchant_reset_password_notice",
+					Map.of("password", passwordOpt.get()));
 		} catch (RuntimeException e) {
 			log.warn(
 					"merchant_reset_password_notice failed companyId={} mobileTail={}",

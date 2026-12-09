@@ -17,6 +17,7 @@
 package cn.shopex.ecshopx.config;
 
 import cn.shopex.ecshopx.common.dispatch.MerchantDispatchJobNames;
+import cn.shopex.ecshopx.common.dispatch.MerchantPasswordNoticeCredentialStore;
 import cn.shopex.ecshopx.common.dispatch.MerchantResetPasswordNoticeDispatchPublisher;
 import cn.shopex.ecshopx.dispatch.DispatchDriverType;
 import cn.shopex.ecshopx.dispatch.DispatchFacade;
@@ -30,16 +31,20 @@ import org.springframework.stereotype.Component;
 public class MerchantResetPasswordNoticeDispatchPublisherImpl implements MerchantResetPasswordNoticeDispatchPublisher {
 
 	private final DispatchFacade dispatchFacade;
+	private final MerchantPasswordNoticeCredentialStore credentialStore;
 
-	public MerchantResetPasswordNoticeDispatchPublisherImpl(DispatchFacade dispatchFacade) {
+	public MerchantResetPasswordNoticeDispatchPublisherImpl(
+			DispatchFacade dispatchFacade, MerchantPasswordNoticeCredentialStore credentialStore) {
 		this.dispatchFacade = dispatchFacade;
+		this.credentialStore = credentialStore;
 	}
 
 	@Override
 	public void publish(long companyId, String mobile, String plainPassword) {
+		String token = credentialStore.store(plainPassword);
 		dispatchFacade.dispatchJob(
 				MerchantDispatchJobNames.MERCHANT_RESET_PASSWORD_NOTICE,
-				Map.of("company_id", companyId, "mobile", mobile, "password", plainPassword),
+				Map.of("company_id", companyId, "mobile", mobile, "token", token),
 				new DispatchOptions(
 						DispatchMode.ASYNC,
 						DispatchDriverType.REDIS,

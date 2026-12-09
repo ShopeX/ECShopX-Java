@@ -19,10 +19,10 @@ package cn.shopex.ecshopx.merchant.port;
 /** Creates the merchant main operator account; implemented in ecshopx-companys. */
 public interface MerchantMainOperatorProvisioner {
 
-	/**
-	 * @return plaintext 6-digit numeric password for the new operator
-	 */
-	String createMainMerchantOperator(long companyId, String mobilePlain, String loginNamePlain, long merchantId);
+		/**
+		 * @return temporary plaintext password for the new operator (dealer-aligned charset/length)
+		 */
+		String createMainMerchantOperator(long companyId, String mobilePlain, String loginNamePlain, long merchantId);
 
 	void createMainMerchantOperatorWithoutPassword(long companyId, String mobilePlain, String loginNamePlain, long merchantId);
 }

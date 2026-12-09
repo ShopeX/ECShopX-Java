@@ -16,6 +16,7 @@
 
 package cn.shopex.ecshopx.merchant.service.wxapp;
 
+import cn.shopex.ecshopx.common.dispatch.MerchantResetPasswordNoticeDispatchPublisher;
 import cn.shopex.ecshopx.common.exception.ResourceException;
 import cn.shopex.ecshopx.common.exception.UnauthorizedException;
 import cn.shopex.ecshopx.merchant.domain.Merchant;
@@ -37,16 +38,19 @@ public class MerchantWxappPasswordResetService {
 	private final MerchantRepository merchantRepository;
 	private final MerchantWxappMainOperatorIdLookupPort mainOperatorIdLookupPort;
 	private final MerchantOperatorPasswordResetPort merchantOperatorPasswordResetPort;
+	private final MerchantResetPasswordNoticeDispatchPublisher merchantResetPasswordNoticeDispatchPublisher;
 
 	public MerchantWxappPasswordResetService(
 			MerchantSettlementApplyMapper merchantSettlementApplyMapper,
 			MerchantRepository merchantRepository,
 			MerchantWxappMainOperatorIdLookupPort mainOperatorIdLookupPort,
-			MerchantOperatorPasswordResetPort merchantOperatorPasswordResetPort) {
+			MerchantOperatorPasswordResetPort merchantOperatorPasswordResetPort,
+			MerchantResetPasswordNoticeDispatchPublisher merchantResetPasswordNoticeDispatchPublisher) {
 		this.merchantSettlementApplyMapper = merchantSettlementApplyMapper;
 		this.merchantRepository = merchantRepository;
 		this.mainOperatorIdLookupPort = mainOperatorIdLookupPort;
 		this.merchantOperatorPasswordResetPort = merchantOperatorPasswordResetPort;
+		this.merchantResetPasswordNoticeDispatchPublisher = merchantResetPasswordNoticeDispatchPublisher;
 	}
 
 	/** @return {@link Collections#emptyList()} → JSON {@code []}, or a map with {@code mobile}/{@code password}. */
@@ -70,9 +74,11 @@ public class MerchantWxappPasswordResetService {
 				.orElseThrow(() -> new ResourceException("操作员信息不完整"));
 		MerchantOperatorPasswordResetResult result =
 				merchantOperatorPasswordResetPort.resetForMerchantConsole(companyId, operatorId);
+		merchantResetPasswordNoticeDispatchPublisher.publish(
+				result.companyId(), result.mobile(), result.plainPassword());
 		Map<String, Object> out = new LinkedHashMap<>();
 		out.put("mobile", result.mobile());
-		out.put("password", result.plainPassword());
+		out.put("password", "已短信通知");
 		return out;
 	}
 }

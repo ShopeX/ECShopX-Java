@@ -19,11 +19,11 @@ package cn.shopex.ecshopx.companys.service.merchant;
 import cn.shopex.ecshopx.common.exception.ResourceException;
 import cn.shopex.ecshopx.companys.domain.Operators;
 import cn.shopex.ecshopx.companys.mapper.OperatorsMapper;
+import cn.shopex.ecshopx.companys.service.operator.OperatorTemporaryPlainPassword;
 import cn.shopex.ecshopx.merchant.port.MerchantOperatorPasswordResetPort;
 import cn.shopex.ecshopx.merchant.port.MerchantOperatorPasswordResetResult;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
-import java.util.concurrent.ThreadLocalRandom;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -47,8 +47,8 @@ public class CompanysMerchantOperatorPasswordResetService implements MerchantOpe
 		if (row == null) {
 			throw new ResourceException("该账号不存在");
 		}
-		String plain = String.valueOf(ThreadLocalRandom.current().nextInt(100_000, 1_000_000));
-		String hash = bcrypt.encode(plain);
+			String plain = OperatorTemporaryPlainPassword.generate();
+			String hash = bcrypt.encode(plain);
 		LambdaUpdateWrapper<Operators> w = new LambdaUpdateWrapper<>();
 		w.eq(Operators::getOperatorId, operatorId).eq(Operators::getCompanyId, companyId).set(Operators::getPassword, hash);
 		int rows = operatorsMapper.update(null, w);

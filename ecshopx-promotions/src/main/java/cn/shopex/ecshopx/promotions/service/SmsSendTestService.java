@@ -404,7 +404,11 @@ public class SmsSendTestService {
 			bodyMap.put("shopId", shopId);
 		}
 
-		log.info("sendSms contents====>{}", finalContent);
+		log.info(
+				"sendSms tmplName={} phoneCount={} content={}",
+				tmplName,
+				phones.size(),
+				redactSensitiveSmsContent(finalContent, safeData));
 
 		if (!shuyunSignedGatewayClient.isConfigured()) {
 			if (throwWhenGatewayDisabled) {
@@ -430,6 +434,25 @@ public class SmsSendTestService {
 			String msg = resp.path("message").asText("");
 			throw new ForbiddenException(StringUtils.hasText(msg) ? msg : "短信发送失败");
 		}
+	}
+
+	static String redactSensitiveSmsContent(String content, Map<String, String> dataVars) {
+		if (content == null || content.isEmpty() || dataVars == null || dataVars.isEmpty()) {
+			return content;
+		}
+		String out = content;
+		for (Map.Entry<String, String> e : dataVars.entrySet()) {
+			String key = e.getKey();
+			String value = e.getValue();
+			if (key == null || value == null || value.isEmpty()) {
+				continue;
+			}
+			String lower = key.toLowerCase();
+			if ("password".equals(lower) || "plainpassword".equals(lower) || "pwd".equals(lower)) {
+				out = out.replace(value, "***");
+			}
+		}
+		return out;
 	}
 
 	private static String templateCompilers(

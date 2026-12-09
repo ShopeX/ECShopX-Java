@@ -49,7 +49,11 @@ class DispatchBusIntegrationTest {
                 null));
 
         DispatchCore core = DispatchCore.asyncReady(registry, syncDriver, Map.of(DispatchDriverType.REDIS, message -> syncDriver.execute(message)));
-        DispatchFacade facade = new DispatchFacade(core, new DispatchFanOutPlanner(registry));
+        DispatchFacade facade =
+                new DispatchFacade(
+                        core,
+                        new DispatchFanOutPlanner(registry),
+                        new InMemoryDispatchMessageRecorder(16));
 
         facade.publishEvent("event:sync", Map.of("id", 2L), DispatchOptions.eventDefaults());
 

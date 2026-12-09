@@ -46,9 +46,9 @@ public class FailedJobRecorder {
         entity.setFailedAt(String.valueOf(Instant.now()));
         entity.setStatus("OPEN");
         try {
-            entity.setPayloadJson(objectMapper.writeValueAsString(message.payload()));
+            entity.setPayloadJson(objectMapper.writeValueAsString(DispatchPayloadRedactor.redact(message.payload())));
         } catch (JsonProcessingException e) {
-            entity.setPayloadJson(String.valueOf(message.payload()));
+            entity.setPayloadJson(String.valueOf(DispatchPayloadRedactor.redact(message.payload())));
         }
         mapper.insert(entity);
     }
