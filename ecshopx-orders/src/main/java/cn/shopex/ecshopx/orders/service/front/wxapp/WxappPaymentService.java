@@ -38,6 +38,7 @@ import cn.shopex.ecshopx.orders.service.payment.OrderPrescriptionPaymentGuardSer
 import cn.shopex.ecshopx.orders.service.payment.OrdersPaymentDoPaymentService;
 import cn.shopex.ecshopx.orders.service.payment.OrdersPaymentTradeQueryService;
 import cn.shopex.ecshopx.orders.service.presale.OrderPresaleSnapshotSupport;
+import cn.shopex.ecshopx.orders.service.presale.OrderPresaleWxPayExpireSupport;
 import cn.shopex.ecshopx.orders.service.presale.OrderPresaleWxappPayFeeService;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
@@ -213,7 +214,7 @@ public class WxappPaymentService {
 				data.put(
 						"prescription_requires_full_pay",
 						no.getPrescriptionStatus() != null && no.getPrescriptionStatus() != 0);
-				data.put("auto_cancel_time", no.getAutoCancelTime());
+				data.put("auto_cancel_time", OrderPresaleWxPayExpireSupport.resolveTradeAutoCancelTime(no, null));
 			} else {
 				data.put("fee_rate", assoc.getFeeRate());
 				data.put("fee_type", str(assoc.getFeeType()));
@@ -731,7 +732,9 @@ public class WxappPaymentService {
 
 		int ps = intFrom(orderInfo.get("prescription_status"));
 		data.put("prescription_requires_full_pay", ps != 0);
-		data.put("auto_cancel_time", orderInfo.get("auto_cancel_time"));
+		data.put(
+				"auto_cancel_time",
+				OrderPresaleWxPayExpireSupport.resolveTradeAutoCancelTime(normalOrder, orderInfo));
 
 		if (payChannelFromRequest(payType)) {
 			Object pc = mergedInput.get("pay_channel");

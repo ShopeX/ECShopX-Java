@@ -42,6 +42,10 @@ final class OrdersExternalWxPayV2Requests {
 	 */
 	static String formatTimeExpire(Object autoCancelTime) {
 		Long epoch = parseEpochSeconds(autoCancelTime);
+		long minEpoch = Instant.now().getEpochSecond() + FALLBACK_EXPIRE_SECONDS;
+		if (epoch != null && epoch < minEpoch) {
+			epoch = minEpoch;
+		}
 		ZonedDateTime when =
 				epoch != null
 						? Instant.ofEpochSecond(epoch).atZone(ZoneId.systemDefault())

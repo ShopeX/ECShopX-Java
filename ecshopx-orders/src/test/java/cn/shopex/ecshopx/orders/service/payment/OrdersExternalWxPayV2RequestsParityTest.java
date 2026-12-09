@@ -194,6 +194,18 @@ class OrdersExternalWxPayV2RequestsParityTest {
 	}
 
 	@Test
+	void timeExpireBumpsPastAutoCancelToAtLeastFiveMinutesAhead() {
+		long before = Instant.now().getEpochSecond() + 300;
+		String formatted = OrdersExternalWxPayV2Requests.formatTimeExpire(1_600_000_000L);
+		long parsed =
+				java.time.LocalDateTime.parse(formatted, OrdersExternalWxPayV2Requests.WX_TIME_EXPIRE_FORMATTER)
+						.atZone(ZoneId.systemDefault())
+						.toEpochSecond();
+		long after = Instant.now().getEpochSecond() + 300;
+		assertTrue(parsed >= before - 1 && parsed <= after + 1);
+	}
+
+	@Test
 	void timeExpireFallsBackToNowPlusFiveMinutesWhenAutoCancelMissing() {
 		long before = Instant.now().getEpochSecond() + 300;
 		String formatted = OrdersExternalWxPayV2Requests.formatTimeExpire(null);
