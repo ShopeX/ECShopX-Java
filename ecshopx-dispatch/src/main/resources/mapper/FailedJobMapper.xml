@@ -16,6 +16,13 @@
             delay,
             consumer_id,
             occurred_at,
+            failed_at_text,
+            status,
+            resolved_at,
+            connection,
+            queue,
+            payload,
+            exception,
             failed_at
         ) values (
             #{messageName},
@@ -30,7 +37,43 @@
             #{delay},
             #{consumerId},
             #{occurredAt},
-            #{failedAt}
+            #{failedAt},
+            #{status},
+            #{resolvedAt},
+            #{driverType},
+            #{queueName},
+            #{payloadJson},
+            #{exceptionMessage},
+            NOW(3)
         )
     </insert>
+
+    <select id="findById" resultType="cn.shopex.ecshopx.dispatch.FailedJobEntity">
+        select
+            id,
+            message_name as messageName,
+            message_type as messageType,
+            listener_name as listenerName,
+            queue_name as queueName,
+            payload_json as payloadJson,
+            retry_count as retryCount,
+            exception_class as exceptionClass,
+            exception_message as exceptionMessage,
+            driver_type as driverType,
+            delay,
+            consumer_id as consumerId,
+            occurred_at as occurredAt,
+            coalesce(failed_at_text, cast(failed_at as char)) as failedAt,
+            status,
+            resolved_at as resolvedAt
+        from failed_jobs
+        where id = #{id}
+        limit 1
+    </select>
+
+    <update id="markResolved">
+        update failed_jobs
+        set status = 'RESOLVED', resolved_at = #{resolvedAt}
+        where id = #{id} and status = 'OPEN'
+    </update>
 </mapper>

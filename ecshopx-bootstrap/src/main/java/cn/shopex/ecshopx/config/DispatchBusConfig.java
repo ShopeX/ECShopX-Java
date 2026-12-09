@@ -28,6 +28,7 @@ import cn.shopex.ecshopx.dispatch.DispatchRetryDecider;
 import cn.shopex.ecshopx.dispatch.DispatchStructuredLogger;
 import cn.shopex.ecshopx.dispatch.FailedJobMapper;
 import cn.shopex.ecshopx.dispatch.FailedJobRecorder;
+import cn.shopex.ecshopx.dispatch.FailedJobRecoveryService;
 import cn.shopex.ecshopx.dispatch.InMemoryDispatchConsumerStateRecorder;
 import cn.shopex.ecshopx.dispatch.InMemoryDispatchRegistry;
 import cn.shopex.ecshopx.dispatch.SyncDispatchDriver;
@@ -140,8 +141,16 @@ public class DispatchBusConfig {
     }
 
     @Bean
-    public FailedJobMapper failedJobMapper() {
-        return entity -> 1;
+    public FailedJobMapper failedJobMapper(JdbcTemplate jdbcTemplate) {
+        return new JdbcFailedJobMapper(jdbcTemplate);
+    }
+
+    @Bean
+    public FailedJobRecoveryService failedJobRecoveryService(
+            FailedJobMapper failedJobMapper,
+            RedisDispatchDriver redisDispatchDriver,
+            ObjectMapper objectMapper) {
+        return new FailedJobRecoveryService(failedJobMapper, redisDispatchDriver, objectMapper);
     }
 
     @Bean

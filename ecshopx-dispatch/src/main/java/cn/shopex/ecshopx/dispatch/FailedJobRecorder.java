@@ -44,6 +44,7 @@ public class FailedJobRecorder {
         entity.setConsumerId(consumerId);
         entity.setOccurredAt(String.valueOf(message.occurredAt()));
         entity.setFailedAt(String.valueOf(Instant.now()));
+        entity.setStatus("OPEN");
         try {
             entity.setPayloadJson(objectMapper.writeValueAsString(message.payload()));
         } catch (JsonProcessingException e) {

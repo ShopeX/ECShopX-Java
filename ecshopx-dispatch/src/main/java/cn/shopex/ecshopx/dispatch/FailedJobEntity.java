@@ -31,6 +31,9 @@ public class FailedJobEntity {
     private String consumerId;
     private String occurredAt;
     private String failedAt;
+    /** OPEN until manually requeued/resolved. */
+    private String status;
+    private String resolvedAt;
 
     public Long getId() { return id; }
     public void setId(Long id) { this.id = id; }
@@ -60,4 +63,8 @@ public class FailedJobEntity {
     public void setOccurredAt(String occurredAt) { this.occurredAt = occurredAt; }
     public String getFailedAt() { return failedAt; }
     public void setFailedAt(String failedAt) { this.failedAt = failedAt; }
+    public String getStatus() { return status; }
+    public void setStatus(String status) { this.status = status; }
+    public String getResolvedAt() { return resolvedAt; }
+    public void setResolvedAt(String resolvedAt) { this.resolvedAt = resolvedAt; }
 }

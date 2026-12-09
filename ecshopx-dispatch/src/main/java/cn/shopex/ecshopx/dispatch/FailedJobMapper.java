@@ -21,4 +21,8 @@ import org.apache.ibatis.annotations.Mapper;
 @Mapper
 public interface FailedJobMapper {
     int insert(FailedJobEntity entity);
+
+    FailedJobEntity findById(long id);
+
+    int markResolved(long id, String resolvedAt);
 }

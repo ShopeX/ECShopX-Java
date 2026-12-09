@@ -10,6 +10,7 @@ import cn.shopex.ecshopx.bootstrap.config.OpenApiConfig;
 import cn.shopex.ecshopx.common.dispatch.WechatSubscribeDispatchPublisher;
 import cn.shopex.ecshopx.common.dispatch.WxShopsAddDispatchPublisher;
 import cn.shopex.ecshopx.common.dispatch.WxShopsUpdateDispatchPublisher;
+import cn.shopex.ecshopx.wechat.api.open.WechatOpenPlatformCallbackReplayGuard;
 import cn.shopex.ecshopx.wechat.api.open.WechatOpenPlatformMessageCallbackController;
 import cn.shopex.ecshopx.wechat.mapper.WechatAuthMapper;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -62,7 +63,9 @@ class WechatOpenCallbackVerifySpecTest {
 					Mockito.mock(WxShopsAddDispatchPublisher.class),
 					Mockito.mock(WxShopsUpdateDispatchPublisher.class),
 					Mockito.mock(WechatAuthMapper.class),
-					"");
+					Mockito.mock(WechatOpenPlatformCallbackReplayGuard.class),
+					"",
+					300);
 		}
 	}
 
