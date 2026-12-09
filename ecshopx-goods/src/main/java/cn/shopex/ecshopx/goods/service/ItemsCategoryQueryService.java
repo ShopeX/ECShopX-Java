@@ -328,7 +328,7 @@ public class ItemsCategoryQueryService {
 	}
 
 	/**
-	 * 小店上架类目：推广商品 → 在售/线下在售货品 → 关联分类顶级 id → 类目平面列表（含多语言）；导购门店 id 取当前登录会员，推广范围取 {@code shop_user_id} 或登录会员。
+	 * 小店上架类目：推广商品 → 在售/线下在售货品 → 关联分类顶级 id → 类目平面列表（含多语言）；导购门店 id 与推广范围 user 一致（{@code shop_user_id} 正 Long 优先，否则登录会员）。
 	 */
 	public Map<String, Object> getWxappShopShelvesCategoryList(long companyId, String shopUserIdRaw, long authUserId,
 			String distributorIdRaw, String isMainCategoryRaw, String countryCode, long jwtDistributorId) {
@@ -365,7 +365,7 @@ public class ItemsCategoryQueryService {
 		categoryFilter.put("is_main_category", parseQueryIsMainCategoryToInt(isMainCategoryRaw));
 
 		List<Long> shopDistIds = wxappItemsListSalesmanDistributorResolveService.listRawSalespersonShopIdsForWxappUser(
-				companyId, authUserId, 500);
+				companyId, promoterUserId, 500);
 		if (!shopDistIds.isEmpty()) {
 			categoryFilter.put("distributor_id_in", new ArrayList<>(shopDistIds));
 		} else if (distributorIdRaw != null && StringUtils.hasText(distributorIdRaw.trim())) {
