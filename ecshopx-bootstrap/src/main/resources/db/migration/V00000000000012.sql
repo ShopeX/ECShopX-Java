@@ -1,16 +1,6 @@
 -- Flyway migration: V00000000000012
 -- ECX-11662: alter failed_jobs for dispatch failure persistence + recovery
 
-CREATE TABLE IF NOT EXISTS `failed_jobs` (
-  `id` bigint NOT NULL AUTO_INCREMENT COMMENT 'id',
-  `connection` longtext NULL,
-  `queue` longtext NULL,
-  `payload` longtext NULL,
-  `exception` longtext NULL,
-  `failed_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  PRIMARY KEY (`id`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='失败队列记录表';
-
 ALTER TABLE `failed_jobs`
   MODIFY COLUMN `connection` longtext NULL,
   MODIFY COLUMN `queue` longtext NULL,
