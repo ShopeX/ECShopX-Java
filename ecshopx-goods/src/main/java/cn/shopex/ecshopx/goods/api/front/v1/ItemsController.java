@@ -882,11 +882,15 @@ public class ItemsController {
 			description =
 					"鉴权面公开：类级 @FrontNoAuth（security=[]）。company 取拦截器属性（缺失/≤0 → 真实 401 Dingo 401001）。"
 					+ "item_ids CSV（PHP intval 语义：Long 失败回退 Double 截断；≤0 忽略；去重保序；空/全非法 → data=[] 不查库）。"
+					+ "distributor_id 宽松 Long（undefined/null → 0；standard 云店且 &gt;0 时 merge 门店销售价到 price，与列表一致）。"
 					+ "**data 为行数组**（5 固定键 item_id/item_name/itemName/price/pics；多语言覆盖后 itemName 同步；price null → 0）；轻量查询**不校验上架/审核态**。只读。",
 			operationId = "h5app.wxapp.goods.items.batch",
 			parameters = {
 				@Parameter(name = "item_ids", in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
-						description = "SKU id CSV（intval 语义去重保序；空 → []）", example = "101,102", schema = @Schema(type = "string", defaultValue = ""))
+						description = "SKU id CSV（intval 语义去重保序；空 → []）", example = "101,102", schema = @Schema(type = "string", defaultValue = "")),
+				@Parameter(name = "distributor_id", in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+						description = "店铺 id（宽松 Long；undefined/null → 0；standard 且 &gt;0 时覆盖 price 为门店价）", example = "0",
+						schema = @Schema(type = "string"))
 			})
 	@ApiResponses({
 		@ApiResponse(
@@ -933,10 +937,12 @@ public class ItemsController {
 	@GetMapping(value = "/items/batch", name = "批量获取商品基本信息")
 	public ResponseEntity<ApiResult<List<Map<String, Object>>>> getBatchItems(
 			@Parameter(hidden = true) @RequestParam(value = "item_ids", required = false, defaultValue = "") String itemIdsStr,
+			@Parameter(hidden = true) @RequestParam(value = "distributor_id", required = false) String distributorIdRaw,
 			@Parameter(hidden = true) HttpServletRequest request) {
 		long companyId = parseCompanyIdFromRequest(request);
 		String countryCode = RequestLangTag.current(langueProperties);
-		List<Map<String, Object>> data = wxappGoodsItemsBatchService.execute(companyId, itemIdsStr, countryCode);
+		long distributorId = parseDistributorIdRaw(distributorIdRaw);
+		List<Map<String, Object>> data = wxappGoodsItemsBatchService.execute(companyId, itemIdsStr, countryCode, distributorId);
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 

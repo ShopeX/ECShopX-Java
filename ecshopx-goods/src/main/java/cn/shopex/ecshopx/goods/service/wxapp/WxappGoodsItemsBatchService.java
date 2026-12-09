@@ -18,7 +18,9 @@ package cn.shopex.ecshopx.goods.service.wxapp;
 
 import cn.shopex.ecshopx.goods.domain.Items;
 import cn.shopex.ecshopx.goods.repository.ItemsRepository;
+import cn.shopex.ecshopx.goods.service.ItemsCategoryDistributorIdResolver;
 import cn.shopex.ecshopx.goods.service.ItemsListMultiLangApplier;
+import cn.shopex.ecshopx.goods.service.cart.salesperson.SalespersonCartDistributorSkuReplaceService;
 import cn.shopex.ecshopx.goods.service.items.GoodsItemsListRowMapper;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -37,18 +39,21 @@ public class WxappGoodsItemsBatchService {
 
 	private final ItemsRepository itemsRepository;
 	private final ItemsListMultiLangApplier itemsListMultiLangApplier;
-	private final WxappGoodsPresaleEnricher wxappGoodsPresaleEnricher;
+	private final ItemsCategoryDistributorIdResolver itemsCategoryDistributorIdResolver;
+	private final SalespersonCartDistributorSkuReplaceService salespersonCartDistributorSkuReplaceService;
 
 	public WxappGoodsItemsBatchService(
 			ItemsRepository itemsRepository,
 			ItemsListMultiLangApplier itemsListMultiLangApplier,
-			WxappGoodsPresaleEnricher wxappGoodsPresaleEnricher) {
+			ItemsCategoryDistributorIdResolver itemsCategoryDistributorIdResolver,
+			SalespersonCartDistributorSkuReplaceService salespersonCartDistributorSkuReplaceService) {
 		this.itemsRepository = itemsRepository;
 		this.itemsListMultiLangApplier = itemsListMultiLangApplier;
-		this.wxappGoodsPresaleEnricher = wxappGoodsPresaleEnricher;
+		this.itemsCategoryDistributorIdResolver = itemsCategoryDistributorIdResolver;
+		this.salespersonCartDistributorSkuReplaceService = salespersonCartDistributorSkuReplaceService;
 	}
 
-	public List<Map<String, Object>> execute(long companyId, String itemIdsStr, String countryCode) {
+	public List<Map<String, Object>> execute(long companyId, String itemIdsStr, String countryCode, long distributorId) {
 		if (!StringUtils.hasText(itemIdsStr)) {
 			return List.of();
 		}
@@ -68,21 +73,30 @@ public class WxappGoodsItemsBatchService {
 				row.put("itemName", name);
 			}
 		}
-		if (!rows.isEmpty()) {
-			wxappGoodsPresaleEnricher.enrichListRows(companyId, rows);
-		}
+		applyDistributorSalePriceIfNeeded(companyId, distributorId, rows);
 		return rows;
 	}
+
+	/** standard 云店且 distributor_id&gt;0 时，用门店销售价覆盖 {@code price}（与列表/购物车一致），响应仍保持 5 键。 */
+	private void applyDistributorSalePriceIfNeeded(long companyId, long distributorId, List<Map<String, Object>> rows) {
+		if (distributorId <= 0L || rows == null || rows.isEmpty()) {
+			return;
+		}
+		if (!"standard".equals(itemsCategoryDistributorIdResolver.resolveProductModel(companyId))) {
+			return;
+		}
+		salespersonCartDistributorSkuReplaceService.apply(companyId, distributorId, rows);
+		for (Map<String, Object> row : rows) {
+			row.keySet().removeIf(key -> !BATCH_RESPONSE_KEYS.contains(key));
+		}
+	}
+
+	private static final Set<String> BATCH_RESPONSE_KEYS =
+			Set.of("item_id", "item_name", "itemName", "price", "pics");
 
 	private static Map<String, Object> toBatchRow(Items it) {
 		Map<String, Object> m = new LinkedHashMap<>();
 		m.put("item_id", it.getItemId());
-		if (it.getGoodsId() != null && it.getGoodsId() > 0) {
-			m.put("goods_id", it.getGoodsId());
-		}
-		if (it.getSupplierId() != null && it.getSupplierId() > 0) {
-			m.put("supplier_id", it.getSupplierId());
-		}
 		m.put("item_name", it.getItemName());
 		m.put("itemName", it.getItemName());
 		m.put("price", it.getPrice() != null ? it.getPrice() : 0);

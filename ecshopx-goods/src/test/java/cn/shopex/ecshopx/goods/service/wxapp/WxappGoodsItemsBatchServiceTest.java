@@ -7,9 +7,13 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import cn.shopex.ecshopx.distribution.domain.DistributorItems;
+import cn.shopex.ecshopx.distribution.repository.DistributorItemsRepository;
 import cn.shopex.ecshopx.goods.domain.Items;
 import cn.shopex.ecshopx.goods.repository.ItemsRepository;
+import cn.shopex.ecshopx.goods.service.ItemsCategoryDistributorIdResolver;
 import cn.shopex.ecshopx.goods.service.ItemsListMultiLangApplier;
+import cn.shopex.ecshopx.goods.service.cart.salesperson.SalespersonCartDistributorSkuReplaceService;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
@@ -23,32 +27,37 @@ import org.mockito.junit.jupiter.MockitoExtension;
 class WxappGoodsItemsBatchServiceTest {
 
 	private static final long COMPANY_ID = 141L;
+	private static final long DISTRIBUTOR_ID = 269L;
 
 	@Mock
 	private ItemsRepository itemsRepository;
 	@Mock
 	private ItemsListMultiLangApplier itemsListMultiLangApplier;
 	@Mock
-	private WxappGoodsPresaleEnricher wxappGoodsPresaleEnricher;
+	private ItemsCategoryDistributorIdResolver itemsCategoryDistributorIdResolver;
+	@Mock
+	private DistributorItemsRepository distributorItemsRepository;
 
 	private WxappGoodsItemsBatchService sut;
 
 	@BeforeEach
 	void setUp() {
-		sut = new WxappGoodsItemsBatchService(itemsRepository, itemsListMultiLangApplier, wxappGoodsPresaleEnricher);
+		var skuReplace = new SalespersonCartDistributorSkuReplaceService(distributorItemsRepository);
+		sut = new WxappGoodsItemsBatchService(
+				itemsRepository, itemsListMultiLangApplier, itemsCategoryDistributorIdResolver, skuReplace);
 	}
 
 	@Test
 	void execute_emptyItemIds_returnsEmptyWithoutQuery() {
-		assertTrue(sut.execute(COMPANY_ID, "", "zh-CN").isEmpty());
-		assertTrue(sut.execute(COMPANY_ID, "  ", "zh-CN").isEmpty());
-		verifyNoInteractions(itemsRepository, itemsListMultiLangApplier, wxappGoodsPresaleEnricher);
+		assertTrue(sut.execute(COMPANY_ID, "", "zh-CN", 0L).isEmpty());
+		assertTrue(sut.execute(COMPANY_ID, "  ", "zh-CN", 0L).isEmpty());
+		verifyNoInteractions(itemsRepository, itemsListMultiLangApplier);
 	}
 
 	@Test
 	void execute_invalidItemIds_returnsEmptyWithoutQuery() {
-		assertTrue(sut.execute(COMPANY_ID, "abc,0,-1", "zh-CN").isEmpty());
-		verifyNoInteractions(itemsRepository, itemsListMultiLangApplier, wxappGoodsPresaleEnricher);
+		assertTrue(sut.execute(COMPANY_ID, "abc,0,-1", "zh-CN", 0L).isEmpty());
+		verifyNoInteractions(itemsRepository, itemsListMultiLangApplier);
 	}
 
 	@Test
@@ -58,7 +67,7 @@ class WxappGoodsItemsBatchServiceTest {
 		when(itemsRepository.listByCompanyAndItemIdsPreservingOrder(COMPANY_ID, List.of(1L, 2L, 3L)))
 				.thenReturn(List.of(item1, item2));
 
-		List<Map<String, Object>> result = sut.execute(COMPANY_ID, "1,2,3", "zh-CN");
+		List<Map<String, Object>> result = sut.execute(COMPANY_ID, "1,2,3", "zh-CN", 0L);
 
 		assertEquals(2, result.size());
 		assertEquals(1L, result.get(0).get("item_id"));
@@ -71,7 +80,29 @@ class WxappGoodsItemsBatchServiceTest {
 		ArgumentCaptor<List<Map<String, Object>>> rowsCaptor = ArgumentCaptor.forClass(List.class);
 		verify(itemsListMultiLangApplier).applyToRows(eq(COMPANY_ID), eq("zh-CN"), rowsCaptor.capture());
 		assertEquals(2, rowsCaptor.getValue().size());
-		verify(wxappGoodsPresaleEnricher).enrichListRows(COMPANY_ID, result);
+	}
+
+	@Test
+	void execute_standardDistributor_mergesStoreSalePrice() {
+		when(itemsCategoryDistributorIdResolver.resolveProductModel(COMPANY_ID)).thenReturn("standard");
+		Items item = item(6670L, "GTX", 320000, "[]");
+		when(itemsRepository.listByCompanyAndItemIdsPreservingOrder(COMPANY_ID, List.of(6670L)))
+				.thenReturn(List.of(item));
+		DistributorItems di = new DistributorItems();
+		di.setItemId(6670L);
+		di.setPrice(420000);
+		di.setStore(0);
+		di.setIsTotalStore(true);
+		di.setGoodsCanSale(true);
+		di.setIsCanSale(true);
+		when(distributorItemsRepository.listByDistributorAndItemIds(COMPANY_ID, DISTRIBUTOR_ID, List.of(6670L)))
+				.thenReturn(List.of(di));
+
+		List<Map<String, Object>> result = sut.execute(COMPANY_ID, "6670", "zh-CN", DISTRIBUTOR_ID);
+
+		assertEquals(1, result.size());
+		assertEquals(420000, result.get(0).get("price"));
+		assertEquals(5, result.get(0).size());
 	}
 
 	@Test
