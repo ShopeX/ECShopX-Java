@@ -63,6 +63,13 @@ public class EnterpriseInfoService {
 		if (row == null) {
 			return List.of();
 		}
+		try {
+			EmployeePurchaseDistributorScope.assertRowOwnedByDistributorShop(row.getDistributorId(), operatorJwt);
+		} catch (cn.shopex.ecshopx.common.exception.ResourceException ex) {
+			return List.of();
+		} catch (cn.shopex.ecshopx.common.exception.BadRequestException ex) {
+			return List.of();
+		}
 
 		LinkedHashMap<String, Object> data = new LinkedHashMap<>();
 		data.put("id", row.getId());

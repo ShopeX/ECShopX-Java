@@ -234,12 +234,11 @@ public class StoreHomePageAdminController {
 					@RequestParam(value = "distributor_id", required = false) String distributorIdParam) {
 		Map<String, Object> operatorJwt = requireOperatorJwt(request);
 		long companyId = readCompanyId(operatorJwt);
-		int authDistributorId = resolveAuthDistributorId(operatorJwt, request);
-		Integer filterDistributorId = resolveFilterDistributorId(operatorJwt, distributorIdParam);
 		page = Math.max(1, page);
 		pageSize = Math.max(1, Math.min(100, pageSize));
 
-		Map<String, Object> data = storeHomePageService.getList(companyId, authDistributorId, page, pageSize, filterDistributorId);
+		Map<String, Object> data =
+				storeHomePageService.getList(companyId, operatorJwt, page, pageSize, distributorIdParam);
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
@@ -375,10 +374,9 @@ public class StoreHomePageAdminController {
 			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Map<String, Object> operatorJwt = requireOperatorJwt(request);
 		long companyId = readCompanyId(operatorJwt);
-		int authDistributorId = resolveAuthDistributorId(operatorJwt, request);
 		Map<String, Object> merged = mergeInputLikeFlexibleResolver(request, body);
 		Map<String, Object> params = pickFields(merged, CREATE_FIELD_KEYS);
-		Map<String, Object> data = storeHomePageService.createRow(companyId, authDistributorId, params);
+		Map<String, Object> data = storeHomePageService.createRow(companyId, operatorJwt, params);
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
@@ -507,9 +505,8 @@ public class StoreHomePageAdminController {
 					@PathVariable("id") String id) {
 		Map<String, Object> operatorJwt = requireOperatorJwt(request);
 		long companyId = readCompanyId(operatorJwt);
-		int authDistributorId = resolveAuthDistributorId(operatorJwt, request);
 		long parsedId = parseRequiredId(id);
-		Map<String, Object> data = storeHomePageService.getById(companyId, authDistributorId, parsedId);
+		Map<String, Object> data = storeHomePageService.getById(companyId, operatorJwt, parsedId);
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
@@ -653,11 +650,10 @@ public class StoreHomePageAdminController {
 			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Map<String, Object> operatorJwt = requireOperatorJwt(request);
 		long companyId = readCompanyId(operatorJwt);
-		int authDistributorId = resolveAuthDistributorId(operatorJwt, request);
 		long parsedId = parseRequiredId(id);
 		Map<String, Object> merged = mergeInputLikeFlexibleResolver(request, body);
 		Map<String, Object> params = pickFields(merged, UPDATE_FIELD_KEYS);
-		Map<String, Object> data = storeHomePageService.updateRow(companyId, authDistributorId, parsedId, params);
+		Map<String, Object> data = storeHomePageService.updateRow(companyId, operatorJwt, parsedId, params);
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
@@ -781,9 +777,8 @@ public class StoreHomePageAdminController {
 					@PathVariable("id") String id) {
 		Map<String, Object> operatorJwt = requireOperatorJwt(request);
 		long companyId = readCompanyId(operatorJwt);
-		int authDistributorId = resolveAuthDistributorId(operatorJwt, request);
 		long parsedId = parseRequiredId(id);
-		Map<String, Object> data = storeHomePageService.deleteRow(companyId, authDistributorId, parsedId);
+		Map<String, Object> data = storeHomePageService.deleteRow(companyId, operatorJwt, parsedId);
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
@@ -797,29 +792,6 @@ public class StoreHomePageAdminController {
 		return out;
 	}
 
-	private static int resolveAuthDistributorId(Map<String, Object> operatorJwt, HttpServletRequest request) {
-		if ("distributor".equals(stringOrEmpty(operatorJwt.get("operator_type")))) {
-			Object fromJwt = operatorJwt.get("distributor_id");
-			if (fromJwt != null) {
-				return (int) readLong(fromJwt);
-			}
-			String fromReq = request.getParameter("distributor_id");
-			if (StringUtils.hasText(fromReq)) {
-				return (int) readLong(fromReq);
-			}
-		}
-		return 0;
-	}
-
-	private static Integer resolveFilterDistributorId(Map<String, Object> operatorJwt, String distributorIdParam) {
-		if ("distributor".equals(stringOrEmpty(operatorJwt.get("operator_type")))) {
-			return null;
-		}
-		if (!StringUtils.hasText(distributorIdParam)) {
-			return null;
-		}
-		return (int) readLong(distributorIdParam);
-	}
 
 	private static long parseRequiredId(String id) {
 		if (!StringUtils.hasText(id)) {
@@ -875,18 +847,4 @@ public class StoreHomePageAdminController {
 		}
 	}
 
-	private static long readLong(Object raw) {
-		if (raw instanceof Number n) {
-			return n.longValue();
-		}
-		try {
-			return Long.parseLong(raw.toString().trim());
-		} catch (NumberFormatException e) {
-			throw new BadRequestException("distributor_id 无效");
-		}
-	}
-
-	private static String stringOrEmpty(Object raw) {
-		return raw == null ? "" : raw.toString().trim();
-	}
 }

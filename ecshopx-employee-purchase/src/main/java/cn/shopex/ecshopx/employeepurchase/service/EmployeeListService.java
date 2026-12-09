@@ -64,17 +64,11 @@ public class EmployeeListService {
 	public EmployeeAdminExportQuery resolveAdminExportQuery(String mobile, String account, String email,
 			String memberMobile, String enterpriseIdRaw, String distributorIdRaw, Map<String, Object> operatorJwt) {
 		long companyId = readCompanyId(operatorJwt);
-		String operatorType = stringOrEmpty(operatorJwt.get("operator_type"));
-		Integer distributorIdFilter = null;
-		if (Objects.equals("distributor", operatorType)) {
-			distributorIdFilter = (int) readDistributorIdForOperator(operatorJwt, companyId);
-		} else if (StringUtils.hasText(distributorIdRaw)) {
-			try {
-				distributorIdFilter = Integer.parseInt(distributorIdRaw.trim());
-			} catch (NumberFormatException e) {
-				throw new BadRequestException("distributor_id 无效");
-			}
+		if (EmployeePurchaseDistributorScope.distributorListRequiresEmpty(operatorJwt)) {
+			throw new BadRequestException("请先选择店铺");
 		}
+		Integer distributorIdFilter =
+				EmployeePurchaseDistributorScope.resolveListDistributorId(operatorJwt, distributorIdRaw);
 		String mobileF = StringUtils.hasText(mobile) ? mobile : null;
 		String accountF = StringUtils.hasText(account) ? account : null;
 		String emailF = StringUtils.hasText(email) ? email : null;
@@ -112,6 +106,13 @@ public class EmployeeListService {
 		}
 		if (pageSize < 1 || pageSize > 100) {
 			throw new BadRequestException("每页显示数量最大100");
+		}
+		if (EmployeePurchaseDistributorScope.distributorListRequiresEmpty(operatorJwt)) {
+			Map<String, Object> empty = new LinkedHashMap<>();
+			empty.put("total_count", 0L);
+			empty.put("list", List.of());
+			empty.put("datapass_block", EmployeeDatapassBlockSupport.resolveEchoValue(request));
+			return empty;
 		}
 		EmployeeAdminExportQuery q = resolveAdminExportQuery(mobile, account, email, memberMobile, enterpriseIdRaw,
 				distributorIdRaw, operatorJwt);

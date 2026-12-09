@@ -1517,7 +1517,7 @@ public class ActivityController {
 		@SuppressWarnings("unchecked")
 		Map<String, Object> operatorJwt = (Map<String, Object>) raw;
 		long companyId = readCompanyIdFromOperatorJwt(operatorJwt);
-		Map<String, Object> data = employeePurchaseActivityInfoService.getActivityInfo(companyId, activityId);
+		Map<String, Object> data = employeePurchaseActivityInfoService.getActivityInfo(companyId, activityId, operatorJwt);
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 

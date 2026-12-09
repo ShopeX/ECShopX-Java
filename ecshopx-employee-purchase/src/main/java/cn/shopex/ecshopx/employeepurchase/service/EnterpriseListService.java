@@ -85,20 +85,19 @@ public class EnterpriseListService {
 			throw new BadRequestException("每页显示数量最大100");
 		}
 		long companyId = readCompanyId(operatorJwt);
-		boolean distributorOperator = Objects.equals("distributor", stringOrEmpty(operatorJwt.get("operator_type")));
+		if (EmployeePurchaseDistributorScope.distributorListRequiresEmpty(operatorJwt)) {
+			Map<String, Object> empty = new LinkedHashMap<>();
+			empty.put("total_count", 0L);
+			empty.put("list", List.of());
+			return empty;
+		}
+		Integer scopedDistributorId =
+				EmployeePurchaseDistributorScope.resolveListDistributorId(operatorJwt, distributorIdRaw);
 
 		LambdaQueryWrapper<Enterprises> w = new LambdaQueryWrapper<>();
 		w.eq(Enterprises::getCompanyId, companyId);
-		if (distributorOperator) {
-			w.eq(Enterprises::getDistributorId, (int) readDistributorIdForOperator(operatorJwt, companyId));
-		} else if (StringUtils.hasText(distributorIdRaw)) {
-			int qDid;
-			try {
-				qDid = Integer.parseInt(distributorIdRaw.trim());
-			} catch (NumberFormatException e) {
-				throw new BadRequestException("distributor_id 无效");
-			}
-			w.eq(Enterprises::getDistributorId, qDid);
+		if (scopedDistributorId != null) {
+			w.eq(Enterprises::getDistributorId, scopedDistributorId);
 		}
 		if (StringUtils.hasText(name)) {
 			w.like(Enterprises::getName, "%" + name.trim() + "%");

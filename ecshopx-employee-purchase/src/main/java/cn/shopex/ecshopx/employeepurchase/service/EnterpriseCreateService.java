@@ -51,7 +51,7 @@ public class EnterpriseCreateService {
 	public Map<String, Object> create(Map<String, Object> merged, Map<String, Object> operatorJwt) {
 		try {
 			long companyId = readCompanyId(operatorJwt);
-			long distributorId = readDistributorId(operatorJwt);
+			long distributorId = EmployeePurchaseDistributorScope.requireShopIdForDistributor(operatorJwt);
 			int operatorId = readOperatorId(operatorJwt);
 
 			LinkedHashMap<String, Object> params = new LinkedHashMap<>(merged);
@@ -96,7 +96,7 @@ public class EnterpriseCreateService {
 			Map<String, Object> operatorJwt) {
 		try {
 			long companyId = readCompanyId(operatorJwt);
-			long distributorId = readDistributorId(operatorJwt);
+			long distributorId = EmployeePurchaseDistributorScope.requireShopIdForDistributor(operatorJwt);
 
 			if (!StringUtils.hasText(enterpriseIdRaw)) {
 				throw new ResourceException("未查询到更新数据");
@@ -157,13 +157,20 @@ public class EnterpriseCreateService {
 			if (existing == null) {
 				throw new ResourceException("未查询到更新数据");
 			}
+			EmployeePurchaseDistributorScope.assertRowOwnedByDistributorShop(
+					existing.getDistributorId(), operatorJwt);
+			// distributor 不得改绑门店；平台仍可按入参落库
+			int persistDistributorId =
+					EmployeePurchaseDistributorScope.isDistributorOperator(operatorJwt)
+							? (int) distributorId
+							: toIntBounded(params.get("distributor_id"));
 
 			int now = (int) (System.currentTimeMillis() / 1000);
 			LambdaUpdateWrapper<Enterprises> uw =
 					new LambdaUpdateWrapper<Enterprises>()
 							.eq(Enterprises::getId, parsedEnterpriseId)
 							.eq(Enterprises::getCompanyId, companyId)
-							.set(Enterprises::getDistributorId, toIntBounded(params.get("distributor_id")))
+							.set(Enterprises::getDistributorId, persistDistributorId)
 							.set(Enterprises::getIsEmployeeCheckEnabled, isEmployeeCheckEnabled)
 							.set(Enterprises::getName, params.get("name").toString())
 							.set(Enterprises::getEnterpriseSn, params.get("enterprise_sn").toString())

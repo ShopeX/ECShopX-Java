@@ -16,6 +16,7 @@
 
 package cn.shopex.ecshopx.employeepurchase.service;
 
+import cn.shopex.ecshopx.common.exception.BadRequestException;
 import cn.shopex.ecshopx.common.exception.ResourceException;
 import cn.shopex.ecshopx.employeepurchase.domain.StoreHomePage;
 import cn.shopex.ecshopx.employeepurchase.mapper.StoreHomePageMapper;
@@ -60,12 +61,18 @@ public class StoreHomePageService {
 	}
 
 	public Map<String, Object> getList(
-			long companyId, int authDistributorId, int page, int pageSize, Integer filterDistributorId) {
+			long companyId, Map<String, Object> operatorJwt, int page, int pageSize, String distributorIdParam) {
+		if (EmployeePurchaseDistributorScope.distributorListRequiresEmpty(operatorJwt)) {
+			LinkedHashMap<String, Object> empty = new LinkedHashMap<>();
+			empty.put("list", List.of());
+			empty.put("total_count", 0L);
+			return empty;
+		}
+		Integer filterDistributorId =
+				EmployeePurchaseDistributorScope.resolveListDistributorId(operatorJwt, distributorIdParam);
 		LambdaQueryWrapper<StoreHomePage> w = new LambdaQueryWrapper<>();
 		w.eq(StoreHomePage::getCompanyId, companyId);
-		if (authDistributorId > 0) {
-			w.eq(StoreHomePage::getDistributorId, authDistributorId);
-		} else if (filterDistributorId != null && filterDistributorId > 0) {
+		if (filterDistributorId != null) {
 			w.eq(StoreHomePage::getDistributorId, filterDistributorId);
 		}
 		w.orderByDesc(StoreHomePage::getId);
@@ -80,8 +87,8 @@ public class StoreHomePageService {
 	}
 
 	@Transactional(rollbackFor = Exception.class)
-	public Map<String, Object> createRow(long companyId, int authDistributorId, Map<String, Object> params) {
-		int distributorId = authDistributorId;
+	public Map<String, Object> createRow(long companyId, Map<String, Object> operatorJwt, Map<String, Object> params) {
+		int distributorId = EmployeePurchaseDistributorScope.requireShopIdForDistributor(operatorJwt);
 		String templateName = trimToEmpty(params.get("template_name"));
 		if (!StringUtils.hasText(templateName)) {
 			throw new ResourceException("模版名称不能为空");
@@ -135,9 +142,9 @@ public class StoreHomePageService {
 	}
 
 	@Transactional(rollbackFor = Exception.class)
-	public Map<String, Object> updateRow(long companyId, int authDistributorId, long id, Map<String, Object> params) {
+	public Map<String, Object> updateRow(long companyId, Map<String, Object> operatorJwt, long id, Map<String, Object> params) {
 		StoreHomePage row = requireRow(companyId, id);
-		StoreHomePageAccess.assertRowMatchesDealer(row, authDistributorId);
+		EmployeePurchaseDistributorScope.assertRowOwnedByDistributorShop(row.getDistributorId(), operatorJwt);
 
 		LinkedHashMap<String, Object> data = new LinkedHashMap<>();
 		for (String k : List.of(
@@ -190,16 +197,16 @@ public class StoreHomePageService {
 		return toRowMap(row);
 	}
 
-	public Map<String, Object> getById(long companyId, int authDistributorId, long id) {
+	public Map<String, Object> getById(long companyId, Map<String, Object> operatorJwt, long id) {
 		StoreHomePage row = requireRow(companyId, id);
-		StoreHomePageAccess.assertRowMatchesDealer(row, authDistributorId);
+		EmployeePurchaseDistributorScope.assertRowOwnedByDistributorShop(row.getDistributorId(), operatorJwt);
 		return toRowMap(row);
 	}
 
 	@Transactional(rollbackFor = Exception.class)
-	public Map<String, Object> deleteRow(long companyId, int authDistributorId, long id) {
+	public Map<String, Object> deleteRow(long companyId, Map<String, Object> operatorJwt, long id) {
 		StoreHomePage row = requireRow(companyId, id);
-		StoreHomePageAccess.assertRowMatchesDealer(row, authDistributorId);
+		EmployeePurchaseDistributorScope.assertRowOwnedByDistributorShop(row.getDistributorId(), operatorJwt);
 
 		long customizeId = row.getWeappCustomizePageId() == null ? 0L : row.getWeappCustomizePageId();
 		if (customizeId > 0L) {

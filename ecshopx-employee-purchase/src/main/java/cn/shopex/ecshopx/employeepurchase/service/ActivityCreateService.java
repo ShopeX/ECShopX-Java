@@ -112,7 +112,7 @@ public class ActivityCreateService {
 	@Transactional(rollbackFor = Exception.class)
 	public Map<String, Object> create(Map<String, Object> merged, Map<String, Object> operatorJwt) {
 		long companyId = readCompanyId(operatorJwt);
-		long distributorIdJwt = readDistributorId(operatorJwt);
+		long distributorIdJwt = EmployeePurchaseDistributorScope.requireShopIdForDistributor(operatorJwt);
 		int operatorIdJwt = readOperatorId(operatorJwt);
 
 		LinkedHashMap<String, Object> params = new LinkedHashMap<>(merged);
@@ -290,7 +290,7 @@ public class ActivityCreateService {
 	public Map<String, Object> updateActivity(
 			String activityId, Map<String, Object> merged, Map<String, Object> operatorJwt) {
 		long companyId = readCompanyId(operatorJwt);
-		long distributorIdJwt = readDistributorId(operatorJwt);
+		long distributorIdJwt = EmployeePurchaseDistributorScope.requireShopIdForDistributor(operatorJwt);
 		int operatorIdJwt = readOperatorId(operatorJwt);
 
 		LinkedHashMap<String, Object> params = new LinkedHashMap<>(merged);
@@ -303,6 +303,8 @@ public class ActivityCreateService {
 		if (row == null) {
 			throw new ResourceException("未查询到更新数据");
 		}
+		EmployeePurchaseDistributorScope.assertRowOwnedByDistributorShop(
+				row.getDistributorId(), operatorJwt);
 
 		boolean dbNewContract = PurchaseModeSupport.isNewContractActivity(row);
 		boolean requestHasNewFields =
@@ -759,6 +761,8 @@ public class ActivityCreateService {
 		if (row == null) {
 			throw new ResourceException("活动不存在");
 		}
+		EmployeePurchaseDistributorScope.assertRowOwnedByDistributorShop(
+				row.getDistributorId(), operatorJwt);
 		if (!"pending".equals(row.getStatus())) {
 			throw new ResourceException("只能开始暂停中的活动");
 		}
@@ -785,6 +789,8 @@ public class ActivityCreateService {
 		if (row == null) {
 			throw new ResourceException("活动不存在");
 		}
+		EmployeePurchaseDistributorScope.assertRowOwnedByDistributorShop(
+				row.getDistributorId(), operatorJwt);
 		if (!"active".equals(row.getStatus())) {
 			throw new ResourceException("只能提前开始有效的活动");
 		}
@@ -863,6 +869,8 @@ public class ActivityCreateService {
 		if (row == null) {
 			throw new ResourceException("活动不存在");
 		}
+		EmployeePurchaseDistributorScope.assertRowOwnedByDistributorShop(
+				row.getDistributorId(), operatorJwt);
 		int now = (int) (System.currentTimeMillis() / 1000);
 		Integer displayTime = row.getDisplayTime();
 		int displayTimeForCompare = (displayTime == null) ? 0 : displayTime.intValue();
@@ -891,6 +899,8 @@ public class ActivityCreateService {
 		if (row == null) {
 			throw new ResourceException("活动不存在");
 		}
+		EmployeePurchaseDistributorScope.assertRowOwnedByDistributorShop(
+				row.getDistributorId(), operatorJwt);
 		if (!"active".equals(row.getStatus())) {
 			throw new ResourceException("只能暂停进行中的活动");
 		}
@@ -924,6 +934,8 @@ public class ActivityCreateService {
 		if (row == null) {
 			throw new ResourceException("活动不存在");
 		}
+		EmployeePurchaseDistributorScope.assertRowOwnedByDistributorShop(
+				row.getDistributorId(), operatorJwt);
 		int now = (int) (System.currentTimeMillis() / 1000);
 		Integer displayTime = row.getDisplayTime();
 		if (displayTime != null && displayTime > now) {

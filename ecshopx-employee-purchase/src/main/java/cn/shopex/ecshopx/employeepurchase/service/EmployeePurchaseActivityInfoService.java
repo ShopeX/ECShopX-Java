@@ -49,7 +49,7 @@ public class EmployeePurchaseActivityInfoService {
 		this.enterpriseConfigService = enterpriseConfigService;
 	}
 
-	public Map<String, Object> getActivityInfo(long companyId, String activityIdPath) {
+	public Map<String, Object> getActivityInfo(long companyId, String activityIdPath, Map<String, Object> operatorJwt) {
 		String trimmed = activityIdPath == null ? "" : activityIdPath.trim();
 		if (trimmed.isEmpty()) {
 			throw new ResourceException("活动不存在");
@@ -68,6 +68,7 @@ public class EmployeePurchaseActivityInfoService {
 		if (row == null) {
 			throw new ResourceException("活动不存在");
 		}
+		EmployeePurchaseDistributorScope.assertRowOwnedByDistributorShop(row.getDistributorId(), operatorJwt);
 
 		int now = (int) (System.currentTimeMillis() / 1000);
 		LinkedHashMap<String, Object> statusHolder = new LinkedHashMap<>();

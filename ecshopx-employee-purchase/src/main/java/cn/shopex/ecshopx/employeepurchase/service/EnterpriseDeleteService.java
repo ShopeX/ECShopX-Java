@@ -77,6 +77,11 @@ public class EnterpriseDeleteService {
 		if (row == null) {
 			return Optional.empty();
 		}
+		try {
+			EmployeePurchaseDistributorScope.assertRowOwnedByDistributorShop(row.getDistributorId(), operatorJwt);
+		} catch (ResourceException | cn.shopex.ecshopx.common.exception.BadRequestException ex) {
+			return Optional.empty();
+		}
 		return Optional.of(new EnterpriseDeleteTarget(companyId, row.getId()));
 	}
 

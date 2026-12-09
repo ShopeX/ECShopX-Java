@@ -142,15 +142,13 @@ public class EmployeePurchaseAdminActivityListService {
 			f.setIdIn(idIn);
 		}
 
-		boolean isDistributor = "distributor".equals(stringOrEmpty(operatorJwt.get("operator_type")));
-		if (isDistributor) {
-			long d = readDistributorIdForOperator(operatorJwt, companyId);
-			f.setDistributorId((int) d);
-		} else if (StringUtils.hasText(distributorIdParam)) {
-			try {
-				f.setDistributorId((int) Long.parseLong(distributorIdParam.trim()));
-			} catch (NumberFormatException ignored) {
-			}
+		if (EmployeePurchaseDistributorScope.distributorListRequiresEmpty(operatorJwt)) {
+			return emptyListResult();
+		}
+		Integer scoped =
+				EmployeePurchaseDistributorScope.resolveListDistributorId(operatorJwt, distributorIdParam);
+		if (scoped != null) {
+			f.setDistributorId(scoped);
 		}
 
 		if (StringUtils.hasText(name)) {

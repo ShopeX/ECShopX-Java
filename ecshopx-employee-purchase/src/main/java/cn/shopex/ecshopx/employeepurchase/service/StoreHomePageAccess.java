@@ -16,7 +16,6 @@
 
 package cn.shopex.ecshopx.employeepurchase.service;
 
-import cn.shopex.ecshopx.common.exception.ResourceException;
 import cn.shopex.ecshopx.employeepurchase.domain.StoreHomePage;
 
 /** 内购模版经销商隔离校验 */
@@ -25,8 +24,7 @@ public final class StoreHomePageAccess {
 	private StoreHomePageAccess() {}
 
 	public static void assertRowMatchesDealer(StoreHomePage row, int authDistributorId) {
-		if (authDistributorId > 0 && (row.getDistributorId() == null ? 0 : row.getDistributorId()) != authDistributorId) {
-			throw new ResourceException("未查询到数据");
-		}
+		EmployeePurchaseDistributorScope.assertRowOwnedByDistributorShop(
+				row.getDistributorId(), authDistributorId, authDistributorId > 0);
 	}
 }

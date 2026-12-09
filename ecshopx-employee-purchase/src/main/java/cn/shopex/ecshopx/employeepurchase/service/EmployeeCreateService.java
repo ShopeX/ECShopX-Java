@@ -47,7 +47,7 @@ public class EmployeeCreateService {
 
 	public Map<String, Object> create(Map<String, Object> merged, Map<String, Object> operatorJwt) {
 		long companyId = readCompanyId(operatorJwt);
-		long distributorId = readDistributorId(operatorJwt);
+		long distributorId = EmployeePurchaseDistributorScope.requireShopIdForDistributor(operatorJwt);
 		int operatorId = readOperatorId(operatorJwt);
 
 		LinkedHashMap<String, Object> params = new LinkedHashMap<>(merged);
@@ -74,6 +74,8 @@ public class EmployeeCreateService {
 		if (enterprise == null) {
 			throw new ResourceException("企业不存在");
 		}
+		EmployeePurchaseDistributorScope.assertRowOwnedByDistributorShop(
+				enterprise.getDistributorId(), operatorJwt);
 		if (Boolean.FALSE.equals(enterprise.getIsEmployeeCheckEnabled())) {
 			throw new ResourceException("该企业不需要添加员工");
 		}
@@ -118,7 +120,7 @@ public class EmployeeCreateService {
 		} else {
 			params.put("email", null);
 		}
-		params.put("distributor_id", readDistributorId(operatorJwt));
+		params.put("distributor_id", EmployeePurchaseDistributorScope.requireShopIdForDistributor(operatorJwt));
 		params.put("operator_id", readOperatorId(operatorJwt));
 
 		Employees entity =
@@ -126,6 +128,8 @@ public class EmployeeCreateService {
 		if (entity == null) {
 			throw new ResourceException("未查询到更新数据");
 		}
+		EmployeePurchaseDistributorScope.assertRowOwnedByDistributorShop(
+				entity.getDistributorId(), operatorJwt);
 
 		if (params.get("name") != null) {
 			entity.setName(params.get("name").toString());
@@ -158,6 +162,10 @@ public class EmployeeCreateService {
 			String employeeIdRaw, Map<String, Object> operatorJwt) {
 		long companyId = readCompanyId(operatorJwt);
 		LambdaQueryWrapper<Employees> wrapper = buildEmployeeDeleteCondition(companyId, employeeIdRaw);
+		if (EmployeePurchaseDistributorScope.isDistributorOperator(operatorJwt)) {
+			int shopId = EmployeePurchaseDistributorScope.requireShopIdForDistributor(operatorJwt);
+			wrapper.eq(Employees::getDistributorId, shopId);
+		}
 		employeesMapper.delete(wrapper);
 		return Map.of("status", Boolean.TRUE);
 	}
