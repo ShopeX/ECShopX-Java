@@ -97,13 +97,9 @@ public class PcTemplateAddService {
 		entity.setUpdated(now);
 		entity.setDeletedAt(null);
 
-		if (langueProperties.isDefaultLang(requestLang)) {
-			entity.setTemplateTitle(titleTrim);
-			entity.setTemplateDescription(descTrim);
-		} else {
-			entity.setTemplateTitle(null);
-			entity.setTemplateDescription(null);
-		}
+		// 主表 template_title/template_description 为 NOT NULL；非默认语种译文仍写语言分表，主表保留提交值作回退/列表兜底。
+		entity.setTemplateTitle(titleTrim);
+		entity.setTemplateDescription(descTrim);
 
 		int rows = themePcTemplateMapper.insert(entity);
 		if (rows != 1) {

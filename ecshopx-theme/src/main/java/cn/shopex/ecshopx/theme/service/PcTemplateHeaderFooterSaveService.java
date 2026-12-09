@@ -137,7 +137,7 @@ public class PcTemplateHeaderFooterSaveService {
 		entity.setCompanyId(companyId);
 		entity.setThemePcTemplateId(0L);
 		entity.setName(pageName);
-		entity.setParams(null);
+		entity.setParams(paramsString == null ? "" : paramsString);
 		entity.setSortBy(null);
 		entity.setCreated(now);
 		entity.setUpdated(now);
@@ -211,7 +211,6 @@ public class PcTemplateHeaderFooterSaveService {
 		LambdaUpdateWrapper<ThemePcTemplateContent> uw =
 				new LambdaUpdateWrapper<ThemePcTemplateContent>()
 						.eq(ThemePcTemplateContent::getThemePcTemplateContentId, id)
-						.set(ThemePcTemplateContent::getParams, null)
 						.set(ThemePcTemplateContent::getUpdated, now);
 		int affected = themePcTemplateContentMapper.update(null, uw);
 		if (affected != 1) {
