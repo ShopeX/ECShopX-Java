@@ -1,8 +1,10 @@
 package cn.shopex.ecshopx.goods.service.items;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -69,5 +71,22 @@ class ItemsCreateOrchestratorDistributorSyncTest {
 		verify(supplierItemsAddService).addItemsTransactional(eq(params));
 		verify(distributorGoodsSyncService, never()).syncGoods(anyLong(), anyLong());
 		verifyNoInteractions(platformItemsAddService);
+	}
+
+	@Test
+	void supplierPath_returnsGoodsIdWrittenBackByAddService() {
+		Map<String, Object> params = new HashMap<>();
+		params.put("supplier_id", 99L);
+		doAnswer(inv -> {
+			@SuppressWarnings("unchecked")
+			Map<String, Object> p = inv.getArgument(0);
+			p.put("goods_id", 7101L);
+			return null;
+		}).when(supplierItemsAddService).addItemsTransactional(any());
+
+		long returned = sut.createItemsReturningItemId(params);
+
+		assertThat(returned).isEqualTo(7101L);
+		assertThat(params.get("goods_id")).isEqualTo(7101L);
 	}
 }

@@ -198,6 +198,9 @@ public class SupplierItemsAddService {
 				supplierItemsRepository.updateIsDefaultByItemId(companyId, id, id.equals(defaultItemId));
 			}
 		}
+		if (goodsId > 0L) {
+			params.put("goods_id", goodsId);
+		}
 
 		boolean isCreateRelData = !Boolean.FALSE.equals(params.get("isCreateRelData"));
 		if (isCreateRelData && defaultItemId != null) {
