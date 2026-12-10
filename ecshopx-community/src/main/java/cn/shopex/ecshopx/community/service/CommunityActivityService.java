@@ -57,7 +57,9 @@ import cn.shopex.ecshopx.orders.domain.NormalOrders;
 import cn.shopex.ecshopx.orders.domain.NormalOrdersItems;
 import cn.shopex.ecshopx.orders.mapper.NormalOrdersItemsMapper;
 import cn.shopex.ecshopx.orders.mapper.NormalOrdersMapper;
+import cn.shopex.ecshopx.distribution.repository.DistributorItemsRepository;
 import cn.shopex.ecshopx.goods.repository.ItemRelAttributesRepository;
+import cn.shopex.ecshopx.goods.service.ItemsCategoryDistributorIdResolver;
 import cn.shopex.ecshopx.goods.service.items.ItemsRelAttrValuesQueryService;
 import com.baomidou.mybatisplus.core.conditions.AbstractLambdaWrapper;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
@@ -210,6 +212,8 @@ public class CommunityActivityService {
 	private final MembersInfoMapper membersInfoMapper;
 	private final CommunitySettingReadPort communitySettingReadPort;
 	private final CancelActivityOrdersJobDispatchPublisher cancelActivityOrdersJobDispatchPublisher;
+	private final ItemsCategoryDistributorIdResolver itemsCategoryDistributorIdResolver;
+	private final DistributorItemsRepository distributorItemsRepository;
 
 	private static final String CANCEL_ON_FAIL_MSG = "成团失败，取消订单并退款";
 	private static final String CANCEL_NOTPAY_ON_SUCCESS_MSG = "已成团，取消未支付订单";
@@ -233,7 +237,9 @@ public class CommunityActivityService {
 			NormalOrdersItemsMapper normalOrdersItemsMapper,
 			MembersInfoMapper membersInfoMapper,
 			CommunitySettingReadPort communitySettingReadPort,
-			CancelActivityOrdersJobDispatchPublisher cancelActivityOrdersJobDispatchPublisher) {
+			CancelActivityOrdersJobDispatchPublisher cancelActivityOrdersJobDispatchPublisher,
+			ItemsCategoryDistributorIdResolver itemsCategoryDistributorIdResolver,
+			DistributorItemsRepository distributorItemsRepository) {
 		this.communityActivityMapper = communityActivityMapper;
 		this.communityActivityItemMapper = communityActivityItemMapper;
 		this.communityActivityZitiMapper = communityActivityZitiMapper;
@@ -253,6 +259,8 @@ public class CommunityActivityService {
 		this.membersInfoMapper = membersInfoMapper;
 		this.communitySettingReadPort = communitySettingReadPort;
 		this.cancelActivityOrdersJobDispatchPublisher = cancelActivityOrdersJobDispatchPublisher;
+		this.itemsCategoryDistributorIdResolver = itemsCategoryDistributorIdResolver;
+		this.distributorItemsRepository = distributorItemsRepository;
 	}
 
 	public Map<String, Object> createChiefActivity(CreateChiefActivityInput input) {
@@ -518,11 +526,7 @@ public class CommunityActivityService {
 		Set<Long> updateRowIds = new HashSet<>();
 		for (ResolvedItemRow row : resolved) {
 			Items it = row.item();
-			Integer itemDist = it.getDistributorId();
-			int itemDistVal = itemDist == null ? 0 : itemDist;
-			if (itemDistVal != activityDistributorId) {
-				throw new ResourceException("只能选择一个店铺的商品开团");
-			}
+			assertItemBelongsToActivityStore(input.companyId(), it, activityDistributorId);
 			Long skuItemId = it.getItemId();
 			if (skuItemId == null || skuItemId <= 0L) {
 				throw new BadRequestException("商品参数错误");
@@ -625,6 +629,25 @@ public class CommunityActivityService {
 		return toColumnNamesMap(refreshed);
 	}
 
+	private void assertItemBelongsToActivityStore(long companyId, Items item, int activityDistributorId) {
+		int itemDistributorId = item.getDistributorId() == null ? 0 : item.getDistributorId();
+		if (itemDistributorId == activityDistributorId) {
+			return;
+		}
+		if ("standard".equals(itemsCategoryDistributorIdResolver.resolveProductModel(companyId))
+				&& activityDistributorId > 0
+				&& itemDistributorId == 0) {
+			Long goodsId = item.getGoodsId();
+			if (goodsId != null
+					&& goodsId > 0L
+					&& distributorItemsRepository.existsByCompanyDistributorAndGoodsId(
+							companyId, activityDistributorId, goodsId)) {
+				return;
+			}
+		}
+		throw new ResourceException("只能选择一个店铺的商品开团");
+	}
+
 	private List<ResolvedItemRow> resolveItemRowsForCreation(long companyId, List<Long> itemIds) {
 		if (itemIds == null || itemIds.isEmpty()) {
 			throw new BadRequestException("商品参数错误");
@@ -705,11 +728,7 @@ public class CommunityActivityService {
 
 		for (ResolvedItemRow row : resolved) {
 			Items it = row.item();
-			Integer itemDist = it.getDistributorId();
-			int itemDistVal = itemDist == null ? 0 : itemDist;
-			if (itemDistVal != activityDistributorId) {
-				throw new ResourceException("只能选择一个店铺的商品开团");
-			}
+			assertItemBelongsToActivityStore(input.companyId(), it, activityDistributorId);
 		}
 
 		for (ResolvedItemRow row : resolved) {

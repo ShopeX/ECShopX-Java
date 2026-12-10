@@ -106,6 +106,10 @@ class CommunityActivityServiceScheduleFinishTest {
 	private CommunitySettingReadPort communitySettingReadPort;
 	@Mock
 	private CancelActivityOrdersJobDispatchPublisher cancelActivityOrdersJobDispatchPublisher;
+	@Mock
+	private cn.shopex.ecshopx.goods.service.ItemsCategoryDistributorIdResolver itemsCategoryDistributorIdResolver;
+	@Mock
+	private cn.shopex.ecshopx.distribution.repository.DistributorItemsRepository distributorItemsRepository;
 
 	private CommunityActivityService service;
 
@@ -131,7 +135,9 @@ class CommunityActivityServiceScheduleFinishTest {
 						normalOrdersItemsMapper,
 						membersInfoMapper,
 						communitySettingReadPort,
-						cancelActivityOrdersJobDispatchPublisher);
+						cancelActivityOrdersJobDispatchPublisher,
+						itemsCategoryDistributorIdResolver,
+						distributorItemsRepository);
 		doAnswer(
 						invocation -> {
 							Consumer<TransactionStatus> c = invocation.getArgument(0);
@@ -248,7 +254,9 @@ class CommunityActivityServiceScheduleFinishTest {
 							normalOrdersItemsMapper,
 							membersInfoMapper,
 							communitySettingReadPort,
-							cancelActivityOrdersJobDispatchPublisher);
+							cancelActivityOrdersJobDispatchPublisher,
+							itemsCategoryDistributorIdResolver,
+							distributorItemsRepository);
 
 			CommunityActivity a = new CommunityActivity();
 			a.setActivityId(10L);

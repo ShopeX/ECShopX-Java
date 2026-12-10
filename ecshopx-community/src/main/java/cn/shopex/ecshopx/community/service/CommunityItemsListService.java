@@ -183,6 +183,7 @@ public class CommunityItemsListService {
 				.useActivityJoin(useActivityJoin)
 				.applyActivityTimeWindow(applyActivityTimeWindow)
 				.activityIdEq(activityIdEq)
+				.standardStoreDistributorId(q.getStandardStoreDistributorId())
 				.nowEpochSec(nowSec)
 				.build();
 

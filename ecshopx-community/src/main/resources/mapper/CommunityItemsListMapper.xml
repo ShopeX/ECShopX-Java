@@ -23,14 +23,28 @@
 		AND i.item_type = 'normal'
 		AND i.is_default = 1
 		<choose>
-			<when test="p.distributorIds != null and p.distributorIds.size() &gt; 0">
-				AND i.distributor_id IN
-				<foreach collection="p.distributorIds" item="did" open="(" separator="," close=")">
-					#{did}
-				</foreach>
+			<when test="p.standardStoreDistributorId != null and p.standardStoreDistributorId &gt; 0">
+				AND c.distributor_id = 0
+				AND i.distributor_id = 0
+				AND EXISTS (
+					SELECT 1 FROM distribution_distributor_items d
+					WHERE d.goods_id = c.goods_id
+					AND d.distributor_id = #{p.standardStoreDistributorId}
+				)
 			</when>
 			<otherwise>
-				AND i.distributor_id = #{p.distributorId}
+				AND c.distributor_id = i.distributor_id
+				<choose>
+					<when test="p.distributorIds != null and p.distributorIds.size() &gt; 0">
+						AND c.distributor_id IN
+						<foreach collection="p.distributorIds" item="did" open="(" separator="," close=")">
+							#{did}
+						</foreach>
+					</when>
+					<otherwise>
+						AND c.distributor_id = #{p.distributorId}
+					</otherwise>
+				</choose>
 			</otherwise>
 		</choose>
 		<if test="p.itemNameContains != null and p.itemNameContains != ''">

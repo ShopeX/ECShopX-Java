@@ -40,6 +40,18 @@ public class DistributorItemsRepository {
 		this.mapper = mapper;
 	}
 
+	public boolean existsByCompanyDistributorAndGoodsId(long companyId, long distributorId, long goodsId) {
+		if (companyId <= 0L || distributorId <= 0L || goodsId <= 0L) {
+			return false;
+		}
+		LambdaQueryWrapper<DistributorItems> w = new LambdaQueryWrapper<>();
+		w.eq(DistributorItems::getCompanyId, companyId)
+				.eq(DistributorItems::getDistributorId, distributorId)
+				.eq(DistributorItems::getGoodsId, goodsId)
+				.last("LIMIT 1");
+		return mapper.selectCount(w) > 0;
+	}
+
 	public int deleteByCompanyDistributorAndGoodsIds(long companyId, long distributorId, List<Long> goodsIds) {
 		if (goodsIds == null || goodsIds.isEmpty()) {
 			return 0;

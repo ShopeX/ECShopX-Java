@@ -50,4 +50,9 @@ public class CommunityItemsListQuery {
 
 	int page;
 	int pageSize;
+
+	/**
+	 * 云店 standard：总部 SKU（distributor_id=0）且 EXISTS {@code distribution_distributor_items} 关联该店；null 表示不走该分支。
+	 */
+	Integer standardStoreDistributorId;
 }

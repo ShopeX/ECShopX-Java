@@ -41,5 +41,8 @@ public class CommunityItemsListJoinParams {
 
 	Long goodsIdEq;
 
+	/** 云店选品：门店 id，与总部池 goods 在 {@code distribution_distributor_items} 的关联。 */
+	Integer standardStoreDistributorId;
+
 	int nowEpochSec;
 }

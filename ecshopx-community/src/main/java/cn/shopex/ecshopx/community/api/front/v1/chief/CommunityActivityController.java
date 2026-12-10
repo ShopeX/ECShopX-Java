@@ -36,6 +36,7 @@ import cn.shopex.ecshopx.community.dto.chief.UpdateChiefActivityInput;
 import cn.shopex.ecshopx.community.mapper.CommunityChiefDistributorMapper;
 import cn.shopex.ecshopx.community.service.CommunityActivityService;
 import cn.shopex.ecshopx.community.service.CommunityChiefService;
+import cn.shopex.ecshopx.community.service.CommunityChiefH5ItemsListQueryService;
 import cn.shopex.ecshopx.community.service.CommunityItemsListService;
 import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityActivityListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityChiefDenied403EnvelopeDoc;
@@ -98,16 +99,19 @@ public class CommunityActivityController {
 	private final CommunityChiefDistributorMapper communityChiefDistributorMapper;
 	private final CommunityChiefService communityChiefService;
 	private final CommunityItemsListService communityItemsListService;
+	private final CommunityChiefH5ItemsListQueryService communityChiefH5ItemsListQueryService;
 
 	public CommunityActivityController(
 			CommunityActivityService communityActivityService,
 			CommunityChiefDistributorMapper communityChiefDistributorMapper,
 			CommunityChiefService communityChiefService,
-			CommunityItemsListService communityItemsListService) {
+			CommunityItemsListService communityItemsListService,
+			CommunityChiefH5ItemsListQueryService communityChiefH5ItemsListQueryService) {
 		this.communityActivityService = communityActivityService;
 		this.communityChiefDistributorMapper = communityChiefDistributorMapper;
 		this.communityChiefService = communityChiefService;
 		this.communityItemsListService = communityItemsListService;
+		this.communityChiefH5ItemsListQueryService = communityChiefH5ItemsListQueryService;
 	}
 
 	@Operation(
@@ -334,7 +338,8 @@ public class CommunityActivityController {
 			description =
 					"鉴权面 front：类级 @FrontAuth（拦截器 401 Dingo 401001 / 403 disabled 403001）；company_id 缺陷 → 401；"
 					+ "非团长 → 嵌入 403 只有团长才能操作。page/page_size int（缺省 1/20；page<1 → 1；page_size≤0 → 10；>2000 裁剪 20"
-					+ "00）。distributor_id 可选：**>0 时覆盖团长首个绑定店铺 id**（无绑定行 → 422 当前团长没有配置店铺）。固定过滤：approve_status=o"
+					+ "00）。distributor_id 可选：**>0 覆盖团长绑定店铺**。云店 standard：总部 SKU(0)+distribution_distributor_items 门店关联；"
+					+ "非 standard：items.distributor_id=绑定店。固定过滤：approve_status=o"
 					+ "nsale + audit_status=approved（**controller 硬编码，无其他筛选参数**）。与 admin 社区商品列表共用 CommunityItem"
 					+ "sListService.getItemsList：data={total_count,list}，行 90 键（items 84 列 + min_delivery_num +"
 					+ " sort 社区排序覆盖 + nospec 布尔 + pics 数组 + store SKU 合计 + item_main_cat_id/item_cat_id/tagList"
@@ -347,7 +352,7 @@ public class CommunityActivityController {
 				@Parameter(name = "page_size", in = ParameterIn.QUERY,
 						description = "每页条数（缺省 20；≤0 → 10；>2000 裁剪 2000）", example = "20", schema = @Schema(type = "integer", defaultValue = "20")),
 				@Parameter(name = "distributor_id", in = ParameterIn.QUERY,
-						description = "店铺 id（>0 时覆盖团长首个绑定店铺）", example = "10", schema = @Schema(type = "integer"))
+						description = "店铺 id（>0 时覆盖团长绑定店铺）", example = "10", schema = @Schema(type = "integer"))
 			})
 	@ApiResponses({
 		@ApiResponse(
@@ -423,38 +428,9 @@ public class CommunityActivityController {
 			@Parameter(hidden = true) @RequestParam(name = "distributor_id", required = false) Integer distributorIdParam) {
 		long companyId = parseCompanyIdFromRequest(request);
 		long chiefId = resolveChiefId(request, companyId);
-		CommunityChiefDistributor dist =
-				communityChiefDistributorMapper.selectOne(
-						new LambdaQueryWrapper<CommunityChiefDistributor>()
-								.eq(CommunityChiefDistributor::getChiefId, chiefId)
-								.last("LIMIT 1"));
-		if (dist == null) {
-			throw new ResourceException("当前团长没有配置店铺");
-		}
-		int distributorId =
-				dist.getDistributorId() != null ? Math.toIntExact(dist.getDistributorId()) : 0;
-		if (distributorIdParam != null && distributorIdParam > 0) {
-			distributorId = distributorIdParam;
-		}
 		CommunityItemsListQuery query =
-				CommunityItemsListQuery.builder()
-						.companyId(companyId)
-						.operatorType("")
-						.distributorId(distributorId)
-						.keywords(null)
-						.itemName(null)
-						.itemBn(null)
-						.barcode(null)
-						.approveStatus("onsale")
-						.auditStatus("approved")
-						.brandIdRaw(null)
-						.categoryRaw(null)
-						.inActivityParameterPresent(false)
-						.inActivity(false)
-						.normalizedActivityId(null)
-						.page(page)
-						.pageSize(pageSize)
-						.build();
+				communityChiefH5ItemsListQueryService.buildChiefItemsListQuery(
+						companyId, chiefId, distributorIdParam, page, pageSize);
 		PageResult<Map<String, Object>> pr = communityItemsListService.getItemsList(query);
 		return ResponseEntity.ok(ApiResult.ok(Map.of("total_count", pr.getTotal(), "list", pr.getList())));
 	}
