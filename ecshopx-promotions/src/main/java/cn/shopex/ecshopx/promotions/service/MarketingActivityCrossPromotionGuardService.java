@@ -74,6 +74,7 @@ public class MarketingActivityCrossPromotionGuardService {
 	private final LimitPromotionsMapper limitPromotionsMapper;
 	private final LimitCategoryPromotionsMapper limitCategoryPromotionsMapper;
 	private final ObjectMapper objectMapper;
+	private final StandardPromotionShopMutexService standardPromotionShopMutexService;
 
 	public MarketingActivityCrossPromotionGuardService(
 			MarketingActivityConflictQueryMapper conflictQueryMapper,
@@ -88,7 +89,8 @@ public class MarketingActivityCrossPromotionGuardService {
 			PackageItemPromotionsMapper packageItemPromotionsMapper,
 			LimitPromotionsMapper limitPromotionsMapper,
 			LimitCategoryPromotionsMapper limitCategoryPromotionsMapper,
-			ObjectMapper objectMapper) {
+			ObjectMapper objectMapper,
+			StandardPromotionShopMutexService standardPromotionShopMutexService) {
 		this.conflictQueryMapper = conflictQueryMapper;
 		this.promotionGroupsActivityMapper = promotionGroupsActivityMapper;
 		this.seckillActivityMapper = seckillActivityMapper;
@@ -102,6 +104,7 @@ public class MarketingActivityCrossPromotionGuardService {
 		this.limitPromotionsMapper = limitPromotionsMapper;
 		this.limitCategoryPromotionsMapper = limitCategoryPromotionsMapper;
 		this.objectMapper = objectMapper;
+		this.standardPromotionShopMutexService = standardPromotionShopMutexService;
 	}
 
 	public void checkActivityValidByLimit(Map<String, Object> params) {
@@ -110,6 +113,7 @@ public class MarketingActivityCrossPromotionGuardService {
 		checkSecKill(params);
 		checkBargain(params);
 		checkLimitPromotionConflicts(params);
+		standardPromotionShopMutexService.assertStandardShopMutexIfApplicable(params);
 	}
 
 	public void checkActivityValidByPackage(Map<String, Object> packageData, long packageId) {
@@ -133,6 +137,14 @@ public class MarketingActivityCrossPromotionGuardService {
 		checkSecKill(p);
 		checkBargain(p);
 		checkPackagePromotionOverlapRules(p);
+		Map<String, Object> mutexParams = new LinkedHashMap<>(packageData);
+		mutexParams.put("package_id", packageId);
+		mutexParams.put("company_id", companyId);
+		mutexParams.put("start_time", startEpoch);
+		mutexParams.put("end_time", endEpoch);
+		mutexParams.put("item_ids", childIds);
+		mutexParams.put("source_id", readLong(packageData.get("source_id")));
+		standardPromotionShopMutexService.assertStandardShopMutexIfApplicable(mutexParams);
 	}
 
 	private static List<Long> readOrderedDistinctItemIdsFromRows(Object rowsObj, String key) {
@@ -532,6 +544,9 @@ public class MarketingActivityCrossPromotionGuardService {
 		checkGroup(params);
 		checkSecKill(params);
 		checkBargain(params);
+		if (limited) {
+			standardPromotionShopMutexService.assertStandardShopMutexIfApplicable(params);
+		}
 	}
 
 	private void checkMarketingForGroupCreate(Map<String, Object> params) {
@@ -567,6 +582,7 @@ public class MarketingActivityCrossPromotionGuardService {
 		checkGroup(params);
 		checkSecKill(params);
 		checkBargain(params);
+		standardPromotionShopMutexService.assertStandardShopMutexIfApplicable(params);
 	}
 
 	public void checkSeckillSearchItemNonMarketing(Map<String, Object> guardParams) {
