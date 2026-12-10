@@ -64,6 +64,18 @@ class OrderPresaleListStatusSupportTest {
 	}
 
 	@Test
+	void frontListTailWindowNonRefundableDepositClearsCanApplyCancel() {
+		int now = (int) (System.currentTimeMillis() / 1000L);
+		Map<String, Object> row = presaleRow("deposit", "NOTPAY", "TAIL_PAY");
+		row.put("can_apply_cancel", 1);
+		row.put("deposit_refundable", false);
+		row.put("presale_tail_start", now - 60);
+		row.put("presale_tail_end", now + 86_400);
+		applier.apply(row, Map.of(), "", "front_list");
+		assertThat(row.get("can_apply_cancel")).isEqualTo(0);
+	}
+
+	@Test
 	void payedUsesFulfillmentMessage() {
 		Map<String, Object> row = presaleRow("deposit", "PAYED", "PAYED");
 		row.put("delivery_status", "PENDING");

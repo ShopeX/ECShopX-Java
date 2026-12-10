@@ -47,6 +47,10 @@ public class AdminOrderDetailStatusAppApplier {
 		orderInfo.put("order_status_msg", statusMsg);
 
 		String fromCtx = detailFrom == null ? "" : detailFrom.trim();
+		// C 端列表/详情（详情默认 from=front_list）与取消接口同一预售门禁
+		if ("front_detail".equals(fromCtx) || "front_list".equals(fromCtx)) {
+			OrderPresaleBuyerCancelEligibility.applyToCanApplyCancel(orderInfo);
+		}
 		if (!"api".equals(fromCtx) && !"front_detail".equals(fromCtx)) {
 			return;
 		}
@@ -75,7 +79,6 @@ public class AdminOrderDetailStatusAppApplier {
 		Map<String, Object> appInfo =
 				OrderAppAttachAdminBuilder.buildAppInfo(dbOrderStatus, receiptType, attach, cancelFrom);
 		if ("front_detail".equals(fromCtx)) {
-			OrderPresaleBuyerCancelEligibility.applyToCanApplyCancel(orderInfo);
 			OrderPresaleAppInfoSupport.stripAdminOnlyButtons(appInfo);
 			OrderPresaleAppInfoSupport.syncCancelButtonWithCanApplyCancel(orderInfo, appInfo);
 		}
