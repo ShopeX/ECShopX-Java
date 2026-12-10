@@ -55,7 +55,8 @@ public class AdminMemberListChiefStoresPortImpl implements AdminMemberListChiefS
 			long uid = extractUserId(row.get("user_id"));
 			Long chiefId = userIdToChiefId.get(uid);
 			boolean chief = chiefId != null && chiefId > 0L;
-			row.put("is_chief", chief ? Integer.valueOf(1) : Integer.valueOf(0));
+			// Open PHP 与 shop el-switch active/inactive-value 均为字符串 '1'/'0'
+			row.put("is_chief", chief ? "1" : "0");
 		}
 	}
 

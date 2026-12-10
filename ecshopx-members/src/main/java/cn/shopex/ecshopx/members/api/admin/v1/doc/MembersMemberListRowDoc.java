@@ -176,8 +176,8 @@ public class MembersMemberListRowDoc {
 	@Schema(description = "标签列表（本地标签 17 键行；CRM 开启时追加 CRM 动态键行 tag_id=\"crm\"；无标签 []）")
 	public List<MembersMemberListTagItemDoc> tagList;
 
-	@Schema(description = "是否社区团长（0/1）", example = "0")
-	public Integer is_chief;
+	@Schema(description = "是否社区团长（字符串 \"0\"/\"1\"，与 Open 及 shop 开关一致）", example = "0")
+	public String is_chief;
 
 	@Schema(description = "注册门店名称（reg_distributor>0 时解析，否则 \"\"）", example = "总店")
 	public String reg_distributor_name;
