@@ -114,7 +114,8 @@ public class OrdersTradePaymentCallbackService {
 
 		LambdaUpdateWrapper<Trade> uw = new LambdaUpdateWrapper<>();
 		uw.eq(Trade::getTradeId, outTradeNo)
-				.set(Trade::getTradeState, status)
+				.eq(Trade::getTradeState, "NOTPAY")
+				.setSql("trade_state = {0}", status)
 				.set(Trade::getPayType, payType)
 				.set(Trade::getPayChannel, payChannel)
 				.set(Trade::getBankType, bankType)
@@ -131,7 +132,8 @@ public class OrdersTradePaymentCallbackService {
 		}
 		int updated = tradeMapper.update(null, uw);
 		if (updated <= 0) {
-			throw new ResourceException("交易单状态更新失败");
+			// Concurrent or duplicate notify already claimed NOTPAY → SUCCESS.
+			return;
 		}
 		if ("SUCCESS".equals(status)) {
 			publishSystemLinkTradeFinishAfterSuccess(outTradeNo);
@@ -166,9 +168,10 @@ public class OrdersTradePaymentCallbackService {
 						presalePaymentStateService.completeDeposit(companyId, orderId, tradeId);
 					}
 				}
-				case "TAIL_PAY" -> presalePaymentStateService.completeTail(companyId, orderId, tradeId);
+				case "ADVANCE_PAY", "TAIL_PAY" ->
+						presalePaymentStateService.completeTailAfterChannelSuccess(companyId, orderId, tradeId);
 				default -> {
-					// ADVANCE_PAY 等中间态：节点完成由对应阶段回调触发
+					// 其他中间态无操作
 				}
 			}
 		} catch (NumberFormatException ignored) {

@@ -210,6 +210,49 @@ class OrdersTradeFinishNormalOrderPaySuccessApplyServiceTest {
 	}
 
 	@Test
+	void markPayedIfNeeded_presaleTailAdvancePay_completesTailAndAdvancesAssociation() {
+		NormalOrders before = new NormalOrders();
+		before.setIsPresale(true);
+		before.setPayStatus("ADVANCE_PAY");
+		before.setOrderStatus("NOTPAY");
+		before.setPresaleSnapshot("{\"presale_type\":\"deposit\"}");
+		before.setOrderClass("normal");
+		NormalOrders after = new NormalOrders();
+		after.setIsPresale(true);
+		after.setPayStatus("PAYED");
+		after.setOrderStatus("PAYED");
+		after.setOrderClass("normal");
+		when(normalOrdersMapper.selectOne(any())).thenReturn(before, after);
+		when(orderAssociationsMapper.update(any(), any())).thenReturn(1);
+		SupplierOrderMapper supplierOrderMapper = mock(SupplierOrderMapper.class);
+		when(supplierOrderMapper.update(any(), any())).thenReturn(1);
+		ThirdPartyTradeUpdateDispatchPublisher tradeUpdatePublisher =
+				mock(ThirdPartyTradeUpdateDispatchPublisher.class);
+
+		OrdersTradeFinishNormalOrderPaySuccessApplyService service =
+				new OrdersTradeFinishNormalOrderPaySuccessApplyService(
+						normalOrdersMapper,
+						normalOrdersItemsMapper,
+						orderAssociationsMapper,
+						supplierOrderMapper,
+						orderValiditySettingRedisReadService,
+						presalePaymentStateService,
+						tradeUpdatePublisher);
+
+		Map<String, Object> payload = new LinkedHashMap<>();
+		payload.put("trade_state", "SUCCESS");
+		payload.put("company_id", 1L);
+		payload.put("order_id", 5457692000063850L);
+		payload.put("trade_source_type", "normal_normal");
+		payload.put("trade_id", "97855457710000083850");
+
+		assertTrue(service.markPayedIfNeeded(payload).isPresent());
+		verify(presalePaymentStateService)
+				.completeTailAfterChannelSuccess(eq(1L), eq(5457692000063850L), eq("97855457710000083850"));
+		verify(orderAssociationsMapper).update(any(), any());
+	}
+
+	@Test
 	void markPayedIfNeeded_presaleDepositTrade_completesDepositWithoutMarkingOrderPayed() {
 		NormalOrders existing = new NormalOrders();
 		existing.setIsPresale(true);

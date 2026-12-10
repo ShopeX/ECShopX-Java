@@ -204,4 +204,21 @@ class OrderPresalePaymentStateServiceTest {
 		verify(nodeMapper).update(any(), any(LambdaUpdateWrapper.class));
 		verify(orderMapper).update(any(), any(LambdaUpdateWrapper.class));
 	}
+
+	/** 尾款渠道成功时订单仍为 ADVANCE_PAY：先 TAIL_PAY 再完成尾款节点。 */
+	@Test
+	void completeTailAfterChannelSuccessFromAdvancePayEntersTailWindowThenCompletes() {
+		OrderPresalePaymentNode tail = node("tail", 4000, 0, 0, "NOTPAY");
+		NormalOrders order = new NormalOrders();
+		order.setCompanyId(COMPANY_ID);
+		order.setOrderId(ORDER_ID);
+		order.setPayStatus("ADVANCE_PAY");
+		when(nodeMapper.selectOne(any())).thenReturn(tail, tail);
+		when(orderMapper.selectOne(any())).thenReturn(order);
+
+		service.completeTailAfterChannelSuccess(COMPANY_ID, ORDER_ID, "tid-tail");
+
+		verify(orderMapper, times(2)).update(any(), any(LambdaUpdateWrapper.class));
+		verify(nodeMapper).update(any(), any(LambdaUpdateWrapper.class));
+	}
 }

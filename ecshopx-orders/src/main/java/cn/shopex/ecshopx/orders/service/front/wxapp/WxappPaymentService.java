@@ -48,7 +48,6 @@ import java.math.RoundingMode;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
-import java.util.OptionalInt;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
@@ -402,10 +401,7 @@ public class WxappPaymentService {
 	private int resolveWxappOrderPayFeeFen(
 			long companyId, NormalOrders normalOrder, Map<String, Object> orderInfo) {
 		if (normalOrder != null && OrderPresaleSnapshotSupport.isPresaleFlag(normalOrder.getIsPresale())) {
-			OptionalInt nodePayFee = orderPresaleWxappPayFeeService.peekPayFeeFen(companyId, normalOrder);
-			if (nodePayFee.isPresent()) {
-				return nodePayFee.getAsInt();
-			}
+			// 发起支付须走 requirePayFeeFen：尾款窗内 ADVANCE_PAY → TAIL_PAY，与支付成功回调分支一致
 			return orderPresaleWxappPayFeeService.requirePayFeeFen(companyId, normalOrder);
 		}
 		if (orderInfo != null) {

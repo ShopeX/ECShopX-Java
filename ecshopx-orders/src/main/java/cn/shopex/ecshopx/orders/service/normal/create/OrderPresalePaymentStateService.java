@@ -121,6 +121,40 @@ public class OrderPresalePaymentStateService {
 		updateOrderPayStatus(orderId, "PAYED");
 	}
 
+	/**
+	 * 尾款渠道支付成功：尾款节点仍 NOTPAY 时，ADVANCE_PAY 先 {@link #enterTailWindow}，再 {@link #completeTail}。
+	 * 避免仅 peek 应付金额、未流转 TAIL_PAY 时回调/TradeFinish 落在 default 分支不完成尾款节点。
+	 */
+	@Transactional(rollbackFor = Exception.class)
+	public void completeTailAfterChannelSuccess(long companyId, long orderId, String tradeId) {
+		OrderPresalePaymentNode tail =
+				nodeMapper.selectOne(
+						new LambdaQueryWrapper<OrderPresalePaymentNode>()
+								.eq(OrderPresalePaymentNode::getCompanyId, companyId)
+								.eq(OrderPresalePaymentNode::getOrderId, orderId)
+								.eq(OrderPresalePaymentNode::getNodeType, "tail")
+								.last("LIMIT 1"));
+		if (tail == null || !"NOTPAY".equals(tail.getPayStatus())) {
+			return;
+		}
+		NormalOrders order =
+				orderMapper.selectOne(
+						new LambdaQueryWrapper<NormalOrders>()
+								.eq(NormalOrders::getCompanyId, companyId)
+								.eq(NormalOrders::getOrderId, orderId)
+								.last("LIMIT 1"));
+		if (order == null) {
+			return;
+		}
+		String payStatus = order.getPayStatus() == null ? "" : order.getPayStatus().trim();
+		if ("ADVANCE_PAY".equals(payStatus)) {
+			enterTailWindow(companyId, orderId);
+		} else if (!"TAIL_PAY".equals(payStatus)) {
+			return;
+		}
+		completeTail(companyId, orderId, tradeId);
+	}
+
 	/** 进入尾款支付窗口：ADVANCE_PAY → TAIL_PAY（幂等，其他状态不动）。 */
 	public void enterTailWindow(long companyId, long orderId) {
 		LambdaUpdateWrapper<NormalOrders> u = new LambdaUpdateWrapper<>();

@@ -23,6 +23,7 @@ import cn.shopex.ecshopx.orders.domain.OrderAssociations;
 import cn.shopex.ecshopx.orders.mapper.NormalOrdersItemsMapper;
 import cn.shopex.ecshopx.orders.mapper.NormalOrdersMapper;
 import cn.shopex.ecshopx.orders.mapper.OrderAssociationsMapper;
+import cn.shopex.ecshopx.orders.service.normal.create.OrderPresalePaymentStateService;
 import cn.shopex.ecshopx.orders.service.setting.OrderValiditySettingRedisReadService;
 import cn.shopex.ecshopx.supplier.domain.SupplierOrder;
 import cn.shopex.ecshopx.supplier.mapper.SupplierOrderMapper;
@@ -64,6 +65,7 @@ public class OrdersTradeFinishNormalOrderPaySuccessApplyService {
 	private final OrderAssociationsMapper orderAssociationsMapper;
 	private final SupplierOrderMapper supplierOrderMapper;
 	private final OrderValiditySettingRedisReadService orderValiditySettingRedisReadService;
+	private final OrderPresalePaymentStateService presalePaymentStateService;
 	private final ThirdPartyTradeUpdateDispatchPublisher thirdPartyTradeUpdateDispatchPublisher;
 
 	public OrdersTradeFinishNormalOrderPaySuccessApplyService(
@@ -72,12 +74,14 @@ public class OrdersTradeFinishNormalOrderPaySuccessApplyService {
 			OrderAssociationsMapper orderAssociationsMapper,
 			SupplierOrderMapper supplierOrderMapper,
 			OrderValiditySettingRedisReadService orderValiditySettingRedisReadService,
+			OrderPresalePaymentStateService presalePaymentStateService,
 			ThirdPartyTradeUpdateDispatchPublisher thirdPartyTradeUpdateDispatchPublisher) {
 		this.normalOrdersMapper = normalOrdersMapper;
 		this.normalOrdersItemsMapper = normalOrdersItemsMapper;
 		this.orderAssociationsMapper = orderAssociationsMapper;
 		this.supplierOrderMapper = supplierOrderMapper;
 		this.orderValiditySettingRedisReadService = orderValiditySettingRedisReadService;
+		this.presalePaymentStateService = presalePaymentStateService;
 		this.thirdPartyTradeUpdateDispatchPublisher = thirdPartyTradeUpdateDispatchPublisher;
 	}
 
@@ -117,6 +121,10 @@ public class OrdersTradeFinishNormalOrderPaySuccessApplyService {
 								.last("LIMIT 1"));
 		if (existing == null) {
 			return Optional.empty();
+		}
+
+		if (Boolean.TRUE.equals(existing.getIsPresale())) {
+			return markPresaleTradeFinishIfNeeded(tradeFinishPayload, companyId, orderId, existing, tradeSource);
 		}
 
 		String targetOrderStatus = "normal_groups".equals(tradeSource) ? "WAIT_GROUPS_SUCCESS" : "PAYED";
@@ -165,6 +173,87 @@ public class OrdersTradeFinishNormalOrderPaySuccessApplyService {
 		scheduleSaasErpTradeUpdateAfterCommit(companyId, orderId, existing);
 
 		return Optional.of(buildPaySuccessPayload(tradeFinishPayload, companyId, orderId));
+	}
+
+	/**
+	 * 预售单：走节点状态机（定金 → {@code ADVANCE_PAY}，尾款/全款 → {@code PAYED}），
+	 * 禁止按普通单在定金阶段就把 {@code order_status}/{@code pay_status} 置为 {@code PAYED}。
+	 */
+	private Optional<Map<String, Object>> markPresaleTradeFinishIfNeeded(
+			Map<String, Object> tradeFinishPayload,
+			long companyId,
+			long orderId,
+			NormalOrders order,
+			String tradeSource) {
+		String payStatus = trim(order.getPayStatus());
+		String presaleType = presaleTypeOf(order);
+		String tradeId = trim(tradeFinishPayload.get("trade_id"));
+		if (tradeId.isEmpty()) {
+			tradeId = null;
+		}
+		switch (payStatus) {
+			case "NOTPAY" -> {
+				if ("full".equals(presaleType)) {
+					presalePaymentStateService.completeFull(companyId, orderId, tradeId);
+				} else {
+					presalePaymentStateService.completeDeposit(companyId, orderId, tradeId);
+				}
+			}
+			case "ADVANCE_PAY", "TAIL_PAY" ->
+					presalePaymentStateService.completeTailAfterChannelSuccess(companyId, orderId, tradeId);
+			default -> {
+				return Optional.empty();
+			}
+		}
+
+		NormalOrders after =
+				normalOrdersMapper.selectOne(
+						new LambdaQueryWrapper<NormalOrders>()
+								.eq(NormalOrders::getCompanyId, companyId)
+								.eq(NormalOrders::getOrderId, orderId)
+								.last("LIMIT 1"));
+		if (after == null || !"PAYED".equals(trim(after.getPayStatus()))) {
+			return Optional.empty();
+		}
+
+		String targetOrderStatus = "normal_groups".equals(tradeSource) ? "WAIT_GROUPS_SUCCESS" : "PAYED";
+		if (!"WAIT_GROUPS_SUCCESS".equals(targetOrderStatus)
+				&& "shopadmin".equals(trim(after.getOrderClass()))
+				&& !usesPlatformItemStock(after)) {
+			targetOrderStatus = "DONE";
+		}
+
+		orderAssociationsMapper.update(
+				null,
+				new LambdaUpdateWrapper<OrderAssociations>()
+						.eq(OrderAssociations::getCompanyId, companyId)
+						.eq(OrderAssociations::getOrderId, orderId)
+						.eq(OrderAssociations::getOrderStatus, "NOTPAY")
+						.set(OrderAssociations::getOrderStatus, targetOrderStatus));
+
+		if ("PAYED".equals(targetOrderStatus) || "DONE".equals(targetOrderStatus)) {
+			supplierOrderMapper.update(
+					null,
+					new LambdaUpdateWrapper<SupplierOrder>()
+							.eq(SupplierOrder::getCompanyId, companyId)
+							.eq(SupplierOrder::getOrderId, orderId)
+							.in(SupplierOrder::getOrderStatus, "NOTPAY", "PART_PAYMENT")
+							.set(SupplierOrder::getOrderStatus, targetOrderStatus)
+							.set(SupplierOrder::getPayStatus, "PAYED"));
+		}
+
+		after.setOrderStatus(targetOrderStatus);
+		after.setPayStatus("PAYED");
+		maybeAutoCompleteShopadminOrShopscreenZiti(companyId, orderId, after);
+
+		return Optional.of(buildPaySuccessPayload(tradeFinishPayload, companyId, orderId));
+	}
+
+	private static String presaleTypeOf(NormalOrders order) {
+		if (order.getPresaleSnapshot() != null && order.getPresaleSnapshot().contains("\"presale_type\":\"full\"")) {
+			return "full";
+		}
+		return "deposit";
 	}
 
 	/**
