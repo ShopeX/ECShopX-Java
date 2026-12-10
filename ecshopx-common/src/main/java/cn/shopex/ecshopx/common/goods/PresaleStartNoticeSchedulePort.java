@@ -17,9 +17,10 @@
 package cn.shopex.ecshopx.common.goods;
 
 /**
- * 预售开售通知调度端口（ECX-11314）：配置保存后按开售时间投递延迟任务。
+ * 预售开售通知调度端口（ECX-11314）：配置保存后按「开售时间前 10 分钟」投递延迟任务。
  *
- * <p>开售时间 = 定金预售 {@code deposit_start} / 全款预售 {@code full_start}。
+ * <p>开售时间 = 定金预售 {@code deposit_start} / 全款预售 {@code full_start}；payload {@code target_epoch}
+ * 仍为开售时刻，供消费端校验配置未变更。
  */
 public interface PresaleStartNoticeSchedulePort {
 

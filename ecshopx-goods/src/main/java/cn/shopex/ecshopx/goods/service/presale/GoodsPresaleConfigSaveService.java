@@ -161,7 +161,7 @@ public class GoodsPresaleConfigSaveService {
 		return config;
 	}
 
-	/** ECX-11314：开启且 running 时按开售时间调度订阅消息。 */
+	/** ECX-11314：开启且 running 时按开售时间前 10 分钟调度订阅消息。 */
 	private void schedulePresaleStartNotice(GoodsPresaleConfig config) {
 		if (config == null
 				|| !Boolean.TRUE.equals(config.getEnabled())

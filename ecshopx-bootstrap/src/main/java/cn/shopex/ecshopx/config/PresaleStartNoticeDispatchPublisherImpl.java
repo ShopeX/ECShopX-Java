@@ -13,9 +13,12 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import org.springframework.stereotype.Component;
 
-/** 预售开售通知延迟任务派发（ECX-11314）。 */
+/** 预售开售通知延迟任务派发（ECX-11314）：在开售前 {@value #REMIND_SECONDS_BEFORE_SALE} 秒投递。 */
 @Component
 public class PresaleStartNoticeDispatchPublisherImpl implements PresaleStartNoticeSchedulePort {
+
+	/** 相对开售时刻的提前量（秒）。 */
+	static final int REMIND_SECONDS_BEFORE_SALE = 10 * 60;
 
 	private final DispatchFacade dispatchFacade;
 
@@ -29,7 +32,8 @@ public class PresaleStartNoticeDispatchPublisherImpl implements PresaleStartNoti
 			return;
 		}
 		long now = Instant.now().getEpochSecond();
-		long delaySeconds = Math.max(0L, saleStartEpoch - now);
+		long fireAtEpoch = (long) saleStartEpoch - REMIND_SECONDS_BEFORE_SALE;
+		long delaySeconds = Math.max(0L, fireAtEpoch - now);
 		Map<String, Object> payload = new LinkedHashMap<>();
 		payload.put("company_id", companyId);
 		payload.put("goods_id", goodsId);
