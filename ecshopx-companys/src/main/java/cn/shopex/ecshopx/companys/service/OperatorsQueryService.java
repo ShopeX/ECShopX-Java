@@ -16,12 +16,10 @@
 
 package cn.shopex.ecshopx.companys.service;
 
-import cn.shopex.ecshopx.companys.config.CommonEncryptProperties;
 import cn.shopex.ecshopx.companys.domain.Operators;
 import cn.shopex.ecshopx.companys.mapper.OperatorsMapper;
 import cn.shopex.ecshopx.companys.service.employee.AccountManagementOperatorsFilter;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import jakarta.annotation.PostConstruct;
 import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -32,18 +30,9 @@ import org.springframework.stereotype.Service;
 public class OperatorsQueryService {
 
 	private final OperatorsMapper operatorsMapper;
-	private final CommonEncryptProperties commonEncryptProperties;
 
-	public OperatorsQueryService(OperatorsMapper operatorsMapper, CommonEncryptProperties commonEncryptProperties) {
+	public OperatorsQueryService(OperatorsMapper operatorsMapper) {
 		this.operatorsMapper = operatorsMapper;
-		this.commonEncryptProperties = commonEncryptProperties;
-	}
-
-	@PostConstruct
-	public void assertEncryptMode() {
-		if (commonEncryptProperties.isEncryptSensitiveData()) {
-			throw new IllegalStateException("encrypt-sensitive-data=true is not implemented in this migration iteration");
-		}
 	}
 
 	public Map<String, Object> getInfo(Map<String, Object> filter) {

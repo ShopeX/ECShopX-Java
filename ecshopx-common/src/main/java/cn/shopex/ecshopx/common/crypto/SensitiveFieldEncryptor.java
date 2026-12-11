@@ -29,8 +29,14 @@ import org.springframework.stereotype.Component;
 
 /**
  * Encrypts and decrypts string values when {@code common.encrypt-sensitive-data} is true, using the
- * configured application key and AES-CBC with a fixed IV, HMAC-SHA256 over IV and ciphertext, and a
- * length-prefixed quoted-string encoding for plaintext payloads.
+ * configured application key and AES-CBC with a fixed IV (deterministic ciphertext for equality
+ * lookups), HMAC-SHA256 over IV and ciphertext, and a length-prefixed quoted-string encoding for
+ * plaintext payloads.
+ *
+ * <p>ECX-11668: when the switch is on, encryption failures no longer fall back to plaintext.
+ * Decrypt accepts legacy plaintext rows; recognizable ciphertext that fails integrity/key checks
+ * throws. Key rotation is out of scope here — replace {@code ecshopx.compat-crypto.app-key} and
+ * re-encrypt offline if the key must change.
  */
 @Component
 public class SensitiveFieldEncryptor {
@@ -72,7 +78,7 @@ public class SensitiveFieldEncryptor {
 			return value;
 		}
 		if (cipherKey == null) {
-			return value;
+			throw new IllegalStateException("compat-crypto.app-key missing");
 		}
 		try {
 			doDecrypt(value);
@@ -81,7 +87,7 @@ public class SensitiveFieldEncryptor {
 			try {
 				return doEncrypt(value);
 			} catch (Exception e) {
-				return value;
+				throw new IllegalStateException("encrypt failed", e);
 			}
 		}
 	}
@@ -91,11 +97,17 @@ public class SensitiveFieldEncryptor {
 			return stored;
 		}
 		if (cipherKey == null) {
+			if (looksLikeEncryptedPayload(stored)) {
+				throw new IllegalStateException("compat-crypto.app-key missing");
+			}
 			return stored;
 		}
 		try {
 			return doDecrypt(stored);
 		} catch (Exception e) {
+			if (looksLikeEncryptedPayload(stored)) {
+				throw new IllegalStateException("decrypt failed", e);
+			}
 			return stored;
 		}
 	}
@@ -157,6 +169,22 @@ public class SensitiveFieldEncryptor {
 		byte[] decrypted = cipher.doFinal(enc);
 		String s = new String(decrypted, StandardCharsets.UTF_8);
 		return unserializeString(s);
+	}
+
+	/**
+	 * True when {@code stored} matches the Laravel-compat ciphertext envelope (Base64 JSON with iv/value/mac).
+	 */
+	static boolean looksLikeEncryptedPayload(String stored) {
+		try {
+			byte[] jsonBytes = Base64.getDecoder().decode(stored);
+			JsonNode root = JSON.readTree(jsonBytes);
+			return root != null
+					&& root.hasNonNull("iv")
+					&& root.hasNonNull("value")
+					&& root.hasNonNull("mac");
+		} catch (Exception e) {
+			return false;
+		}
 	}
 
 	private static boolean constantTimeEquals(String a, String b) {
