@@ -3648,6 +3648,38 @@
     }
   },
   {
+    "shopmenu_id": 1157,
+    "company_id": 0,
+    "name": "老带新",
+    "url": "/marketing/fissionmarketing/member_referral",
+    "sort": 3,
+    "is_menu": true,
+    "pid": 902,
+    "apis": null,
+    "icon": null,
+    "is_show": true,
+    "alias_name": "member_referral",
+    "version": 1,
+    "disabled": false,
+    "created": 1796884926,
+    "updated": 1796884933,
+    "level": 3,
+    "parent_name": "裂变营销",
+    "isChildrenMenu": false,
+    "menu_type": [
+      "all"
+    ],
+    "name_lang": {
+      "zh-CN": "老带新",
+      "en-CN": "",
+      "ar-SA": "",
+      "zh-TW": "",
+      "ja-JP": "",
+      "ru-RU": "",
+      "ko-KR": ""
+    }
+  },
+  {
     "shopmenu_id": 905,
     "company_id": 0,
     "name": "分销推广",
@@ -6269,166 +6301,6 @@
       "ja-JP": "CRM設定",
       "ru-RU": "Настройки CRM",
       "ko-KR": "CRM 설정"
-    }
-  },
-  {
-    "shopmenu_id": 987,
-    "company_id": 0,
-    "name": "POS",
-    "url": "/applications/pos",
-    "sort": 2,
-    "is_menu": true,
-    "pid": 981,
-    "apis": null,
-    "icon": null,
-    "is_show": true,
-    "alias_name": "pos",
-    "version": 1,
-    "disabled": false,
-    "created": 1796363624,
-    "updated": 1796363624,
-    "level": 2,
-    "parent_name": "应用",
-    "isChildrenMenu": true,
-    "menu_type": [
-      "all"
-    ],
-    "name_lang": {
-      "zh-CN": "POS",
-      "en-CN": "",
-      "ar-SA": "",
-      "zh-TW": "",
-      "ja-JP": "",
-      "ru-RU": "",
-      "ko-KR": "POS"
-    }
-  },
-  {
-    "shopmenu_id": 988,
-    "company_id": 0,
-    "name": "进销存设置",
-    "url": "/applications/pos/digios-psi-config",
-    "sort": 1,
-    "is_menu": true,
-    "pid": 987,
-    "apis": null,
-    "icon": null,
-    "is_show": true,
-    "alias_name": "digios-psi-config",
-    "version": 1,
-    "disabled": false,
-    "created": 1796363624,
-    "updated": 1796363624,
-    "level": 3,
-    "parent_name": "POS",
-    "isChildrenMenu": false,
-    "menu_type": [
-      "all"
-    ],
-    "name_lang": {
-      "zh-CN": "进销存设置",
-      "en-CN": "",
-      "ar-SA": "",
-      "zh-TW": "",
-      "ja-JP": "",
-      "ru-RU": "",
-      "ko-KR": "입출고·재고 설정"
-    }
-  },
-  {
-    "shopmenu_id": 989,
-    "company_id": 0,
-    "name": "日结记录",
-    "url": "/applications/pos/daily-close-records",
-    "sort": 1,
-    "is_menu": true,
-    "pid": 987,
-    "apis": null,
-    "icon": null,
-    "is_show": true,
-    "alias_name": "daily-close-records",
-    "version": 1,
-    "disabled": false,
-    "created": 1796363624,
-    "updated": 1796363624,
-    "level": 3,
-    "parent_name": "POS",
-    "isChildrenMenu": false,
-    "menu_type": [
-      "all"
-    ],
-    "name_lang": {
-      "zh-CN": "日结记录",
-      "en-CN": "",
-      "ar-SA": "",
-      "zh-TW": "",
-      "ja-JP": "",
-      "ru-RU": "",
-      "ko-KR": "일일 마감 기록"
-    }
-  },
-  {
-    "shopmenu_id": 990,
-    "company_id": 0,
-    "name": "订单列表",
-    "url": "/applications/pos/pos_orders",
-    "sort": 1,
-    "is_menu": true,
-    "pid": 987,
-    "apis": null,
-    "icon": null,
-    "is_show": true,
-    "alias_name": "pos_orders",
-    "version": 1,
-    "disabled": false,
-    "created": 1796363624,
-    "updated": 1796363624,
-    "level": 3,
-    "parent_name": "POS",
-    "isChildrenMenu": false,
-    "menu_type": [
-      "all"
-    ],
-    "name_lang": {
-      "zh-CN": "订单列表",
-      "en-CN": "",
-      "ar-SA": "",
-      "zh-TW": "",
-      "ja-JP": "",
-      "ru-RU": "",
-      "ko-KR": "주문 목록"
-    }
-  },
-  {
-    "shopmenu_id": 991,
-    "company_id": 0,
-    "name": "POS账号管理",
-    "url": "/applications/pos/pos_accounts",
-    "sort": 2,
-    "is_menu": true,
-    "pid": 987,
-    "apis": null,
-    "icon": null,
-    "is_show": true,
-    "alias_name": "pos_accounts",
-    "version": 1,
-    "disabled": false,
-    "created": 1796363624,
-    "updated": 1796363624,
-    "level": 3,
-    "parent_name": "POS",
-    "isChildrenMenu": false,
-    "menu_type": [
-      "all"
-    ],
-    "name_lang": {
-      "zh-CN": "POS账号管理",
-      "en-CN": "",
-      "ar-SA": "",
-      "zh-TW": "",
-      "ja-JP": "",
-      "ru-RU": "",
-      "ko-KR": "POS 계정 관리"
     }
   },
   {
