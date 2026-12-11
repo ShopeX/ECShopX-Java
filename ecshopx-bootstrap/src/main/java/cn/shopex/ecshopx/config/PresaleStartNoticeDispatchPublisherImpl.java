@@ -13,12 +13,9 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import org.springframework.stereotype.Component;
 
-/** 预售开售通知延迟任务派发（ECX-11314）：在开售前 {@value #REMIND_SECONDS_BEFORE_SALE} 秒投递。 */
+/** 预售开售通知延迟任务派发（ECX-11314）：开售前 {@value PresaleStartNoticeSchedulePort#REMIND_SECONDS_BEFORE_SALE} 秒 + 开售时刻各投递一次。 */
 @Component
 public class PresaleStartNoticeDispatchPublisherImpl implements PresaleStartNoticeSchedulePort {
-
-	/** 相对开售时刻的提前量（秒）。 */
-	static final int REMIND_SECONDS_BEFORE_SALE = 10 * 60;
 
 	private final DispatchFacade dispatchFacade;
 
@@ -32,12 +29,23 @@ public class PresaleStartNoticeDispatchPublisherImpl implements PresaleStartNoti
 			return;
 		}
 		long now = Instant.now().getEpochSecond();
-		long fireAtEpoch = (long) saleStartEpoch - REMIND_SECONDS_BEFORE_SALE;
-		long delaySeconds = Math.max(0L, fireAtEpoch - now);
+		Map<String, Object> payload = buildPayload(companyId, goodsId, saleStartEpoch);
+		long remindDelay =
+				Math.max(0L, (long) saleStartEpoch - REMIND_SECONDS_BEFORE_SALE - now);
+		enqueue(payload, remindDelay);
+		long saleStartDelay = Math.max(0L, (long) saleStartEpoch - now);
+		enqueue(payload, saleStartDelay);
+	}
+
+	private static Map<String, Object> buildPayload(long companyId, long goodsId, int saleStartEpoch) {
 		Map<String, Object> payload = new LinkedHashMap<>();
 		payload.put("company_id", companyId);
 		payload.put("goods_id", goodsId);
 		payload.put("target_epoch", saleStartEpoch);
+		return payload;
+	}
+
+	private void enqueue(Map<String, Object> payload, long delaySeconds) {
 		dispatchFacade.dispatchJob(
 				GoodsBundleDispatchJobNames.PRESALE_START_NOTICE_SEND,
 				payload,

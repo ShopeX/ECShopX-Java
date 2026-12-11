@@ -2,10 +2,12 @@ package cn.shopex.ecshopx.config;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 
 import cn.shopex.ecshopx.common.dispatch.GoodsBundleDispatchJobNames;
+import cn.shopex.ecshopx.common.goods.PresaleStartNoticeSchedulePort;
 import cn.shopex.ecshopx.dispatch.DispatchFacade;
 import cn.shopex.ecshopx.dispatch.DispatchOptions;
 import java.time.Duration;
@@ -35,7 +37,7 @@ class PresaleStartNoticeDispatchPublisherImplTest {
 	}
 
 	@Test
-	void scheduleAtSaleStart_delaysTenMinutesBeforeSaleStart() {
+	void scheduleAtSaleStart_enqueuesRemindAndSaleStartJobs() {
 		PresaleStartNoticeDispatchPublisherImpl impl = new PresaleStartNoticeDispatchPublisherImpl(dispatchFacade);
 		long now = Instant.now().getEpochSecond();
 		int saleStart = (int) (now + 3600L);
@@ -44,19 +46,23 @@ class PresaleStartNoticeDispatchPublisherImplTest {
 
 		ArgumentCaptor<Map<String, Object>> payloadCaptor = ArgumentCaptor.forClass(Map.class);
 		ArgumentCaptor<DispatchOptions> optionsCaptor = ArgumentCaptor.forClass(DispatchOptions.class);
-		verify(dispatchFacade)
+		verify(dispatchFacade, times(2))
 				.dispatchJob(
 						eq(GoodsBundleDispatchJobNames.PRESALE_START_NOTICE_SEND),
 						payloadCaptor.capture(),
 						optionsCaptor.capture());
 
-		Map<String, Object> payload = payloadCaptor.getValue();
+		Map<String, Object> payload = payloadCaptor.getAllValues().get(0);
 		assertThat(payload.get("company_id")).isEqualTo(1L);
 		assertThat(payload.get("goods_id")).isEqualTo(10L);
 		assertThat(payload.get("target_epoch")).isEqualTo(saleStart);
 
-		long expectedDelay =
-				Math.max(0L, saleStart - PresaleStartNoticeDispatchPublisherImpl.REMIND_SECONDS_BEFORE_SALE - now);
-		assertThat(optionsCaptor.getValue().delay()).isEqualTo(Duration.ofSeconds(expectedDelay));
+		long expectedRemindDelay =
+				Math.max(0L, saleStart - PresaleStartNoticeSchedulePort.REMIND_SECONDS_BEFORE_SALE - now);
+		long expectedSaleStartDelay = Math.max(0L, saleStart - now);
+		assertThat(optionsCaptor.getAllValues().get(0).delay())
+				.isEqualTo(Duration.ofSeconds(expectedRemindDelay));
+		assertThat(optionsCaptor.getAllValues().get(1).delay())
+				.isEqualTo(Duration.ofSeconds(expectedSaleStartDelay));
 	}
 }

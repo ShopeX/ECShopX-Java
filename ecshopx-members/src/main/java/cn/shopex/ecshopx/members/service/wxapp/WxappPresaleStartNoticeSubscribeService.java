@@ -17,9 +17,12 @@
 package cn.shopex.ecshopx.members.service.wxapp;
 
 import cn.shopex.ecshopx.common.exception.ResourceException;
+import cn.shopex.ecshopx.common.goods.PresaleStartNoticeSchedulePort;
+import cn.shopex.ecshopx.common.goods.PresaleStartNoticeScheduleReadPort;
 import cn.shopex.ecshopx.common.goods.PresaleSubscribeGoodsPort;
 import cn.shopex.ecshopx.members.domain.SubscribeNotice;
 import cn.shopex.ecshopx.members.mapper.SubscribeNoticeMapper;
+import cn.shopex.ecshopx.members.service.PresaleStartNoticeWxaTemplateOrchestrator;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -27,6 +30,7 @@ import java.time.Instant;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.regex.Pattern;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
@@ -39,15 +43,21 @@ public class WxappPresaleStartNoticeSubscribeService {
 
 	private final SubscribeNoticeMapper subscribeNoticeMapper;
 	private final PresaleSubscribeGoodsPort presaleSubscribeGoodsPort;
+	private final PresaleStartNoticeScheduleReadPort scheduleReadPort;
+	private final ObjectProvider<PresaleStartNoticeWxaTemplateOrchestrator> startNoticeOrchestrator;
 	private final StringRedisTemplate sharedStringRedisTemplate;
 	private final ObjectMapper subscribeJsonMapper = new ObjectMapper();
 
 	public WxappPresaleStartNoticeSubscribeService(
 			SubscribeNoticeMapper subscribeNoticeMapper,
 			PresaleSubscribeGoodsPort presaleSubscribeGoodsPort,
+			PresaleStartNoticeScheduleReadPort scheduleReadPort,
+			ObjectProvider<PresaleStartNoticeWxaTemplateOrchestrator> startNoticeOrchestrator,
 			@Qualifier("sharedStringRedisTemplate") StringRedisTemplate sharedStringRedisTemplate) {
 		this.subscribeNoticeMapper = subscribeNoticeMapper;
 		this.presaleSubscribeGoodsPort = presaleSubscribeGoodsPort;
+		this.scheduleReadPort = scheduleReadPort;
+		this.startNoticeOrchestrator = startNoticeOrchestrator;
 		this.sharedStringRedisTemplate = sharedStringRedisTemplate;
 	}
 
@@ -61,9 +71,11 @@ public class WxappPresaleStartNoticeSubscribeService {
 			String acceptLanguageHeader) {
 		SubscribeNotice existing =
 				subscribeNoticeMapper.selectOne(buildRowFilter(userId, companyId, goodsId, source));
+		boolean newlySubscribed = false;
 		if (existing != null) {
 			subscribeNoticeMapper.delete(buildRowFilter(userId, companyId, goodsId, source));
 		} else {
+			newlySubscribed = true;
 			if (!presaleSubscribeGoodsPort.goodsExists(companyId, goodsId)) {
 				throw new ResourceException("商品不存在");
 			}
@@ -92,6 +104,9 @@ public class WxappPresaleStartNoticeSubscribeService {
 			sharedStringRedisTemplate.opsForHash().delete(redisKey, userField);
 		} else {
 			sharedStringRedisTemplate.opsForHash().put(redisKey, userField, buildSubscribeJson(openId, wxaAppid));
+		}
+		if (newlySubscribed) {
+			dispatchCatchUpIfInRemindWindow(companyId, goodsId);
 		}
 
 		SubscribeNotice info =
@@ -148,6 +163,26 @@ public class WxappPresaleStartNoticeSubscribeService {
 				.eq(SubscribeNotice::getSubType, PresaleStartNoticeSubscribeRedisKeys.SUB_TYPE)
 				.eq(SubscribeNotice::getSubStatus, "NO")
 				.eq(SubscribeNotice::getSource, source);
+	}
+
+	/** 早批任务已过后、开售前的迟订阅：立即补发（仅当前仍为 NO 的订阅者）。 */
+	private void dispatchCatchUpIfInRemindWindow(long companyId, long goodsId) {
+		scheduleReadPort
+				.resolveScheduledSaleStartEpoch(companyId, goodsId)
+				.ifPresent(
+						saleStart -> {
+							long now = Instant.now().getEpochSecond();
+							long windowStart =
+									(long) saleStart - PresaleStartNoticeSchedulePort.REMIND_SECONDS_BEFORE_SALE;
+							if (now < windowStart || now >= saleStart) {
+								return;
+							}
+							PresaleStartNoticeWxaTemplateOrchestrator orchestrator =
+									startNoticeOrchestrator.getIfAvailable();
+							if (orchestrator != null) {
+								orchestrator.dispatchIfApplicable(companyId, goodsId, saleStart);
+							}
+						});
 	}
 
 	private String buildSubscribeJson(String openId, Object wxaAppidRaw) {
