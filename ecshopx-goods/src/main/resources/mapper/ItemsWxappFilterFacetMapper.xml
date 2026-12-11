@@ -19,7 +19,7 @@
 		LEFT JOIN items_attribute_values iav ON ira.attribute_value_id = iav.attribute_value_id
 		<where>
 			AND ia.attribute_type IN ('item_params', 'item_spec')
-			AND ia.is_show = 1
+			AND ia.is_show = 'true'
 			<if test="p.orConds != null and p.orConds.size() &gt; 0">
 				AND (
 				<foreach collection="p.orConds" item="c" separator=" OR ">
