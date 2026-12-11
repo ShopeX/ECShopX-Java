@@ -3,6 +3,7 @@ package cn.shopex.ecshopx.orders.service.tradefinish;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -245,6 +246,12 @@ class OrdersTradeFinishNormalOrderPaySuccessApplyServiceTest {
 		payload.put("order_id", 5457692000063850L);
 		payload.put("trade_source_type", "normal_normal");
 		payload.put("trade_id", "97855457710000083850");
+		payload.put("pay_fee", 120);
+
+		when(presalePaymentStateService.cashPayableOf(eq(1L), eq(5457692000063850L), eq("deposit")))
+				.thenReturn(50);
+		when(presalePaymentStateService.cashPayableOf(eq(1L), eq(5457692000063850L), eq("tail")))
+				.thenReturn(120);
 
 		assertTrue(service.markPayedIfNeeded(payload).isPresent());
 		verify(presalePaymentStateService)
@@ -252,6 +259,41 @@ class OrdersTradeFinishNormalOrderPaySuccessApplyServiceTest {
 		verify(presalePaymentStateService)
 				.syncOrderPayedIfTailAlreadyPaid(eq(1L), eq(5457692000063850L));
 		verify(orderAssociationsMapper).update(any(), any());
+	}
+
+	@Test
+	void markPayedIfNeeded_presaleAdvancePayWithDepositPayFeeSkipsTailCompletion() {
+		NormalOrders existing = new NormalOrders();
+		existing.setIsPresale(true);
+		existing.setPayStatus("ADVANCE_PAY");
+		existing.setOrderStatus("NOTPAY");
+		existing.setPresaleSnapshot("{\"presale_type\":\"deposit\"}");
+		when(normalOrdersMapper.selectOne(any())).thenReturn(existing);
+		when(presalePaymentStateService.cashPayableOf(eq(1L), eq(5458545000083850L), eq("deposit")))
+				.thenReturn(1);
+		when(presalePaymentStateService.cashPayableOf(eq(1L), eq(5458545000083850L), eq("tail")))
+				.thenReturn(349);
+
+		OrdersTradeFinishNormalOrderPaySuccessApplyService service =
+				new OrdersTradeFinishNormalOrderPaySuccessApplyService(
+						normalOrdersMapper,
+						normalOrdersItemsMapper,
+						orderAssociationsMapper,
+						mock(SupplierOrderMapper.class),
+						orderValiditySettingRedisReadService,
+						presalePaymentStateService,
+						mock(ThirdPartyTradeUpdateDispatchPublisher.class));
+
+		Map<String, Object> payload = new LinkedHashMap<>();
+		payload.put("trade_state", "SUCCESS");
+		payload.put("company_id", 1L);
+		payload.put("order_id", 5458545000083850L);
+		payload.put("trade_source_type", "normal_normal");
+		payload.put("pay_fee", 1);
+
+		assertTrue(service.markPayedIfNeeded(payload).isEmpty());
+		verify(presalePaymentStateService, never()).completeTailAfterChannelSuccess(anyLong(), anyLong(), any());
+		verify(presalePaymentStateService, never()).completeDeposit(anyLong(), anyLong(), any());
 	}
 
 	@Test
@@ -284,6 +326,7 @@ class OrdersTradeFinishNormalOrderPaySuccessApplyServiceTest {
 
 		assertTrue(service.markPayedIfNeeded(payload).isEmpty());
 		verify(presalePaymentStateService).completeDeposit(eq(1L), eq(5435620000250002L), any());
+		verify(presalePaymentStateService, never()).completeTailAfterChannelSuccess(anyLong(), anyLong(), any());
 		verify(normalOrdersMapper, never()).update(any(), any());
 		verifyNoInteractions(orderAssociationsMapper);
 		}
