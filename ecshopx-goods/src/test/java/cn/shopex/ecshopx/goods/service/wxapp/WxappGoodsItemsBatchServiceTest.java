@@ -34,6 +34,8 @@ class WxappGoodsItemsBatchServiceTest {
 	@Mock
 	private ItemsListMultiLangApplier itemsListMultiLangApplier;
 	@Mock
+	private WxappGoodsPresaleEnricher wxappGoodsPresaleEnricher;
+	@Mock
 	private ItemsCategoryDistributorIdResolver itemsCategoryDistributorIdResolver;
 	@Mock
 	private DistributorItemsRepository distributorItemsRepository;
@@ -43,21 +45,26 @@ class WxappGoodsItemsBatchServiceTest {
 	@BeforeEach
 	void setUp() {
 		var skuReplace = new SalespersonCartDistributorSkuReplaceService(distributorItemsRepository);
-		sut = new WxappGoodsItemsBatchService(
-				itemsRepository, itemsListMultiLangApplier, itemsCategoryDistributorIdResolver, skuReplace);
+		sut =
+				new WxappGoodsItemsBatchService(
+						itemsRepository,
+						itemsListMultiLangApplier,
+						wxappGoodsPresaleEnricher,
+						itemsCategoryDistributorIdResolver,
+						skuReplace);
 	}
 
 	@Test
 	void execute_emptyItemIds_returnsEmptyWithoutQuery() {
 		assertTrue(sut.execute(COMPANY_ID, "", "zh-CN", 0L).isEmpty());
 		assertTrue(sut.execute(COMPANY_ID, "  ", "zh-CN", 0L).isEmpty());
-		verifyNoInteractions(itemsRepository, itemsListMultiLangApplier);
+		verifyNoInteractions(itemsRepository, itemsListMultiLangApplier, wxappGoodsPresaleEnricher);
 	}
 
 	@Test
 	void execute_invalidItemIds_returnsEmptyWithoutQuery() {
 		assertTrue(sut.execute(COMPANY_ID, "abc,0,-1", "zh-CN", 0L).isEmpty());
-		verifyNoInteractions(itemsRepository, itemsListMultiLangApplier);
+		verifyNoInteractions(itemsRepository, itemsListMultiLangApplier, wxappGoodsPresaleEnricher);
 	}
 
 	@Test
@@ -80,6 +87,7 @@ class WxappGoodsItemsBatchServiceTest {
 		ArgumentCaptor<List<Map<String, Object>>> rowsCaptor = ArgumentCaptor.forClass(List.class);
 		verify(itemsListMultiLangApplier).applyToRows(eq(COMPANY_ID), eq("zh-CN"), rowsCaptor.capture());
 		assertEquals(2, rowsCaptor.getValue().size());
+		verify(wxappGoodsPresaleEnricher).enrichListRows(COMPANY_ID, result);
 	}
 
 	@Test
@@ -103,6 +111,7 @@ class WxappGoodsItemsBatchServiceTest {
 		assertEquals(1, result.size());
 		assertEquals(420000, result.get(0).get("price"));
 		assertEquals(5, result.get(0).size());
+		verify(wxappGoodsPresaleEnricher).enrichListRows(COMPANY_ID, result);
 	}
 
 	@Test

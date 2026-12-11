@@ -122,6 +122,26 @@ public class AftersalesShopPartialCancelCreateService {
 			long operatorId,
 			String reasonText,
 			List<Map<String, Object>> detail) {
+		return createForShopPartialCancel(
+				companyId, orderId, userId, supplierId, operatorType, operatorId, reasonText, detail, null, null);
+	}
+
+	/**
+	 * 带退款上限的重载（ECX-10653 / F-207）：预售已发货售后按节点快照封顶，
+	 * 定金不可退时已从上限中扣留。上限为 null 表示按明细原价（现有规则）。
+	 */
+	@Transactional(propagation = Propagation.REQUIRES_NEW, rollbackFor = Exception.class)
+	public Map<String, Object> createForShopPartialCancel(
+			long companyId,
+			long orderId,
+			long userId,
+			long supplierId,
+			String operatorType,
+			long operatorId,
+			String reasonText,
+			List<Map<String, Object>> detail,
+			Integer maxRefundFee,
+			Integer maxRefundPoint) {
 		if (detail == null || detail.isEmpty()) {
 			throw new ResourceException("没有可退款商品");
 		}
@@ -154,6 +174,10 @@ public class AftersalesShopPartialCancelCreateService {
 		long lastSupplierId = 0L;
 		String lastItemBn = "";
 
+		// 可用额度（预售时由调用方按节点快照给出），逐行按剩余额度封顶
+		int remainCash = maxRefundFee == null ? Integer.MAX_VALUE : Math.max(0, maxRefundFee);
+		int remainPoint = maxRefundPoint == null ? Integer.MAX_VALUE : Math.max(0, maxRefundPoint);
+
 		for (Map<String, Object> d : detail) {
 			long subId = longVal(d.get("id"));
 			int applyNum = intVal(d.get("num"));
@@ -173,6 +197,10 @@ public class AftersalesShopPartialCancelCreateService {
 				refundFee = (int) Math.floor((double) sub.totalFee * applyNum / sub.num);
 				refundPoint = (int) Math.floor((double) sub.point * applyNum / sub.num);
 			}
+			refundFee = Math.min(refundFee, remainCash);
+			remainCash -= refundFee;
+			refundPoint = Math.min(refundPoint, remainPoint);
+			remainPoint -= refundPoint;
 			totalRefundFee += refundFee;
 			totalRefundPoint += refundPoint;
 			lastSupplierId = sub.supplierId;
@@ -333,7 +361,24 @@ public class AftersalesShopPartialCancelCreateService {
 		return out;
 	}
 
-	@Transactional(rollbackFor = Exception.class)
+	/**
+	 * REQUIRES_NEW：createForShopPartialCancel 已是 REQUIRES_NEW；外层若在 RR 事务中调用本方法，
+	 * 必须新开事务才能看到已提交的售后/退款行（否则 update 影响 0 行）。
+	 */
+	@Transactional(propagation = Propagation.REQUIRES_NEW, rollbackFor = Exception.class)
+	public void setPresaleRefundNodeTypes(long companyId, long aftersalesBn, String nodeTypes) {
+		aftersalesRefundMapper.update(null, new LambdaUpdateWrapper<AftersalesRefund>()
+				.eq(AftersalesRefund::getCompanyId, companyId)
+				.eq(AftersalesRefund::getAftersalesBn, aftersalesBn)
+				.set(AftersalesRefund::getPresaleNodeTypes, nodeTypes));
+	}
+
+	/**
+	 * 自动审过 ONLY_REFUND（普通部分取消等）。金额不得超过建单应退额。
+	 *
+	 * <p>REQUIRES_NEW：create 已是 REQUIRES_NEW；外层 RR 事务必须新开事务才能读到已提交售后单。
+	 */
+	@Transactional(propagation = Propagation.REQUIRES_NEW, rollbackFor = Exception.class)
 	public void autoApproveOnlyRefund(
 			long companyId,
 			long aftersalesBn,
@@ -343,6 +388,25 @@ public class AftersalesShopPartialCancelCreateService {
 			String operatorType,
 			long operatorId,
 			long userId) {
+		autoApproveOnlyRefund(
+				companyId, aftersalesBn, refundFee, refundPoint, freight, operatorType, operatorId, userId, false);
+	}
+
+	/**
+	 * @param allowExceedAftersalesCaps true 仅预售节点快照退款（补退定金等）：允许现金/积分高于建单按明细行合计的应退额；
+	 *     普通取消/售后必须传 false，保持原上限校验。
+	 */
+	@Transactional(propagation = Propagation.REQUIRES_NEW, rollbackFor = Exception.class)
+	public void autoApproveOnlyRefund(
+			long companyId,
+			long aftersalesBn,
+			int refundFee,
+			int refundPoint,
+			int freight,
+			String operatorType,
+			long operatorId,
+			long userId,
+			boolean allowExceedAftersalesCaps) {
 		Aftersales a =
 				aftersalesMapper.selectOne(
 						new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<Aftersales>()
@@ -358,19 +422,24 @@ public class AftersalesShopPartialCancelCreateService {
 		if (!"ONLY_REFUND".equalsIgnoreCase(a.getAftersalesType())) {
 			throw new ResourceException("售后类型不支持自动审核");
 		}
-		int useRefundFee = refundFee > 0 ? refundFee : (a.getRefundFee() == null ? 0 : a.getRefundFee());
-		int useRefundPoint = refundPoint > 0 ? refundPoint : (a.getRefundPoint() == null ? 0 : a.getRefundPoint());
-		int useFreight = freight > 0 ? freight : (a.getFreight() == null ? 0 : a.getFreight());
+		int baseFee = a.getRefundFee() == null ? 0 : a.getRefundFee();
+		int basePoint = a.getRefundPoint() == null ? 0 : a.getRefundPoint();
+		int baseFreight = a.getFreight() == null ? 0 : a.getFreight();
+		int useRefundFee = refundFee > 0 ? refundFee : baseFee;
+		int useRefundPoint = refundPoint > 0 ? refundPoint : basePoint;
+		int useFreight = freight > 0 ? freight : baseFreight;
 		if (useRefundFee < 0 || useFreight < 0) {
 			throw new ResourceException("请填写退款金额并且大于等于0！");
 		}
-		if (useRefundFee > (a.getRefundFee() == null ? 0 : a.getRefundFee())) {
-			throw new ResourceException("退款金额不能大于应退金额！");
+		if (!allowExceedAftersalesCaps) {
+			if (useRefundFee > baseFee) {
+				throw new ResourceException("退款金额不能大于应退金额！");
+			}
+			if (useRefundPoint > basePoint) {
+				throw new ResourceException("退款积分不能大于应退积分！");
+			}
 		}
-		if (useRefundPoint > (a.getRefundPoint() == null ? 0 : a.getRefundPoint())) {
-			throw new ResourceException("退款积分不能大于应退积分！");
-		}
-		if (useFreight > (a.getFreight() == null ? 0 : a.getFreight())) {
+		if (useFreight > baseFreight) {
 			throw new ResourceException("退款运费不能大于应退运费！");
 		}
 
@@ -392,6 +461,11 @@ public class AftersalesShopPartialCancelCreateService {
 				.set(Aftersales::getProgress, 9)
 				.set(Aftersales::getAftersalesStatus, 1)
 				.set(Aftersales::getUpdateTime, now);
+		if (allowExceedAftersalesCaps
+				&& (useRefundFee > baseFee || useRefundPoint > basePoint)) {
+			// 预售节点金额高于明细行合计时，同步抬高售后主单应退额，供渠道/展示一致
+			au.set(Aftersales::getRefundFee, useRefundFee).set(Aftersales::getRefundPoint, useRefundPoint);
+		}
 		aftersalesMapper.update(null, au);
 
 		LambdaUpdateWrapper<AftersalesDetail> du = new LambdaUpdateWrapper<>();

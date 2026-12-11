@@ -62,6 +62,7 @@ public class PackagePromotionCreateService {
 	private final PackageItemPromotionsMapper packageItemPromotionsMapper;
 	private final SalespersonItemsShelvesJobDispatchPublisher salespersonItemsShelvesJobDispatchPublisher;
 	private final ObjectMapper objectMapper;
+	private final PresalePromotionItemGuard presalePromotionItemGuard;
 
 	public PackagePromotionCreateService(
 			MessageSource messageSource,
@@ -71,7 +72,8 @@ public class PackagePromotionCreateService {
 			PackageMainItemPromotionsMapper packageMainItemPromotionsMapper,
 			PackageItemPromotionsMapper packageItemPromotionsMapper,
 			SalespersonItemsShelvesJobDispatchPublisher salespersonItemsShelvesJobDispatchPublisher,
-			ObjectMapper objectMapper) {
+			ObjectMapper objectMapper,
+			PresalePromotionItemGuard presalePromotionItemGuard) {
 		this.messageSource = messageSource;
 		this.marketingActivityCrossPromotionGuardService = marketingActivityCrossPromotionGuardService;
 		this.marketingActivityCatalogAccess = marketingActivityCatalogAccess;
@@ -80,6 +82,7 @@ public class PackagePromotionCreateService {
 		this.packageItemPromotionsMapper = packageItemPromotionsMapper;
 		this.salespersonItemsShelvesJobDispatchPublisher = salespersonItemsShelvesJobDispatchPublisher;
 		this.objectMapper = objectMapper;
+		this.presalePromotionItemGuard = presalePromotionItemGuard;
 	}
 
 	@Transactional(rollbackFor = Exception.class)
@@ -92,6 +95,10 @@ public class PackagePromotionCreateService {
 
 		long companyId = readLong(params.get("company_id"));
 		List<Long> mainItemIds = readOrderedDistinctItemIds(params.get("main_items"), "item_id");
+		List<Long> packageItemIds = new ArrayList<>(mainItemIds);
+		packageItemIds.addAll(readOrderedDistinctItemIds(params.get("items"), "item_id"));
+		presalePromotionItemGuard.assertNoActivePresaleItems(
+				companyId, packageItemIds, "预售商品不可加入套餐活动");
 		Map<String, Object> mainSkuPack = marketingActivityCatalogAccess.loadSkuItemsList(companyId, mainItemIds);
 		int total = ((Number) mainSkuPack.getOrDefault("total_count", 0)).intValue();
 		if (total <= 0) {
@@ -174,6 +181,10 @@ public class PackagePromotionCreateService {
 
 		long companyId = readLong(params.get("company_id"));
 		List<Long> mainItemIds = readOrderedDistinctItemIds(params.get("main_items"), "item_id");
+		List<Long> packageItemIds = new ArrayList<>(mainItemIds);
+		packageItemIds.addAll(readOrderedDistinctItemIds(params.get("items"), "item_id"));
+		presalePromotionItemGuard.assertNoActivePresaleItems(
+				companyId, packageItemIds, "预售商品不可加入套餐活动");
 		Map<String, Object> mainSkuPack = marketingActivityCatalogAccess.loadSkuItemsList(companyId, mainItemIds);
 		int total = ((Number) mainSkuPack.getOrDefault("total_count", 0)).intValue();
 		if (total <= 0) {

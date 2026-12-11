@@ -21,7 +21,9 @@ import cn.shopex.ecshopx.common.inventory.ItemInventoryLineContext;
 import cn.shopex.ecshopx.common.order.normal.NormalOrderCreateParams;
 import cn.shopex.ecshopx.common.order.normal.OrderCreateInventoryPort;
 import cn.shopex.ecshopx.common.port.order.PointsmallPartialCancelItemStorePort;
+import cn.shopex.ecshopx.goods.service.ItemsCategoryDistributorIdResolver;
 import cn.shopex.ecshopx.goods.service.items.ItemInventoryOrchestratorService;
+import cn.shopex.ecshopx.goods.service.items.OnlineRuleInventoryService;
 import cn.shopex.ecshopx.promotions.service.LimitPersonBuyService;
 import cn.shopex.ecshopx.promotions.service.SeckillUserBuysStoreService;
 import java.util.HashMap;
@@ -36,16 +38,22 @@ public class OrderCreateInventoryPortImpl implements OrderCreateInventoryPort {
 	private final PointsmallPartialCancelItemStorePort pointsmallPartialCancelItemStorePort;
 	private final LimitPersonBuyService limitPersonBuyService;
 	private final SeckillUserBuysStoreService seckillUserBuysStoreService;
+	private final OnlineRuleInventoryService onlineRuleInventoryService;
+	private final ItemsCategoryDistributorIdResolver itemsCategoryDistributorIdResolver;
 
 	public OrderCreateInventoryPortImpl(
 			ItemInventoryOrchestratorService itemInventoryOrchestratorService,
 			PointsmallPartialCancelItemStorePort pointsmallPartialCancelItemStorePort,
 			LimitPersonBuyService limitPersonBuyService,
-			SeckillUserBuysStoreService seckillUserBuysStoreService) {
+			SeckillUserBuysStoreService seckillUserBuysStoreService,
+			OnlineRuleInventoryService onlineRuleInventoryService,
+			ItemsCategoryDistributorIdResolver itemsCategoryDistributorIdResolver) {
 		this.itemInventoryOrchestratorService = itemInventoryOrchestratorService;
 		this.pointsmallPartialCancelItemStorePort = pointsmallPartialCancelItemStorePort;
 		this.limitPersonBuyService = limitPersonBuyService;
 		this.seckillUserBuysStoreService = seckillUserBuysStoreService;
+		this.onlineRuleInventoryService = onlineRuleInventoryService;
+		this.itemsCategoryDistributorIdResolver = itemsCategoryDistributorIdResolver;
 	}
 
 	@Override
@@ -62,12 +70,15 @@ public class OrderCreateInventoryPortImpl implements OrderCreateInventoryPort {
 		}
 		long companyId = longVal(od.get("company_id"), 0L);
 		String receiptType = stringVal(od.get("receipt_type"));
-		boolean pointsmallOrder = "pointsmall".equals(stringVal(od.get("order_class")));
-		boolean usePlatformItemStock = truthyUsesPlatformItemStock(od.get("uses_platform_item_stock"));
+			boolean pointsmallOrder = "pointsmall".equals(stringVal(od.get("order_class")));
+			// format 后 orderData.order_type 常归一为 normal，需用 params / order_class 识别店务单
+			boolean shopadminOrder = isShopadminOrder(pr, od);
+			boolean usePlatformItemStock = truthyUsesPlatformItemStock(od.get("uses_platform_item_stock"));
 		Object itemsRaw = od.get("items");
 		if (!(itemsRaw instanceof List<?> list)) {
 			return;
 		}
+		boolean ruleConsumer = itemsCategoryDistributorIdResolver.isOnlineInventoryRuleConsumerEnabled(companyId);
 		for (Object o : list) {
 			if (!(o instanceof Map<?, ?> row)) {
 				continue;
@@ -80,21 +91,91 @@ public class OrderCreateInventoryPortImpl implements OrderCreateInventoryPort {
 				continue;
 			}
 			long distributorId = longVal(line.get("distributor_id"), 0L);
-			// PHP AbstractNormalOrder: uses_platform_item_stock || is_total_store
-			boolean isTotalStore = usePlatformItemStock || !Boolean.FALSE.equals(line.get("is_total_store"));
+			boolean isTotalStore = resolveLineTotalStoreForDeduct(ruleConsumer, usePlatformItemStock, line);
 			long supplierId = longVal(line.get("supplier_id"), 0L);
-			boolean ok = pointsmallOrder
-					? pointsmallPartialCancelItemStorePort.minusItemStore(companyId, itemId, num, isTotalStore)
-					: itemInventoryOrchestratorService.minusItemStore(
-							ItemInventoryLineContext.of(
-									companyId, itemId, supplierId, distributorId, isTotalStore, receiptType, 0L),
-							num);
+			boolean ok;
+			if (pointsmallOrder) {
+				ok = pointsmallPartialCancelItemStorePort.minusItemStore(companyId, itemId, num, isTotalStore);
+			} else if ("logistics".equalsIgnoreCase(receiptType) && supplierId > 0L) {
+				// 供应商商品走供应商池，库存规则不适用（F-234 排除口径）
+				ok = itemInventoryOrchestratorService.minusItemStore(
+						ItemInventoryLineContext.of(
+								companyId, itemId, supplierId, distributorId, isTotalStore, receiptType, 0L),
+						num);
+			} else if (!ruleConsumer) {
+				ok = legacyMinusStore(
+						companyId, itemId, num, distributorId, isTotalStore, supplierId, receiptType);
+			} else if (shopadminOrder) {
+				// ECX-11190/F-236：收银仅门店；立即买（fastbuy）仅仓，不跨池
+				boolean shopadminFastBuy = isShopadminFastBuy(pr, od);
+				OnlineRuleInventoryService.DeductResult split =
+						shopadminFastBuy
+								? onlineRuleInventoryService.deductByOfflineWarehouseOnly(
+										companyId, itemId, distributorId, num)
+								: onlineRuleInventoryService.deductByOfflineStoreOnly(
+										companyId, itemId, distributorId, num);
+				if (split == null || !split.ok()) {
+					ok = false;
+				} else {
+					ok = true;
+					line.put("store_pool_num", split.storePool());
+					line.put("rule_deduct_is_total_store", split.storePool() < num);
+				}
+			} else if ("ziti".equalsIgnoreCase(receiptType) || "merchant".equalsIgnoreCase(receiptType)) {
+				// 自提/同城：只能扣门店库存（规则未开店仓或不足 → 拒单）
+				OnlineRuleInventoryService.DeductResult split =
+						onlineRuleInventoryService.deductByStorePoolOnly(companyId, itemId, distributorId, num);
+				if (split == null || !split.ok()) {
+					ok = false;
+				} else {
+					ok = true;
+					line.put("store_pool_num", split.storePool());
+					line.put("rule_deduct_is_total_store", Boolean.FALSE);
+				}
+			} else {
+				// ECX-11188/F-235：云店线上普通行走规则感知扣减（双来源两段式/单来源退化）
+				OnlineRuleInventoryService.DeductResult split =
+						onlineRuleInventoryService.deductByRule(companyId, itemId, distributorId, num);
+				if (split == null || !split.ok()) {
+					ok = false;
+				} else {
+					ok = true;
+					// 分摊写入行 map：orders 侧在扣减后回写订单行（store_pool_num + is_total_store）
+					line.put("store_pool_num", split.storePool());
+					line.put("rule_deduct_is_total_store", split.storePool() < num);
+				}
+			}
 			if (!ok) {
 				throw new ResourceException("商品库存不足");
 			}
 		}
 		recordLimitedBuyPurchases(od);
 		recordLimitedTimeSalePurchases(od);
+	}
+
+	/**
+	 * standard 线上扣减走规则，行上不再依赖 {@code is_total_store}；platform 等仍对齐 PHP 行标记。
+	 */
+	private static boolean resolveLineTotalStoreForDeduct(
+			boolean ruleConsumer, boolean usePlatformItemStock, Map<String, Object> line) {
+		if (ruleConsumer) {
+			return usePlatformItemStock;
+		}
+		return usePlatformItemStock || !Boolean.FALSE.equals(line.get("is_total_store"));
+	}
+
+	private boolean legacyMinusStore(
+			long companyId,
+			long itemId,
+			int num,
+			long distributorId,
+			boolean isTotalStore,
+			long supplierId,
+			String receiptType) {
+		return itemInventoryOrchestratorService.minusItemStore(
+				ItemInventoryLineContext.of(
+						companyId, itemId, supplierId, distributorId, isTotalStore, receiptType, 0L),
+				num);
 	}
 
 	/** 对齐 PHP AbstractNormalOrder 扣库存后 createLimitPerson。 */
@@ -202,19 +283,38 @@ public class OrderCreateInventoryPortImpl implements OrderCreateInventoryPort {
 		}
 	}
 
-	private static boolean truthyUsesPlatformItemStock(Object v) {
-		if (v == null) {
-			return false;
+		/** 店务立即买：与 format 的 uses_platform_item_stock 一致。 */
+		private static boolean isShopadminFastBuy(Map<String, Object> pr, Map<String, Object> od) {
+			if ("fastbuy".equals(stringVal(pr.get("cart_type")))) {
+				return true;
+			}
+			return truthyUsesPlatformItemStock(od.get("uses_platform_item_stock"));
 		}
-		if (v instanceof Boolean b) {
-			return b;
+
+		/** 店务/POS：params.order_type=normal_shopadmin，或 order_class=shopadmin。 */
+		private static boolean isShopadminOrder(Map<String, Object> pr, Map<String, Object> od) {
+			if ("normal_shopadmin".equals(stringVal(pr.get("order_type")))) {
+				return true;
+			}
+			if ("normal_shopadmin".equals(stringVal(od.get("order_type")))) {
+				return true;
+			}
+			return "shopadmin".equals(stringVal(od.get("order_class")));
 		}
-		if (v instanceof Number n) {
-			return n.intValue() != 0;
+
+		private static boolean truthyUsesPlatformItemStock(Object v) {
+			if (v == null) {
+				return false;
+			}
+			if (v instanceof Boolean b) {
+				return b;
+			}
+			if (v instanceof Number n) {
+				return n.intValue() != 0;
+			}
+			String s = v.toString().trim();
+			return "1".equals(s) || "true".equalsIgnoreCase(s);
 		}
-		String s = v.toString().trim();
-		return "1".equals(s) || "true".equalsIgnoreCase(s);
-	}
 
 	private static String stringVal(Object v) {
 		return v == null ? "" : v.toString().trim();

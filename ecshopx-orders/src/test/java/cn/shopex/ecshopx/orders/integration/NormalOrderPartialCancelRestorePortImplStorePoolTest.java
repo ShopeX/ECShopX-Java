@@ -7,6 +7,7 @@ import static org.mockito.Mockito.when;
 
 import cn.shopex.ecshopx.common.inventory.ItemInventoryLineContext;
 import cn.shopex.ecshopx.common.port.order.OrderCancelItemStoreRestorePort;
+import cn.shopex.ecshopx.common.port.order.OrderPresaleStockReleasePort;
 import cn.shopex.ecshopx.common.port.order.PartialCancelPromotionRestorePort;
 import cn.shopex.ecshopx.common.port.order.PointsmallPartialCancelItemStorePort;
 import cn.shopex.ecshopx.orders.domain.NormalOrders;
@@ -27,6 +28,7 @@ class NormalOrderPartialCancelRestorePortImplStorePoolTest {
 	@Mock NormalOrdersMapper normalOrdersMapper;
 	@Mock NormalOrdersItemsMapper normalOrdersItemsMapper;
 	@Mock OrderCancelItemStoreRestorePort orderCancelItemStoreRestorePort;
+	@Mock OrderPresaleStockReleasePort orderPresaleStockReleasePort;
 	@Mock PointsmallPartialCancelItemStorePort pointsmallPartialCancelItemStorePort;
 	@Mock PartialCancelPromotionRestorePort partialCancelPromotionRestorePort;
 
@@ -38,6 +40,7 @@ class NormalOrderPartialCancelRestorePortImplStorePoolTest {
 				normalOrdersMapper,
 				normalOrdersItemsMapper,
 				orderCancelItemStoreRestorePort,
+				orderPresaleStockReleasePort,
 				pointsmallPartialCancelItemStorePort,
 				partialCancelPromotionRestorePort);
 	}

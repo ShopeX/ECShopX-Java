@@ -59,6 +59,7 @@ class WxappGoodsItemsDetailOrchestratorMergedStoreTest {
 	@Mock ItemLogisticsStoreEnricher itemLogisticsStoreEnricher;
 	@Mock OnlineRuleInventoryService onlineRuleInventoryService;
 	@Mock LangueProperties langueProperties;
+	@Mock WxappGoodsPresaleEnricher wxappGoodsPresaleEnricher;
 	@Mock HttpServletRequest request;
 
 	private WxappGoodsItemsDetailOrchestratorService service;
@@ -81,7 +82,8 @@ class WxappGoodsItemsDetailOrchestratorMergedStoreTest {
 				new ObjectMapper(),
 				itemLogisticsStoreEnricher,
 				onlineRuleInventoryService,
-				langueProperties);
+				langueProperties,
+				wxappGoodsPresaleEnricher);
 		Items item = new Items();
 		item.setItemId(ITEM);
 		item.setAuditStatus("approved");

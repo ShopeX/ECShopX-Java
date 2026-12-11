@@ -1632,12 +1632,14 @@ public class WxappController {
 	public ResponseEntity<Map<String, Object>> getWxaNewTmpl(
 			@Parameter(hidden = true) HttpServletRequest request,
 			@RequestParam(name = "source_type", required = false) String sourceType,
-			@RequestParam(name = "temp_name", required = false) String tempName) {
+			@RequestParam(name = "temp_name", required = false) String tempName,
+			@RequestParam(name = "presale_type", required = false) String presaleType) {
 		if (isAbsentOrZeroLikeString(sourceType) || isAbsentOrZeroLikeString(tempName)) {
 			return ResponseEntity.ok(wrapFrontDataEnvelope(Map.of("template_id", List.of())));
 		}
 		long companyId = requireCompanyId(request);
-		List<String> ids = wxaNewTmplListPort.listTemplateIds(companyId, sourceType, tempName);
+		List<String> ids =
+				wxaNewTmplListPort.listTemplateIds(companyId, sourceType, tempName, presaleType);
 		return ResponseEntity.ok(wrapFrontDataEnvelope(Map.of("template_id", ids)));
 	}
 

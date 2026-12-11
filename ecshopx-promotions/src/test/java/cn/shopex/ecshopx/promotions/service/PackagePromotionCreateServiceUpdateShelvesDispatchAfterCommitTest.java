@@ -123,7 +123,8 @@ class PackagePromotionCreateServiceUpdateShelvesDispatchAfterCommitTest {
 						mainRelMapper,
 						itemMapper,
 						shelvesPublisher,
-						new ObjectMapper());
+						new ObjectMapper(),
+				mock(PresalePromotionItemGuard.class));
 
 		PlatformTransactionManager txMgr = mock(PlatformTransactionManager.class);
 		when(txMgr.getTransaction(any()))

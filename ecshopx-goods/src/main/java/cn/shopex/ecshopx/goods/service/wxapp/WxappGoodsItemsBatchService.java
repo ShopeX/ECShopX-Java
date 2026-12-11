@@ -39,16 +39,19 @@ public class WxappGoodsItemsBatchService {
 
 	private final ItemsRepository itemsRepository;
 	private final ItemsListMultiLangApplier itemsListMultiLangApplier;
+	private final WxappGoodsPresaleEnricher wxappGoodsPresaleEnricher;
 	private final ItemsCategoryDistributorIdResolver itemsCategoryDistributorIdResolver;
 	private final SalespersonCartDistributorSkuReplaceService salespersonCartDistributorSkuReplaceService;
 
 	public WxappGoodsItemsBatchService(
 			ItemsRepository itemsRepository,
 			ItemsListMultiLangApplier itemsListMultiLangApplier,
+			WxappGoodsPresaleEnricher wxappGoodsPresaleEnricher,
 			ItemsCategoryDistributorIdResolver itemsCategoryDistributorIdResolver,
 			SalespersonCartDistributorSkuReplaceService salespersonCartDistributorSkuReplaceService) {
 		this.itemsRepository = itemsRepository;
 		this.itemsListMultiLangApplier = itemsListMultiLangApplier;
+		this.wxappGoodsPresaleEnricher = wxappGoodsPresaleEnricher;
 		this.itemsCategoryDistributorIdResolver = itemsCategoryDistributorIdResolver;
 		this.salespersonCartDistributorSkuReplaceService = salespersonCartDistributorSkuReplaceService;
 	}
@@ -74,6 +77,9 @@ public class WxappGoodsItemsBatchService {
 			}
 		}
 		applyDistributorSalePriceIfNeeded(companyId, distributorId, rows);
+		if (!rows.isEmpty()) {
+			wxappGoodsPresaleEnricher.enrichListRows(companyId, rows);
+		}
 		return rows;
 	}
 
@@ -97,6 +103,12 @@ public class WxappGoodsItemsBatchService {
 	private static Map<String, Object> toBatchRow(Items it) {
 		Map<String, Object> m = new LinkedHashMap<>();
 		m.put("item_id", it.getItemId());
+		if (it.getGoodsId() != null && it.getGoodsId() > 0) {
+			m.put("goods_id", it.getGoodsId());
+		}
+		if (it.getSupplierId() != null && it.getSupplierId() > 0) {
+			m.put("supplier_id", it.getSupplierId());
+		}
 		m.put("item_name", it.getItemName());
 		m.put("itemName", it.getItemName());
 		m.put("price", it.getPrice() != null ? it.getPrice() : 0);

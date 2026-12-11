@@ -9,7 +9,7 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.never;
 
-import cn.shopex.ecshopx.common.order.excard.ExcardInventoryPort;
+import cn.shopex.ecshopx.common.port.order.OrderCancelItemStoreRestorePort;
 import cn.shopex.ecshopx.common.port.order.OrderPresaleStockReleasePort;
 import cn.shopex.ecshopx.common.port.order.PartialCancelOrderItemRow;
 import cn.shopex.ecshopx.common.port.order.PartialCancelPromotionRestorePort;
@@ -32,7 +32,7 @@ class NormalOrderPartialCancelRestorePortImplLimitedTimeSaleTest {
 
 	@Mock NormalOrdersMapper normalOrdersMapper;
 	@Mock NormalOrdersItemsMapper normalOrdersItemsMapper;
-	@Mock ExcardInventoryPort excardInventoryPort;
+	@Mock OrderCancelItemStoreRestorePort orderCancelItemStoreRestorePort;
 	@Mock OrderPresaleStockReleasePort orderPresaleStockReleasePort;
 	@Mock PointsmallPartialCancelItemStorePort pointsmallPartialCancelItemStorePort;
 	@Mock PartialCancelPromotionRestorePort partialCancelPromotionRestorePort;
@@ -45,7 +45,7 @@ class NormalOrderPartialCancelRestorePortImplLimitedTimeSaleTest {
 				new NormalOrderPartialCancelRestorePortImpl(
 						normalOrdersMapper,
 						normalOrdersItemsMapper,
-						excardInventoryPort,
+						orderCancelItemStoreRestorePort,
 						orderPresaleStockReleasePort,
 						pointsmallPartialCancelItemStorePort,
 						partialCancelPromotionRestorePort);
@@ -108,7 +108,7 @@ class NormalOrderPartialCancelRestorePortImplLimitedTimeSaleTest {
 		port.partialCancelRestore(1L, 100L, true);
 
 		verify(orderPresaleStockReleasePort).release(24385L, 1);
-		verify(excardInventoryPort, never()).minusItemStore(any(), anyInt());
+		verify(orderCancelItemStoreRestorePort, never()).restoreStore(any(), anyInt());
 		verify(pointsmallPartialCancelItemStorePort, never())
 				.minusItemStore(anyLong(), anyLong(), anyInt(), org.mockito.ArgumentMatchers.anyBoolean());
 	}
