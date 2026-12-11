@@ -94,6 +94,7 @@ class OrderCreateCommunityCheckoutFormatPortImplTest {
 		assertThat(outLine.get("price")).isEqualTo(1990);
 		assertThat(outLine.get("total_fee")).isEqualTo(3980);
 		assertThat(p.getOrderData().get("total_fee")).isEqualTo(3980L);
+		assertThat(p.getOrderData().get("totalItemNum")).isEqualTo(2);
 		assertThat(p.getOrderData().get("title")).isEqualTo("测试团购商品");
 	}
 }

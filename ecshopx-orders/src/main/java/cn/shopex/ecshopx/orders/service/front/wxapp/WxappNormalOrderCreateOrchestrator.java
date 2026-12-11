@@ -136,6 +136,7 @@ public class WxappNormalOrderCreateOrchestrator {
 		orderCreateDistributorCheckPort.check(state);
 		orderCreateFormatDataPort.format(state);
 		applyCommunityCheckoutFormatIfNeeded(state, expectedOrderType, false);
+		ensureCommunityCheckoutTotalItemNum(state, expectedOrderType);
 		applyEmployeePurchaseFormatIfNeeded(state, expectedOrderType, false);
 		applyCrossBorderIdentityAfterFormatForTempInfo(state);
 		if ("normal_groups".equals(expectedOrderType)) {
@@ -202,6 +203,43 @@ public class WxappNormalOrderCreateOrchestrator {
 			return;
 		}
 		orderCreateCommunityCheckoutFormatPort.applyCommunityCheckoutFormat(state, isCheck);
+	}
+
+	@SuppressWarnings("unchecked")
+	private static void ensureCommunityCheckoutTotalItemNum(
+			NormalOrderCreateState state, String expectedOrderType) {
+		if (!"normal_community".equals(expectedOrderType)) {
+			return;
+		}
+		Map<String, Object> od = state.getOrderData();
+		if (od == null || od.containsKey("totalItemNum")) {
+			return;
+		}
+		Object rawItems = od.get("items");
+		if (!(rawItems instanceof List<?> itemList) || itemList.isEmpty()) {
+			return;
+		}
+		int totalNum = 0;
+		for (Object o : itemList) {
+			if (!(o instanceof Map<?, ?> row)) {
+				continue;
+			}
+			Object numRaw = ((Map<String, Object>) row).get("num");
+			if (numRaw instanceof Number n) {
+				totalNum += n.intValue();
+			} else if (numRaw != null) {
+				try {
+					totalNum += Integer.parseInt(numRaw.toString().trim());
+				} catch (NumberFormatException ignored) {
+					totalNum += 1;
+				}
+			} else {
+				totalNum += 1;
+			}
+		}
+		if (totalNum > 0) {
+			od.put("totalItemNum", totalNum);
+		}
 	}
 
 	private void assertEmployeePurchasePrepaidQuotaAfterFreight(

@@ -108,6 +108,7 @@ public class OrderCreateCommunityCheckoutFormatPortImpl implements OrderCreateCo
 		}
 
 		long sumItemFee = 0L;
+		int totalItemNum = 0;
 		String firstItemName = "";
 		for (Object o : rawList) {
 			if (!(o instanceof Map<?, ?> rawMap)) {
@@ -123,6 +124,7 @@ public class OrderCreateCommunityCheckoutFormatPortImpl implements OrderCreateCo
 				continue;
 			}
 			int num = (int) Math.min(Math.max(1L, longVal(line.get("num"), 1L)), Integer.MAX_VALUE);
+			totalItemNum += num;
 			Integer store = snap.getStore();
 			if (store != null && num > store) {
 				throw new ResourceException("商品库存不足");
@@ -157,6 +159,9 @@ public class OrderCreateCommunityCheckoutFormatPortImpl implements OrderCreateCo
 		od.put("item_fee", String.valueOf(sumItemFee));
 		od.put("total_fee", sumItemFee);
 		od.put("market_fee", String.valueOf(sumItemFee));
+		if (totalItemNum > 0) {
+			od.put("totalItemNum", totalItemNum);
+		}
 		if (StringUtils.hasText(firstItemName)) {
 			String title = firstItemName;
 			if (rawList.size() > 1) {
