@@ -264,7 +264,10 @@ public class OrdersTradeFinishNormalOrderPaySuccessApplyService {
 		return "deposit";
 	}
 
-	/** TradeFinish 尾款推进：TAIL_PAY 固定；ADVANCE_PAY 仅本笔 {@code pay_fee} 为尾款节点现金应付（非定金重复对账）。 */
+	/**
+	 * TradeFinish 尾款推进：{@code TAIL_PAY} 固定；{@code ADVANCE_PAY} 须本笔 {@code pay_fee} 对齐尾款现金应付。
+	 * 定金/尾款现金等额时再用本笔 {@code trade_id} 与定金节点渠道单区分，避免重复对账误完结。
+	 */
 	boolean shouldApplyTailTradeFinish(
 			long companyId,
 			long orderId,
@@ -283,10 +286,18 @@ public class OrdersTradeFinishNormalOrderPaySuccessApplyService {
 		int payFee = intVal(tradeFinishPayload.get("pay_fee"));
 		int depositCash = presalePaymentStateService.cashPayableOf(companyId, orderId, "deposit");
 		int tailCash = presalePaymentStateService.cashPayableOf(companyId, orderId, "tail");
-		if (payFee > 0 && payFee == depositCash) {
+		if (payFee <= 0 || payFee != tailCash) {
 			return false;
 		}
-		return payFee > 0 && payFee == tailCash;
+		if (payFee == depositCash) {
+			String tradeId = trim(tradeFinishPayload.get("trade_id"));
+			String depositTradeId = presalePaymentStateService.depositChannelTradeId(companyId, orderId);
+			if (tradeId.isEmpty() || depositTradeId == null || depositTradeId.isEmpty()) {
+				return false;
+			}
+			return !tradeId.equals(depositTradeId);
+		}
+		return true;
 	}
 
 	/**

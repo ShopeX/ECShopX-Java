@@ -237,6 +237,22 @@ public class OrderPresalePaymentStateService {
 		return node == null ? 0 : cashPayable(node);
 	}
 
+	/** 定金节点已付时对应的渠道 {@code trade_id}；否则 {@code null}（等额尾款与定金用单号区分）。 */
+	public String depositChannelTradeId(long companyId, long orderId) {
+		OrderPresalePaymentNode node =
+				nodeMapper.selectOne(
+						new LambdaQueryWrapper<OrderPresalePaymentNode>()
+								.eq(OrderPresalePaymentNode::getCompanyId, companyId)
+								.eq(OrderPresalePaymentNode::getOrderId, orderId)
+								.eq(OrderPresalePaymentNode::getNodeType, "deposit")
+								.last("LIMIT 1"));
+		if (node == null || !"PAYED".equals(node.getPayStatus())) {
+			return null;
+		}
+		String tid = node.getTradeId();
+		return StringUtils.hasText(tid) ? tid.trim() : null;
+	}
+
 	/** 创建订单后完成无需现金支付的节点，不创建渠道支付单。 */
 	@Transactional(rollbackFor = Exception.class)
 	public void completeZeroCashNodeIfNeeded(long companyId, long orderId, String nodeType) {

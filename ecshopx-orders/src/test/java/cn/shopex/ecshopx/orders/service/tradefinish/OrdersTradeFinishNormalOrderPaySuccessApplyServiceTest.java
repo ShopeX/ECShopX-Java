@@ -297,6 +297,84 @@ class OrdersTradeFinishNormalOrderPaySuccessApplyServiceTest {
 	}
 
 	@Test
+	void markPayedIfNeeded_equalDepositAndTailCash_tailTradeCompletesOnAdvancePay() {
+		NormalOrders before = new NormalOrders();
+		before.setIsPresale(true);
+		before.setPayStatus("ADVANCE_PAY");
+		before.setOrderStatus("NOTPAY");
+		before.setPresaleSnapshot("{\"presale_type\":\"deposit\"}");
+		NormalOrders after = new NormalOrders();
+		after.setIsPresale(true);
+		after.setPayStatus("PAYED");
+		after.setOrderStatus("PAYED");
+		when(normalOrdersMapper.selectOne(any())).thenReturn(before, after);
+		when(presalePaymentStateService.cashPayableOf(eq(1L), eq(9001L), eq("deposit")))
+				.thenReturn(5000);
+		when(presalePaymentStateService.cashPayableOf(eq(1L), eq(9001L), eq("tail")))
+				.thenReturn(5000);
+		when(presalePaymentStateService.depositChannelTradeId(eq(1L), eq(9001L)))
+				.thenReturn("trade-deposit");
+
+		OrdersTradeFinishNormalOrderPaySuccessApplyService service =
+				new OrdersTradeFinishNormalOrderPaySuccessApplyService(
+						normalOrdersMapper,
+						normalOrdersItemsMapper,
+						orderAssociationsMapper,
+						mock(SupplierOrderMapper.class),
+						orderValiditySettingRedisReadService,
+						presalePaymentStateService,
+						mock(ThirdPartyTradeUpdateDispatchPublisher.class));
+
+		Map<String, Object> payload = new LinkedHashMap<>();
+		payload.put("trade_state", "SUCCESS");
+		payload.put("company_id", 1L);
+		payload.put("order_id", 9001L);
+		payload.put("trade_source_type", "normal_normal");
+		payload.put("trade_id", "trade-tail");
+		payload.put("pay_fee", 5000);
+
+		assertTrue(service.markPayedIfNeeded(payload).isPresent());
+		verify(presalePaymentStateService)
+				.completeTailAfterChannelSuccess(eq(1L), eq(9001L), eq("trade-tail"));
+	}
+
+	@Test
+	void markPayedIfNeeded_equalCash_depositTradeReplaySkipsTail() {
+		NormalOrders existing = new NormalOrders();
+		existing.setIsPresale(true);
+		existing.setPayStatus("ADVANCE_PAY");
+		existing.setPresaleSnapshot("{\"presale_type\":\"deposit\"}");
+		when(normalOrdersMapper.selectOne(any())).thenReturn(existing);
+		when(presalePaymentStateService.cashPayableOf(eq(1L), eq(9002L), eq("deposit")))
+				.thenReturn(5000);
+		when(presalePaymentStateService.cashPayableOf(eq(1L), eq(9002L), eq("tail")))
+				.thenReturn(5000);
+		when(presalePaymentStateService.depositChannelTradeId(eq(1L), eq(9002L)))
+				.thenReturn("trade-deposit");
+
+		OrdersTradeFinishNormalOrderPaySuccessApplyService service =
+				new OrdersTradeFinishNormalOrderPaySuccessApplyService(
+						normalOrdersMapper,
+						normalOrdersItemsMapper,
+						orderAssociationsMapper,
+						mock(SupplierOrderMapper.class),
+						orderValiditySettingRedisReadService,
+						presalePaymentStateService,
+						mock(ThirdPartyTradeUpdateDispatchPublisher.class));
+
+		Map<String, Object> payload = new LinkedHashMap<>();
+		payload.put("trade_state", "SUCCESS");
+		payload.put("company_id", 1L);
+		payload.put("order_id", 9002L);
+		payload.put("trade_source_type", "normal_normal");
+		payload.put("trade_id", "trade-deposit");
+		payload.put("pay_fee", 5000);
+
+		assertTrue(service.markPayedIfNeeded(payload).isEmpty());
+		verify(presalePaymentStateService, never()).completeTailAfterChannelSuccess(anyLong(), anyLong(), any());
+	}
+
+	@Test
 	void markPayedIfNeeded_presaleDepositTrade_completesDepositWithoutMarkingOrderPayed() {
 		NormalOrders existing = new NormalOrders();
 		existing.setIsPresale(true);
