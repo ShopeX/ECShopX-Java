@@ -187,7 +187,8 @@ public class FileStorageService {
 		String baseKey = buildUploadKey(fileType, companyId, group, basenameForKey);
 		String key = baseKey;
 		try {
-			driver.put(key, file.getBytes());
+			byte[] bytes = readAndSanitizeUploadBytes(fileType, file, false);
+			driver.put(key, bytes);
 		} catch (StorageException e) {
 			log.warn("上传失败", e);
 			throw new ResourceException("上传失败");
@@ -221,7 +222,8 @@ public class FileStorageService {
 		String basenameForKey = safeBasenameOrNull(espierUploadeBasenameForStorageKey(file));
 		String key = buildUploadKey(t, companyId, group, basenameForKey);
 		try {
-			driver.put(key, file.getBytes());
+			byte[] bytes = readAndSanitizeUploadBytes(t, file, true);
+			driver.put(key, bytes);
 		} catch (StorageException e) {
 			log.warn("上传失败", e);
 			throw new ResourceException("上传失败");
@@ -261,7 +263,8 @@ public class FileStorageService {
 			key = baseKey + (StringUtils.hasText(ext) ? "." + ext : "");
 		}
 		try {
-			driver.put(key, file.getBytes());
+			byte[] bytes = readAndSanitizeUploadBytes(fileType, file, true);
+			driver.put(key, bytes);
 		} catch (StorageException e) {
 			log.warn("上传失败", e);
 			throw new ResourceException("上传失败");
@@ -514,6 +517,18 @@ public class FileStorageService {
 			case THROW_RESOURCE -> throw new ResourceException(message);
 			case THROW_BAD_REQUEST -> throw new BadRequestException(message);
 		}
+	}
+
+	/**
+	 * ECX-11725：image 盘在 MIME 校验后做魔数 + ImageIO 重编码；videos 仍信任 multipart 字节（仅 MIME）。
+	 */
+	private byte[] readAndSanitizeUploadBytes(String fileType, MultipartFile file, boolean throwBadRequest)
+			throws java.io.IOException {
+		byte[] raw = file.getBytes();
+		if ("image".equals(fileType)) {
+			return EspierUploadImageContentGuard.requireDecodedAndReencodedImage(raw, throwBadRequest);
+		}
+		return raw;
 	}
 
 	private void assertEspierUploadeImageMultipart(String fileType, MultipartFile file, EspierUploadeImageViolationKind kind) {

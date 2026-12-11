@@ -182,19 +182,41 @@ class FileStorageServiceTest {
 		}
 
 		@Test
-		@DisplayName("uploadeImage 允许 0 字节 multipart，仍校验 MIME")
-		void testUploadeImageAllowsZeroBytes() throws IOException {
+		@DisplayName("uploadeImage 拒绝 0 字节 multipart（内容校验）")
+		void testUploadeImageRejectsZeroBytes() {
 			MockMultipartFile file = new MockMultipartFile(
 					"images", "empty.png", "image/png", new byte[0]);
-			Map<String, Object> result = service.uploadeImage("image", 1L, "item", file);
-			assertEquals("local", result.get("driver"));
-			@SuppressWarnings("unchecked")
-			Map<String, Object> token = (Map<String, Object>) result.get("token");
-			String key = (String) token.get("key");
-			assertNotNull(key);
-			Path written = tempDir.resolve(key);
-			assertTrue(Files.exists(written));
-			assertEquals(0, Files.size(written));
+			assertThrows(ResourceException.class, () -> service.uploadeImage("image", 1L, "item", file));
+		}
+
+		@Test
+		@DisplayName("uploadImportLocalRelativePath 拒绝 group 穿越与伪造内容")
+		void testUploadImportLocalRejectsTraversalAndForgedContent() throws IOException {
+			assertThrows(
+					BadRequestException.class,
+					() ->
+							service.uploadImportLocalRelativePath(
+									"image",
+									1L,
+									"../",
+									new MockMultipartFile("images", "a.png", "image/png", minimalPng())));
+
+			byte[] clean = minimalPng();
+			byte[] polluted = java.util.Arrays.copyOf(clean, clean.length + 12);
+			System.arraycopy("TRAILER-JUNK".getBytes(StandardCharsets.UTF_8), 0, polluted, clean.length, 12);
+			MockMultipartFile forged =
+					new MockMultipartFile("images", "a.png", "image/png", polluted);
+			String key = service.uploadImportLocalRelativePath("image", 1L, "safe", forged);
+			byte[] written = Files.readAllBytes(tempDir.resolve(key));
+			assertFalse(new String(written, StandardCharsets.ISO_8859_1).contains("TRAILER-JUNK"));
+		}
+
+		private static byte[] minimalPng() throws IOException {
+			java.awt.image.BufferedImage image =
+					new java.awt.image.BufferedImage(1, 1, java.awt.image.BufferedImage.TYPE_INT_RGB);
+			java.io.ByteArrayOutputStream baos = new java.io.ByteArrayOutputStream();
+			javax.imageio.ImageIO.write(image, "png", baos);
+			return baos.toByteArray();
 		}
 	}
 
