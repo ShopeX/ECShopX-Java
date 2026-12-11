@@ -20,6 +20,7 @@ import cn.shopex.ecshopx.common.exception.BadRequestException;
 import cn.shopex.ecshopx.common.exception.ResourceException;
 import cn.shopex.ecshopx.espier.domain.ExportLog;
 import cn.shopex.ecshopx.espier.mapper.ExportLogMapper;
+import cn.shopex.ecshopx.espier.storage.StorageDownloadHostAllowlist;
 import cn.shopex.ecshopx.espier.storage.StorageProperties;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import java.io.IOException;
@@ -94,10 +95,13 @@ public class ExportLogFileDownService {
 		String scheme = uri.getScheme();
 		String host = uri.getHost();
 		String csvData;
-		if (scheme != null
-				&& (scheme.equalsIgnoreCase("http") || scheme.equalsIgnoreCase("https"))
-				&& host != null
-				&& !host.isBlank()) {
+		if (scheme != null && host != null && !host.isBlank()
+				&& (scheme.equalsIgnoreCase("http") || scheme.equalsIgnoreCase("https"))) {
+			// ECX-11667：远程仅 HTTPS，且 host 必须属于当前 storage.driver 配置域名。
+			if (!scheme.equalsIgnoreCase("https")
+					|| !StorageDownloadHostAllowlist.allows(storageProperties, host)) {
+				throw new ResourceException("文件下载错误，请重新导出");
+			}
 			try {
 				byte[] bodyBytes = exportLogDownloadRestTemplate.getForObject(uri, byte[].class);
 				if (bodyBytes == null) {

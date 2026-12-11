@@ -33,11 +33,15 @@ import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.conditions.Wrapper;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import java.net.URI;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.io.TempDir;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.web.client.RestTemplate;
@@ -63,6 +67,8 @@ class ExportLogFileDownServiceScopeTest {
 	@BeforeEach
 	void setUp() {
 		storageProperties = new StorageProperties();
+		storageProperties.setDriver("oss");
+		storageProperties.getOss().getFile().setDomain("https://cdn.example.com");
 		service =
 				new ExportLogFileDownService(
 						exportLogMapper, storageProperties, exportLogDownloadRestTemplate);
@@ -81,14 +87,8 @@ class ExportLogFileDownServiceScopeTest {
 	}
 
 	@Test
-	void fileDown_allowsOwnCompanyOperator_andReadsHttpFile() {
-		ExportLog row = new ExportLog();
-		row.setLogId(42L);
-		row.setCompanyId(100L);
-		row.setOperatorId(7L);
-		row.setSupplierId(0L);
-		row.setExportType("order");
-		row.setFileUrl("https://cdn.example.com/exports/a.csv");
+	void fileDown_allowsOwnCompanyOperator_andReadsHttpsAllowlistedFile() {
+		ExportLog row = ownRow("https://cdn.example.com/exports/a.csv");
 		when(exportLogMapper.selectOne(any(Wrapper.class))).thenReturn(row);
 		when(exportLogDownloadRestTemplate.getForObject(any(URI.class), eq(byte[].class)))
 				.thenReturn("id,name\n1,a".getBytes());
@@ -98,5 +98,56 @@ class ExportLogFileDownServiceScopeTest {
 		assertThat(result.csvData()).isEqualTo("id,name\n1,a");
 		assertThat(result.fileName()).endsWith("order.csv");
 		verify(exportLogMapper, never()).selectById(anyLong());
+	}
+
+	@Test
+	void fileDown_rejectsHttpRemoteUrl() {
+		ExportLog row = ownRow("http://cdn.example.com/exports/a.csv");
+		when(exportLogMapper.selectOne(any(Wrapper.class))).thenReturn(row);
+
+		assertThatThrownBy(() -> service.fileDown("42", 100L, 7L, "admin"))
+				.isInstanceOf(ResourceException.class)
+				.hasMessage("文件下载错误，请重新导出");
+
+		verify(exportLogDownloadRestTemplate, never()).getForObject(any(URI.class), eq(byte[].class));
+	}
+
+	@Test
+	void fileDown_rejectsNonAllowlistedHttpsHost() {
+		ExportLog row = ownRow("https://evil.example.com/exports/a.csv");
+		when(exportLogMapper.selectOne(any(Wrapper.class))).thenReturn(row);
+
+		assertThatThrownBy(() -> service.fileDown("42", 100L, 7L, "admin"))
+				.isInstanceOf(ResourceException.class)
+				.hasMessage("文件下载错误，请重新导出");
+
+		verify(exportLogDownloadRestTemplate, never()).getForObject(any(URI.class), eq(byte[].class));
+	}
+
+	@Test
+	void fileDown_readsRelativePathFromLocalRoot(@TempDir Path tempDir) throws Exception {
+		Path csv = tempDir.resolve("export/csv/a.csv");
+		Files.createDirectories(csv.getParent());
+		Files.writeString(csv, "a,b\n1,2", StandardCharsets.UTF_8);
+		storageProperties.getLocal().setRoot(tempDir.toString());
+
+		ExportLog row = ownRow("export/csv/a.csv");
+		when(exportLogMapper.selectOne(any(Wrapper.class))).thenReturn(row);
+
+		ExportLogFileDownResult result = service.fileDown("42", 100L, 7L, "admin");
+
+		assertThat(result.csvData()).isEqualTo("a,b\n1,2");
+		verify(exportLogDownloadRestTemplate, never()).getForObject(any(URI.class), eq(byte[].class));
+	}
+
+	private static ExportLog ownRow(String fileUrl) {
+		ExportLog row = new ExportLog();
+		row.setLogId(42L);
+		row.setCompanyId(100L);
+		row.setOperatorId(7L);
+		row.setSupplierId(0L);
+		row.setExportType("order");
+		row.setFileUrl(fileUrl);
+		return row;
 	}
 }

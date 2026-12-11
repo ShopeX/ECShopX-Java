@@ -36,7 +36,7 @@ public class EspierExportLogListRowDoc {
 	@Schema(description = "导出文件名称（可空）", example = "items_20261201_1234.csv")
 	public String file_name;
 
-	@Schema(description = "导出文件下载路径（http(s) URL 或本地存储相对路径；可空）", example = "export/csv/items_20261201_1234.csv")
+	@Schema(description = "导出文件下载路径（HTTPS 存储 URL 或本地存储相对路径；可空）", example = "export/csv/items_20261201_1234.csv")
 	public String file_url;
 
 	@Schema(description = "导出类型（如 member 会员导出 / order 订单导出 / right 权益导出 / items 商品导出 / bspay_withdraw 等；可空）", example = "items")

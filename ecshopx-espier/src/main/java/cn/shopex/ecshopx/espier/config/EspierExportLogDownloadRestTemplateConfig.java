@@ -16,71 +16,25 @@
 
 package cn.shopex.ecshopx.espier.config;
 
-import java.io.IOException;
-import java.net.HttpURLConnection;
-import java.security.GeneralSecurityException;
-import java.security.SecureRandom;
-import java.security.cert.X509Certificate;
-import javax.net.ssl.HttpsURLConnection;
-import javax.net.ssl.SSLContext;
-import javax.net.ssl.TrustManager;
-import javax.net.ssl.X509TrustManager;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.web.client.RestTemplate;
 
+/**
+ * ECX-11667：导出文件下载使用 JVM 默认 TLS 校验（不再 trust-all）。
+ */
 @Configuration
 public class EspierExportLogDownloadRestTemplateConfig {
 
 	private static final int CONNECT_TIMEOUT_MS = 10_000;
 	private static final int READ_TIMEOUT_MS = 120_000;
 
-	private static final SSLContext TRUST_ALL_TLS;
-
-	static {
-		try {
-			SSLContext ctx = SSLContext.getInstance("TLS");
-			ctx.init(
-					null,
-					new TrustManager[] {
-						new X509TrustManager() {
-							@Override
-							public void checkClientTrusted(X509Certificate[] chain, String authType) {}
-
-							@Override
-							public void checkServerTrusted(X509Certificate[] chain, String authType) {}
-
-							@Override
-							public X509Certificate[] getAcceptedIssuers() {
-								return new X509Certificate[0];
-							}
-						}
-					},
-					new SecureRandom());
-			TRUST_ALL_TLS = ctx;
-		} catch (GeneralSecurityException e) {
-			throw new IllegalStateException(e);
-		}
-	}
-
 	@Bean("espierExportLogDownloadRestTemplate")
 	public RestTemplate espierExportLogDownloadRestTemplate() {
-		InsecureHttpsClientHttpRequestFactory factory = new InsecureHttpsClientHttpRequestFactory();
+		SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
 		factory.setConnectTimeout(CONNECT_TIMEOUT_MS);
 		factory.setReadTimeout(READ_TIMEOUT_MS);
 		return new RestTemplate(factory);
-	}
-
-	private static final class InsecureHttpsClientHttpRequestFactory extends SimpleClientHttpRequestFactory {
-
-		@Override
-		protected void prepareConnection(HttpURLConnection connection, String httpMethod) throws IOException {
-			super.prepareConnection(connection, httpMethod);
-			if (connection instanceof HttpsURLConnection https) {
-				https.setSSLSocketFactory(TRUST_ALL_TLS.getSocketFactory());
-				https.setHostnameVerifier((hostname, session) -> true);
-			}
-		}
 	}
 }

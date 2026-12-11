@@ -253,7 +253,7 @@ public class ExportLogController {
 							+ "file_url 缺失/非法/下载失败/本地读取失败 → 422「文件下载错误，请重新导出」。"
 							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 2 键 csv_data（完整文件 UTF-8 文本）+"
 							+ "file_name（yyyyMMddHHmmss + export_type + .csv）。"
-							+ "副作用：只读 DB + 远程 HTTP(S) 下载（trust-all TLS，连接 10s/读取 120s）或本地存储读文件；无写库；"
+							+ "副作用：只读 DB + 远程 HTTPS 下载（默认 TLS + 当前 storage.driver 域名白名单，连接 10s/读取 120s）或本地相对路径读文件；无写库；"
 							+ "大文件整体读入内存，超大载荷依赖节点堆与网关限制。"
 							+ "@Activated(espier.export.file.down) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。"
 							+ "operationId 用路径派生 espier.exportlog.file.down（与 /exportCsvData 的 @Activated alias 同名，避免全量 spec 重复）。",
