@@ -17,6 +17,7 @@
 package cn.shopex.ecshopx.orders.service.supplier;
 
 import cn.shopex.ecshopx.orders.service.admin.OrderAppAttachAdminBuilder;
+import cn.shopex.ecshopx.orders.service.presale.OrderPresaleListStatusSupport;
 import java.util.Map;
 import org.springframework.stereotype.Component;
 
@@ -34,6 +35,10 @@ public class SupplierOrderStatusMessageService {
 	}
 
 	private String resolveStatusMessage(Map<String, Object> order, Map<String, Object> dadaData) {
+		String presaleMsg = OrderPresaleListStatusSupport.tryResolvePaymentPhaseMessage(order);
+		if (presaleMsg != null) {
+			return presaleMsg;
+		}
 		String orderStatus = str(order.get("order_status"));
 		String receiptType = str(order.get("receipt_type"));
 		long companyId = longLoose(order.get("company_id"));

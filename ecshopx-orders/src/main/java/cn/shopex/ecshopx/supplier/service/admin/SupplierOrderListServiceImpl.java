@@ -28,6 +28,7 @@ import cn.shopex.ecshopx.orders.mapper.DistributionDistributorPeekMapper;
 import cn.shopex.ecshopx.orders.service.admin.SupplierOrderListItemsAssembler;
 import cn.shopex.ecshopx.orders.service.supplier.SupplierOrderListFilterBuilder;
 import cn.shopex.ecshopx.orders.service.supplier.SupplierOrderListFilterBuilder.BuiltSupplierOrderFilter;
+import cn.shopex.ecshopx.orders.service.supplier.SupplierOrderListPresaleEnricher;
 import cn.shopex.ecshopx.orders.service.supplier.SupplierOrderListRowMaps;
 import cn.shopex.ecshopx.orders.service.supplier.SupplierOrderStatusMessageService;
 import cn.shopex.ecshopx.supplier.domain.SupplierOrder;
@@ -54,6 +55,7 @@ public class SupplierOrderListServiceImpl implements SupplierOrderListService {
 	private final AdminOrderDetailDistributionSupportPort adminOrderDetailDistributionSupportPort;
 	private final SupplierOrderListItemsAssembler supplierOrderListItemsAssembler;
 	private final SupplierOrderStatusMessageService supplierOrderStatusMessageService;
+	private final SupplierOrderListPresaleEnricher supplierOrderListPresaleEnricher;
 	private final LangueProperties langueProperties;
 	private final CancelOrdersMapper cancelOrdersMapper;
 	private final TradeCancelSettingRedisService tradeCancelSettingRedisService;
@@ -65,6 +67,7 @@ public class SupplierOrderListServiceImpl implements SupplierOrderListService {
 			AdminOrderDetailDistributionSupportPort adminOrderDetailDistributionSupportPort,
 			SupplierOrderListItemsAssembler supplierOrderListItemsAssembler,
 			SupplierOrderStatusMessageService supplierOrderStatusMessageService,
+			SupplierOrderListPresaleEnricher supplierOrderListPresaleEnricher,
 			LangueProperties langueProperties,
 			CancelOrdersMapper cancelOrdersMapper,
 			TradeCancelSettingRedisService tradeCancelSettingRedisService) {
@@ -74,6 +77,7 @@ public class SupplierOrderListServiceImpl implements SupplierOrderListService {
 		this.adminOrderDetailDistributionSupportPort = adminOrderDetailDistributionSupportPort;
 		this.supplierOrderListItemsAssembler = supplierOrderListItemsAssembler;
 		this.supplierOrderStatusMessageService = supplierOrderStatusMessageService;
+		this.supplierOrderListPresaleEnricher = supplierOrderListPresaleEnricher;
 		this.langueProperties = langueProperties;
 		this.cancelOrdersMapper = cancelOrdersMapper;
 		this.tradeCancelSettingRedisService = tradeCancelSettingRedisService;
@@ -136,7 +140,6 @@ public class SupplierOrderListServiceImpl implements SupplierOrderListService {
 			Map<String, Object> row = SupplierOrderListRowMaps.toRow(entity);
 			row.putIfAbsent("prescription_status", 0);
 			row.putIfAbsent("diagnosis_data", null);
-			row.put("order_status_msg", supplierOrderStatusMessageService.getOrderStatusMsgForSupplier(row));
 			row.put("items", itemsByOrderId.getOrDefault(entity.getOrderId(), List.of()));
 			AdminOrderCanApplyCancelResolver.apply(row, cancelByOrder.get(entity.getOrderId()), repeatCancel);
 			Long did = entity.getDistributorId();
@@ -147,6 +150,10 @@ public class SupplierOrderListServiceImpl implements SupplierOrderListService {
 			}
 			row.put("distributor_name", distributorName);
 			list.add(row);
+		}
+		supplierOrderListPresaleEnricher.enrichRows(companyId, list);
+		for (Map<String, Object> row : list) {
+			row.put("order_status_msg", supplierOrderStatusMessageService.getOrderStatusMsgForSupplier(row));
 		}
 		putDatapassAndFilter(request, root, echoFilter);
 		return root;
