@@ -199,10 +199,14 @@ public class OrdersTradeFinishNormalOrderPaySuccessApplyService {
 					presalePaymentStateService.completeDeposit(companyId, orderId, tradeId);
 				}
 			}
-			case "ADVANCE_PAY", "TAIL_PAY" ->
-					presalePaymentStateService.completeTailAfterChannelSuccess(companyId, orderId, tradeId);
+			case "ADVANCE_PAY", "TAIL_PAY" -> {
+				presalePaymentStateService.completeTailAfterChannelSuccess(companyId, orderId, tradeId);
+				presalePaymentStateService.syncOrderPayedIfTailAlreadyPaid(companyId, orderId);
+			}
 			default -> {
-				return Optional.empty();
+				if (!presalePaymentStateService.syncOrderPayedIfTailAlreadyPaid(companyId, orderId)) {
+					return Optional.empty();
+				}
 			}
 		}
 
@@ -284,13 +288,20 @@ public class OrdersTradeFinishNormalOrderPaySuccessApplyService {
 							erp.get("order_class"));
 					thirdPartyTradeUpdateDispatchPublisher.publish(erp);
 				};
-		if (TransactionSynchronizationManager.isActualTransactionActive()) {
+		if (TransactionSynchronizationManager.isSynchronizationActive()
+				&& TransactionSynchronizationManager.isActualTransactionActive()) {
 			log.info(
-					"SaasErp TradeUpdate publish in-tx companyId={} orderId={} orderClass={}",
+					"SaasErp TradeUpdate defer afterCommit companyId={} orderId={} orderClass={}",
 					companyId,
 					orderId,
 					erp.get("order_class"));
-			publish.run();
+			TransactionSynchronizationManager.registerSynchronization(
+					new TransactionSynchronization() {
+						@Override
+						public void afterCommit() {
+							publish.run();
+						}
+					});
 			return;
 		}
 		log.info(

@@ -221,4 +221,53 @@ class OrderPresalePaymentStateServiceTest {
 		verify(orderMapper, times(2)).update(any(), any(LambdaUpdateWrapper.class));
 		verify(nodeMapper).update(any(), any(LambdaUpdateWrapper.class));
 	}
+
+	@Test
+	void completeTailAfterChannelSuccessSkipsWhenOrderCancelled() {
+		OrderPresalePaymentNode tail = node("tail", 4000, 0, 0, "NOTPAY");
+		NormalOrders order = new NormalOrders();
+		order.setCompanyId(COMPANY_ID);
+		order.setOrderId(ORDER_ID);
+		order.setPayStatus("TAIL_PAY");
+		order.setOrderStatus("CANCEL");
+		when(nodeMapper.selectOne(any())).thenReturn(tail);
+		when(orderMapper.selectOne(any())).thenReturn(order);
+
+		service.completeTailAfterChannelSuccess(COMPANY_ID, ORDER_ID, "tid-tail");
+
+		verify(nodeMapper, never()).update(any(), any(LambdaUpdateWrapper.class));
+		verify(orderMapper, never()).update(any(), any(LambdaUpdateWrapper.class));
+	}
+
+	@Test
+	void syncOrderPayedIfTailAlreadyPaidUpdatesHeaderWhenNodePayed() {
+		OrderPresalePaymentNode tail = node("tail", 4000, 0, 0, "PAYED");
+		NormalOrders order = new NormalOrders();
+		order.setCompanyId(COMPANY_ID);
+		order.setOrderId(ORDER_ID);
+		order.setOrderStatus("NOTPAY");
+		order.setPayStatus("TAIL_PAY");
+		when(nodeMapper.selectOne(any())).thenReturn(tail);
+		when(orderMapper.selectOne(any())).thenReturn(order);
+
+		assertThat(service.syncOrderPayedIfTailAlreadyPaid(COMPANY_ID, ORDER_ID)).isTrue();
+
+		verify(orderMapper).update(any(), any(LambdaUpdateWrapper.class));
+		verify(nodeMapper, never()).update(any(), any(LambdaUpdateWrapper.class));
+	}
+
+	@Test
+	void syncOrderPayedIfTailAlreadyPaidDoesNotReviveCancelledOrder() {
+		OrderPresalePaymentNode tail = node("tail", 4000, 0, 0, "PAYED");
+		NormalOrders order = new NormalOrders();
+		order.setCompanyId(COMPANY_ID);
+		order.setOrderId(ORDER_ID);
+		order.setOrderStatus("CANCEL");
+		order.setPayStatus("CLOSED");
+		when(orderMapper.selectOne(any())).thenReturn(order);
+
+		assertThat(service.syncOrderPayedIfTailAlreadyPaid(COMPANY_ID, ORDER_ID)).isFalse();
+
+		verify(orderMapper, never()).update(any(), any(LambdaUpdateWrapper.class));
+	}
 }

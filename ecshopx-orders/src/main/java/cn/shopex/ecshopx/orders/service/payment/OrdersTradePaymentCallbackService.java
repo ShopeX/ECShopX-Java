@@ -158,6 +158,11 @@ public class OrdersTradePaymentCallbackService {
 			if (order == null || !Boolean.TRUE.equals(order.getIsPresale())) {
 				return;
 			}
+			String orderStatus = order.getOrderStatus() == null ? "" : order.getOrderStatus().trim();
+			String orderPayStatus = order.getPayStatus() == null ? "" : order.getPayStatus().trim();
+			if ("CANCEL".equals(orderStatus) || "CLOSED".equals(orderPayStatus)) {
+				return;
+			}
 			long companyId = order.getCompanyId() == null ? 0L : order.getCompanyId();
 			String tradeId = trade.getTradeId() == null ? null : trade.getTradeId().trim();
 			switch (order.getPayStatus() == null ? "" : order.getPayStatus()) {

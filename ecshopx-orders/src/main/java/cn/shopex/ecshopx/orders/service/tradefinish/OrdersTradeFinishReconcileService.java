@@ -22,6 +22,7 @@ import cn.shopex.ecshopx.orders.domain.NormalOrders;
 import cn.shopex.ecshopx.orders.domain.Trade;
 import cn.shopex.ecshopx.orders.mapper.NormalOrdersMapper;
 import cn.shopex.ecshopx.orders.mapper.TradeMapper;
+import cn.shopex.ecshopx.orders.service.presale.OrderPresaleWxPayExpireSupport;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -167,6 +168,11 @@ public class OrdersTradeFinishReconcileService {
 	boolean isNotPayTimedOut(NormalOrders order, long nowEpochSec) {
 		if (!"NOTPAY".equals(trim(order.getOrderStatus()))) {
 			return false;
+		}
+		// 尾款阶段主单仍 NOTPAY，但 auto_cancel_time 仍是创单「未付定金」截止；对账须用尾款截止
+		if (OrderPresaleWxPayExpireSupport.isDepositPresaleAwaitingTail(order)) {
+			long tailEnd = OrderPresaleWxPayExpireSupport.tailPayDeadlineEpoch(order);
+			return tailEnd > 0 && nowEpochSec > tailEnd;
 		}
 		int autoCancel = intVal(order.getAutoCancelTime());
 		return autoCancel > 0 && autoCancel <= nowEpochSec;

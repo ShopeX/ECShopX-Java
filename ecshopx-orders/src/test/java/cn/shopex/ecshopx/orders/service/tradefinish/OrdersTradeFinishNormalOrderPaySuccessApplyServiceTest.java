@@ -249,6 +249,8 @@ class OrdersTradeFinishNormalOrderPaySuccessApplyServiceTest {
 		assertTrue(service.markPayedIfNeeded(payload).isPresent());
 		verify(presalePaymentStateService)
 				.completeTailAfterChannelSuccess(eq(1L), eq(5457692000063850L), eq("97855457710000083850"));
+		verify(presalePaymentStateService)
+				.syncOrderPayedIfTailAlreadyPaid(eq(1L), eq(5457692000063850L));
 		verify(orderAssociationsMapper).update(any(), any());
 	}
 

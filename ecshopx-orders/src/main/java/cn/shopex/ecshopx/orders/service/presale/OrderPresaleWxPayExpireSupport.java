@@ -48,6 +48,16 @@ public final class OrderPresaleWxPayExpireSupport {
 		return String.valueOf(expire);
 	}
 
+	/** 定金预售已付定金、待付尾款（主单常仍为 NOTPAY）。 */
+	public static boolean isDepositPresaleAwaitingTail(NormalOrders order) {
+		return isDepositPresaleTailPayment(order);
+	}
+
+	/** 尾款关单截止秒；无则 0。 */
+	public static long tailPayDeadlineEpoch(NormalOrders order) {
+		return tailEndEpoch(order);
+	}
+
 	private static boolean isDepositPresaleTailPayment(NormalOrders order) {
 		if (!"deposit".equals(presaleType(order))) {
 			return false;

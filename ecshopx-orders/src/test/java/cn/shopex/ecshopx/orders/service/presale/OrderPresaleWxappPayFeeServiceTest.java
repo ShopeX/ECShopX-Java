@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -57,7 +58,7 @@ class OrderPresaleWxappPayFeeServiceTest {
 	void tailPaymentEntersTailWindowWhenAdvancePay() {
 		OrderPresalePaymentNode tail = node("tail", 4000, 0, 0, "NOTPAY");
 		when(nodeMapper.selectOne(any())).thenReturn(tail);
-		when(tailTimeoutService.inTailWindow(SNAPSHOT, anyInt())).thenReturn(true);
+		when(tailTimeoutService.inTailWindow(eq(SNAPSHOT), anyInt())).thenReturn(true);
 		when(paymentStateService.cashPayable(tail)).thenReturn(4000);
 
 		NormalOrders order = presaleOrder("ADVANCE_PAY");
@@ -66,8 +67,17 @@ class OrderPresaleWxappPayFeeServiceTest {
 	}
 
 	@Test
+	void requirePayFeeRejectedWhenOrderCancelled() {
+		NormalOrders order = presaleOrder("TAIL_PAY");
+		order.setOrderStatus("CANCEL");
+		assertThatThrownBy(() -> service.requirePayFeeFen(COMPANY_ID, order))
+				.isInstanceOf(BadRequestException.class)
+				.hasMessageContaining("取消");
+	}
+
+	@Test
 	void tailPaymentRejectedOutsideWindow() {
-		when(tailTimeoutService.inTailWindow(SNAPSHOT, anyInt())).thenReturn(false);
+		when(tailTimeoutService.inTailWindow(eq(SNAPSHOT), anyInt())).thenReturn(false);
 
 		NormalOrders order = presaleOrder("TAIL_PAY");
 		assertThatThrownBy(() -> service.requirePayFeeFen(COMPANY_ID, order))
@@ -77,7 +87,7 @@ class OrderPresaleWxappPayFeeServiceTest {
 
 	@Test
 	void peekPayFeeEmptyWhenAdvancePayOutsideTailWindow() {
-		when(tailTimeoutService.inTailWindow(SNAPSHOT, anyInt())).thenReturn(false);
+		when(tailTimeoutService.inTailWindow(eq(SNAPSHOT), anyInt())).thenReturn(false);
 
 		NormalOrders order = presaleOrder("ADVANCE_PAY");
 		assertThat(service.peekPayFeeFen(COMPANY_ID, order)).isEmpty();
@@ -87,7 +97,7 @@ class OrderPresaleWxappPayFeeServiceTest {
 	void peekPayFeeReturnsTailCashWhenInTailWindow() {
 		OrderPresalePaymentNode tail = node("tail", 4000, 0, 0, "NOTPAY");
 		when(nodeMapper.selectOne(any())).thenReturn(tail);
-		when(tailTimeoutService.inTailWindow(SNAPSHOT, anyInt())).thenReturn(true);
+		when(tailTimeoutService.inTailWindow(eq(SNAPSHOT), anyInt())).thenReturn(true);
 		when(paymentStateService.cashPayable(tail)).thenReturn(4000);
 
 		NormalOrders order = presaleOrder("ADVANCE_PAY");

@@ -46,6 +46,7 @@ public class OrderPresaleWxappPayFeeService {
 		if (order == null || !OrderPresaleSnapshotSupport.isPresaleFlag(order.getIsPresale())) {
 			throw new BadRequestException("当前订单不需要支付");
 		}
+		assertOrderOpenForPayment(order);
 		OrderPresalePaymentNode node = openPayableNode(companyId, order, true);
 		if (node == null) {
 			throw new BadRequestException("当前订单不需要支付");
@@ -79,6 +80,17 @@ public class OrderPresaleWxappPayFeeService {
 			return null;
 		}
 		return node;
+	}
+
+	private static void assertOrderOpenForPayment(NormalOrders order) {
+		String orderStatus = order.getOrderStatus() == null ? "" : order.getOrderStatus().trim();
+		if ("CANCEL".equals(orderStatus)) {
+			throw new BadRequestException("订单已取消");
+		}
+		String payStatus = order.getPayStatus() == null ? "" : order.getPayStatus().trim();
+		if ("CLOSED".equals(payStatus)) {
+			throw new BadRequestException("订单已关闭");
+		}
 	}
 
 	private void assertTailPaymentAllowed(long companyId, NormalOrders order) {

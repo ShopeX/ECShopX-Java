@@ -134,7 +134,18 @@ public class OrderPresalePaymentStateService {
 								.eq(OrderPresalePaymentNode::getOrderId, orderId)
 								.eq(OrderPresalePaymentNode::getNodeType, "tail")
 								.last("LIMIT 1"));
-		if (tail == null || !"NOTPAY".equals(tail.getPayStatus())) {
+		if (tail == null) {
+			return;
+		}
+		String tailPayStatus = tail.getPayStatus() == null ? "" : tail.getPayStatus().trim();
+		if ("CLOSED".equals(tailPayStatus)) {
+			return;
+		}
+		if ("PAYED".equals(tailPayStatus)) {
+			syncOrderPayedIfTailAlreadyPaid(companyId, orderId);
+			return;
+		}
+		if (!"NOTPAY".equals(tailPayStatus)) {
 			return;
 		}
 		NormalOrders order =
@@ -146,13 +157,56 @@ public class OrderPresalePaymentStateService {
 		if (order == null) {
 			return;
 		}
+		if ("CANCEL".equals(trimOrderStatus(order.getOrderStatus()))) {
+			return;
+		}
 		String payStatus = order.getPayStatus() == null ? "" : order.getPayStatus().trim();
+		if ("CLOSED".equals(payStatus)) {
+			return;
+		}
 		if ("ADVANCE_PAY".equals(payStatus)) {
 			enterTailWindow(companyId, orderId);
 		} else if (!"TAIL_PAY".equals(payStatus)) {
 			return;
 		}
 		completeTail(companyId, orderId, tradeId);
+	}
+
+	/**
+	 * 尾款节点已 PAYED、主单仍非 PAYED 时补齐主单（半更新恢复）。已取消单不救活，由 TradeFinish 异常退款处理。
+	 *
+	 * @return 主单已为或已同步为 PAYED
+	 */
+	@Transactional(rollbackFor = Exception.class)
+	public boolean syncOrderPayedIfTailAlreadyPaid(long companyId, long orderId) {
+		NormalOrders order =
+				orderMapper.selectOne(
+						new LambdaQueryWrapper<NormalOrders>()
+								.eq(NormalOrders::getCompanyId, companyId)
+								.eq(NormalOrders::getOrderId, orderId)
+								.last("LIMIT 1"));
+		if (order == null) {
+			return false;
+		}
+		if ("CANCEL".equals(trimOrderStatus(order.getOrderStatus()))) {
+			return false;
+		}
+		String payStatus = order.getPayStatus() == null ? "" : order.getPayStatus().trim();
+		if ("PAYED".equals(payStatus)) {
+			return true;
+		}
+		OrderPresalePaymentNode tail =
+				nodeMapper.selectOne(
+						new LambdaQueryWrapper<OrderPresalePaymentNode>()
+								.eq(OrderPresalePaymentNode::getCompanyId, companyId)
+								.eq(OrderPresalePaymentNode::getOrderId, orderId)
+								.eq(OrderPresalePaymentNode::getNodeType, "tail")
+								.last("LIMIT 1"));
+		if (tail == null || !"PAYED".equals(trimOrderStatus(tail.getPayStatus()))) {
+			return false;
+		}
+		updateOrderPayStatus(orderId, "PAYED");
+		return true;
 	}
 
 	/** 进入尾款支付窗口：ADVANCE_PAY → TAIL_PAY（幂等，其他状态不动）。 */
@@ -279,6 +333,10 @@ public class OrderPresalePaymentStateService {
 		if (port != null) {
 			port.consume(companyId, orderId);
 		}
+	}
+
+	private static String trimOrderStatus(String status) {
+		return status == null ? "" : status.trim();
 	}
 
 	private OrderPresalePaymentNode requireNode(long companyId, long orderId, String nodeType) {

@@ -81,6 +81,24 @@ class OrdersTradeFinishReconcileServiceTest {
 	}
 
 	@Test
+	@DisplayName("预售尾款期：定金 auto_cancel 已过仍应按尾款窗判断为 payable")
+	void presaleTailPayIgnoresDepositAutoCancelForReconcile() {
+		long now = System.currentTimeMillis() / 1000;
+		NormalOrders order = order("NOTPAY", String.valueOf(now - 3600));
+		order.setIsPresale(true);
+		order.setPayStatus("TAIL_PAY");
+		order.setPresaleSnapshot(
+				"{\"presale_type\":\"deposit\",\"tail_start\":"
+						+ (now - 100)
+						+ ",\"tail_end\":"
+						+ (now + 86_400)
+						+ "}");
+		assertThat(service().isNotPayTimedOut(order, now)).isFalse();
+		assertThat(service().resolveReconcileBranch(order, TRADE_ID, now))
+				.isEqualTo(OrdersTradeFinishReconcileService.BRANCH_PAYABLE);
+	}
+
+	@Test
 	@DisplayName("§7.3 超时 NOTPAY → PAY_AFTER_CANCEL 分支")
 	void notPayTimedOutCreatesPayAfterCancelBranch() {
 		long now = System.currentTimeMillis() / 1000;
