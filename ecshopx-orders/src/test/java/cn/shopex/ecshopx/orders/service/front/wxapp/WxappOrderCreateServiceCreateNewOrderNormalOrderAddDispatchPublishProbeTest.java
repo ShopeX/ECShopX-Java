@@ -17,6 +17,7 @@ import cn.shopex.ecshopx.common.distribution.DistributorGetInfoSimpleByDistribut
 import cn.shopex.ecshopx.common.distribution.DistributorWhiteListCheckUserValidPort;
 import cn.shopex.ecshopx.common.order.normal.OrderCheckoutCartPort;
 import cn.shopex.ecshopx.common.order.normal.OrderCheckoutEmployeePurchaseCartPort;
+import cn.shopex.ecshopx.common.order.normal.OrderCreateCommunityCheckoutFormatPort;
 import cn.shopex.ecshopx.common.order.normal.OrderCreateEmployeePurchaseFormatPort;
 import cn.shopex.ecshopx.common.order.normal.OrderCreateDistributorCheckPort;
 import cn.shopex.ecshopx.common.order.normal.OrderCreateFormatDataPort;
@@ -118,6 +119,9 @@ class WxappOrderCreateServiceCreateNewOrderNormalOrderAddDispatchPublishProbeTes
 	private OrderCreateEmployeePurchaseFormatPort orderCreateEmployeePurchaseFormatPort;
 
 	@Mock
+	private OrderCreateCommunityCheckoutFormatPort orderCreateCommunityCheckoutFormatPort;
+
+	@Mock
 	private OrderCreateItemCheckPort orderCreateItemCheckPort;
 
 	@Mock
@@ -165,6 +169,7 @@ class WxappOrderCreateServiceCreateNewOrderNormalOrderAddDispatchPublishProbeTes
 						orderCheckoutCartPort,
 						orderCheckoutEmployeePurchaseCartPort,
 						orderCreateEmployeePurchaseFormatPort,
+						orderCreateCommunityCheckoutFormatPort,
 						orderCreateItemCheckPort,
 						orderCreateDistributorCheckPort,
 						orderCreateFormatDataPort,
@@ -173,10 +178,7 @@ class WxappOrderCreateServiceCreateNewOrderNormalOrderAddDispatchPublishProbeTes
 						wxappNormalOrderCreateTransactionalRunner,
 						normalOrderAddDispatchPublisher,
 						mock(cn.shopex.ecshopx.supplier.service.SupplierOrderSplitOnNormalOrderAddService.class),
-						mock(cn.shopex.ecshopx.common.goods.GoodsRecommendCheckoutMergePort.class),
-						mock(cn.shopex.ecshopx.common.order.normal.OrderCreatePresaleCartPort.class),
-						mock(cn.shopex.ecshopx.orders.service.normal.create.OrderPresaleCheckoutPreviewEnrichmentService.class),
-						mock(cn.shopex.ecshopx.orders.service.normal.create.NormalOrderPointDeductFormatter.class));
+						mock(cn.shopex.ecshopx.common.goods.GoodsRecommendCheckoutMergePort.class));
 		WxappPhysicalNormalOrderCreateSupport wxappPhysicalNormalOrderCreateSupport =
 				new WxappPhysicalNormalOrderCreateSupport(wxappNormalOrderCreateOrchestrator);
 		WxappNormalOrderCreateStrategy wxappNormalOrderCreateStrategy =
@@ -198,8 +200,7 @@ class WxappOrderCreateServiceCreateNewOrderNormalOrderAddDispatchPublishProbeTes
 						distributorWhiteListCheckUserValidPort,
 						objectMapper,
 						sendPayOrdersRemindJobDispatchPublisher,
-						orderProcessLogPublishPort,
-						mock(WxappOrderNewCreateResponsePayFieldsEnricher.class));
+						orderProcessLogPublishPort);
 	}
 
 	@Test

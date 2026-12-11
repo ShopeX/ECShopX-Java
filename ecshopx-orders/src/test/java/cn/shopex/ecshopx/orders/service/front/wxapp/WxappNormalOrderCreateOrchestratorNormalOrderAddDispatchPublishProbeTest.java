@@ -15,6 +15,7 @@ import cn.shopex.ecshopx.common.goods.GoodsRecommendCheckoutMergePort;
 import cn.shopex.ecshopx.common.order.normal.OrderCheckoutCartPort;
 import cn.shopex.ecshopx.common.order.normal.OrderCheckoutEmployeePurchaseCartPort;
 import cn.shopex.ecshopx.common.order.normal.OrderCreateDistributorCheckPort;
+import cn.shopex.ecshopx.common.order.normal.OrderCreateCommunityCheckoutFormatPort;
 import cn.shopex.ecshopx.common.order.normal.OrderCreateEmployeePurchaseFormatPort;
 import cn.shopex.ecshopx.common.order.normal.OrderCreateFormatDataPort;
 import cn.shopex.ecshopx.common.order.normal.OrderCreateGroupsNormalCheckoutPort;
@@ -59,6 +60,9 @@ class WxappNormalOrderCreateOrchestratorNormalOrderAddDispatchPublishProbeTest {
 
 	@Mock
 	private OrderCreateEmployeePurchaseFormatPort orderCreateEmployeePurchaseFormatPort;
+
+	@Mock
+	private OrderCreateCommunityCheckoutFormatPort orderCreateCommunityCheckoutFormatPort;
 
 	@Mock
 	private OrderCreateItemCheckPort orderCreateItemCheckPort;
@@ -114,6 +118,7 @@ class WxappNormalOrderCreateOrchestratorNormalOrderAddDispatchPublishProbeTest {
 						orderCheckoutCartPort,
 						orderCheckoutEmployeePurchaseCartPort,
 						orderCreateEmployeePurchaseFormatPort,
+						orderCreateCommunityCheckoutFormatPort,
 						orderCreateItemCheckPort,
 						orderCreateDistributorCheckPort,
 						orderCreateFormatDataPort,
@@ -122,13 +127,7 @@ class WxappNormalOrderCreateOrchestratorNormalOrderAddDispatchPublishProbeTest {
 						wxappNormalOrderCreateTransactionalRunner,
 						publisher,
 						mock(cn.shopex.ecshopx.supplier.service.SupplierOrderSplitOnNormalOrderAddService.class),
-						goodsRecommendCheckoutMergePort,
-						org.mockito.Mockito.mock(cn.shopex.ecshopx.common.order.normal.OrderCreatePresaleCartPort.class),
-						org.mockito.Mockito.mock(
-								cn.shopex.ecshopx.orders.service.normal.create
-										.OrderPresaleCheckoutPreviewEnrichmentService.class),
-						org.mockito.Mockito.mock(
-								cn.shopex.ecshopx.orders.service.normal.create.NormalOrderPointDeductFormatter.class));
+						goodsRecommendCheckoutMergePort);
 	}
 
 	@Test
