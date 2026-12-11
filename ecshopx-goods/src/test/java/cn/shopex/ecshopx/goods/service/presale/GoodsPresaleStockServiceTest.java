@@ -10,6 +10,7 @@ import cn.shopex.ecshopx.common.exception.ResourceException;
 import cn.shopex.ecshopx.goods.domain.Items;
 import cn.shopex.ecshopx.goods.repository.ItemsRepository;
 import cn.shopex.ecshopx.supplier.domain.SupplierItems;
+import cn.shopex.ecshopx.supplier.repository.SupplierItemsAttrListRepository;
 import cn.shopex.ecshopx.supplier.repository.SupplierItemsRepository;
 import java.util.HashMap;
 import java.util.List;
@@ -29,13 +30,15 @@ class GoodsPresaleStockServiceTest {
 
 	@Mock ItemsRepository itemsRepository;
 	@Mock SupplierItemsRepository supplierItemsRepository;
+	@Mock SupplierItemsAttrListRepository supplierItemsAttrListRepository;
 	@Mock GoodsPresaleSupplierEndTargetResolver supplierEndTargetResolver;
 
 	GoodsPresaleStockService service;
 
 	@BeforeEach
 	void setUp() {
-		service = new GoodsPresaleStockService(itemsRepository, supplierItemsRepository, supplierEndTargetResolver);
+		service = new GoodsPresaleStockService(
+				itemsRepository, supplierItemsRepository, supplierItemsAttrListRepository, supplierEndTargetResolver);
 	}
 
 	/** F-205 AC-003：负数、超上限、缺失值都拒绝。 */
@@ -102,6 +105,9 @@ class GoodsPresaleStockServiceTest {
 		SupplierItems b = new SupplierItems();
 		b.setItemId(500L);
 		when(supplierItemsRepository.listByCompanyIdAndGoodsId(COMPANY_ID, GOODS_ID)).thenReturn(List.of(a, b));
+		when(supplierItemsAttrListRepository.listByCompanyItemIdsAndAttributeType(
+						eq(COMPANY_ID), eq(List.of(499L, 500L)), eq("item_spec")))
+				.thenReturn(List.of());
 		when(itemsRepository.listByCompanyIdAndSupplierItemIds(eq(COMPANY_ID), eq(List.of(499L))))
 				.thenReturn(List.of());
 
@@ -117,6 +123,48 @@ class GoodsPresaleStockServiceTest {
 		assertThat(n).isEqualTo(2);
 		verify(supplierItemsRepository).updatePresaleStockByCompanyAndItem(COMPANY_ID, 499L, 1);
 		verify(supplierItemsRepository).updatePresaleStockByCompanyAndItem(COMPANY_ID, 500L, 2);
+	}
+
+	/** 供应商新建多规格：报文仅有 sku_id、无 item_id 时仍能落 presale_stock（与创建顺序一致）。 */
+	@Test
+	void saveStocksFromGoodsSave_supplierCreateMultiSpecWithoutItemId() {
+		SupplierItems sku = new SupplierItems();
+		sku.setItemId(901L);
+		when(supplierItemsRepository.listByCompanyIdAndGoodsId(COMPANY_ID, GOODS_ID)).thenReturn(List.of(sku));
+		when(supplierItemsAttrListRepository.listByCompanyItemIdsAndAttributeType(
+						eq(COMPANY_ID), eq(List.of(901L)), eq("item_spec")))
+				.thenReturn(List.of());
+		when(itemsRepository.listByCompanyIdAndSupplierItemIds(eq(COMPANY_ID), eq(List.of(901L))))
+				.thenReturn(List.of());
+
+		Map<String, Object> presale = Map.of("enabled", true);
+		String specItemsJson =
+				"[{\"sku_id\":\"1591_1611\",\"presale_stock\":10,"
+						+ "\"item_spec\":[{\"spec_id\":988,\"spec_value_id\":1591},{\"spec_id\":994,\"spec_value_id\":1611}]}]";
+		Map<String, Object> merged = Map.of("spec_items", specItemsJson, "operator_type", "supplier");
+
+		int n = service.saveStocksFromGoodsSave(COMPANY_ID, GOODS_ID, presale, merged);
+
+		assertThat(n).isEqualTo(1);
+		verify(supplierItemsRepository).updatePresaleStockByCompanyAndItem(COMPANY_ID, 901L, 10);
+	}
+
+	/** 供应商新建单规格：无 item_id 时回落到 goods 下唯一 SKU。 */
+	@Test
+	void saveStocksFromGoodsSave_supplierCreateSingleSpecWithoutItemId() {
+		SupplierItems sku = new SupplierItems();
+		sku.setItemId(902L);
+		when(supplierItemsRepository.listByCompanyIdAndGoodsId(COMPANY_ID, GOODS_ID)).thenReturn(List.of(sku));
+		when(itemsRepository.listByCompanyIdAndSupplierItemIds(eq(COMPANY_ID), eq(List.of(902L))))
+				.thenReturn(List.of());
+
+		Map<String, Object> presale = Map.of("enabled", true, "presale_stock", 7);
+		Map<String, Object> merged = Map.of("operator_type", "supplier");
+
+		int n = service.saveStocksFromGoodsSave(COMPANY_ID, GOODS_ID, presale, merged);
+
+		assertThat(n).isEqualTo(1);
+		verify(supplierItemsRepository).updatePresaleStockByCompanyAndItem(COMPANY_ID, 902L, 7);
 	}
 
 	/** 商品保存：spec_items 为 JSON 字符串时仍能读出 presale_stock 并落库。 */

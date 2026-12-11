@@ -18,13 +18,20 @@ package cn.shopex.ecshopx.goods.service.presale;
 
 import cn.shopex.ecshopx.common.exception.ResourceException;
 import cn.shopex.ecshopx.goods.repository.ItemsRepository;
+import cn.shopex.ecshopx.supplier.domain.SupplierItems;
+import cn.shopex.ecshopx.supplier.domain.SupplierItemsAttr;
+import cn.shopex.ecshopx.supplier.repository.SupplierItemsAttrListRepository;
 import cn.shopex.ecshopx.supplier.repository.SupplierItemsRepository;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Collectors;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
@@ -47,14 +54,17 @@ public class GoodsPresaleStockService {
 
 	private final ItemsRepository itemsRepository;
 	private final SupplierItemsRepository supplierItemsRepository;
+	private final SupplierItemsAttrListRepository supplierItemsAttrListRepository;
 	private final GoodsPresaleSupplierEndTargetResolver supplierEndTargetResolver;
 
 	public GoodsPresaleStockService(
 			ItemsRepository itemsRepository,
 			SupplierItemsRepository supplierItemsRepository,
+			SupplierItemsAttrListRepository supplierItemsAttrListRepository,
 			GoodsPresaleSupplierEndTargetResolver supplierEndTargetResolver) {
 		this.itemsRepository = itemsRepository;
 		this.supplierItemsRepository = supplierItemsRepository;
+		this.supplierItemsAttrListRepository = supplierItemsAttrListRepository;
 		this.supplierEndTargetResolver = supplierEndTargetResolver;
 	}
 
@@ -118,13 +128,15 @@ public class GoodsPresaleStockService {
 			List<Map<String, Object>> specItems,
 			Map<?, ?> presale,
 			Map<?, ?> merged) {
-		Map<Long, Integer> stockBySupplierItemId = collectSupplierStocks(specItems, presale, merged);
+		List<SupplierItems> supplierSkus = supplierItemsRepository.listByCompanyIdAndGoodsId(companyId, goodsId);
+		Map<Long, Integer> stockBySupplierItemId =
+				collectSupplierStocks(specItems, presale, merged, companyId, supplierSkus);
 		if (stockBySupplierItemId.isEmpty()) {
 			return 0;
 		}
 		validateStockRange(stockBySupplierItemId);
-		List<Long> allSupplierSkuIds = supplierItemsRepository.listByCompanyIdAndGoodsId(companyId, goodsId).stream()
-				.map(s -> s.getItemId())
+		List<Long> allSupplierSkuIds = supplierSkus.stream()
+				.map(SupplierItems::getItemId)
 				.filter(id -> id != null && id > 0)
 				.toList();
 		if (!allSupplierSkuIds.isEmpty()
@@ -148,15 +160,35 @@ public class GoodsPresaleStockService {
 	}
 
 	private Map<Long, Integer> collectSupplierStocks(
-			List<Map<String, Object>> specItems, Map<?, ?> presale, Map<?, ?> merged) {
+			List<Map<String, Object>> specItems,
+			Map<?, ?> presale,
+			Map<?, ?> merged,
+			long companyId,
+			List<SupplierItems> supplierSkus) {
+		List<SupplierItems> orderedSkus = supplierSkus == null
+				? List.of()
+				: supplierSkus.stream()
+						.filter(s -> s.getItemId() != null && s.getItemId() > 0)
+						.sorted(Comparator.comparing(SupplierItems::getItemId))
+						.toList();
+		Map<String, Long> itemBnToId = new LinkedHashMap<>();
+		for (SupplierItems sku : orderedSkus) {
+			if (StringUtils.hasText(sku.getItemBn())) {
+				itemBnToId.put(sku.getItemBn().trim(), sku.getItemId());
+			}
+		}
+		Map<String, Long> signatureToItemId = buildSupplierSpecSignatureIndex(companyId, orderedSkus);
+
 		Map<Long, Integer> stockBySupplierItemId = new LinkedHashMap<>();
 		if (!specItems.isEmpty()) {
-			for (Map<String, Object> row : specItems) {
+			for (int i = 0; i < specItems.size(); i++) {
+				Map<String, Object> row = specItems.get(i);
 				Object stockRaw = row.get("presale_stock");
 				if (stockRaw == null) {
 					continue;
 				}
-				long supplierItemId = supplierItemIdFromRow(row);
+				long supplierItemId =
+						resolveSupplierSkuItemId(row, orderedSkus, itemBnToId, signatureToItemId, i);
 				if (supplierItemId > 0) {
 					stockBySupplierItemId.put(supplierItemId, toInt(stockRaw));
 				}
@@ -166,11 +198,154 @@ public class GoodsPresaleStockService {
 		Object stockRaw = presale.get("presale_stock") != null ? presale.get("presale_stock") : merged.get("presale_stock");
 		if (stockRaw != null) {
 			long supplierItemId = toLong(merged.get("item_id"));
+			if (supplierItemId <= 0 && orderedSkus.size() == 1) {
+				supplierItemId = orderedSkus.get(0).getItemId();
+			}
 			if (supplierItemId > 0) {
 				stockBySupplierItemId.put(supplierItemId, toInt(stockRaw));
 			}
 		}
 		return stockBySupplierItemId;
+	}
+
+	private Map<String, Long> buildSupplierSpecSignatureIndex(long companyId, List<SupplierItems> orderedSkus) {
+		if (orderedSkus.isEmpty()) {
+			return Map.of();
+		}
+		List<Long> itemIds =
+				orderedSkus.stream().map(SupplierItems::getItemId).filter(id -> id != null && id > 0).toList();
+		if (itemIds.isEmpty()) {
+			return Map.of();
+		}
+		List<SupplierItemsAttr> attrs =
+				supplierItemsAttrListRepository.listByCompanyItemIdsAndAttributeType(companyId, itemIds, "item_spec");
+		Map<Long, List<Long>> valueIdsByItemId = new LinkedHashMap<>();
+		for (SupplierItemsAttr attr : attrs) {
+			if (attr == null || attr.getItemId() == null || attr.getItemId() <= 0) {
+				continue;
+			}
+			long specValueId = parseSpecValueIdFromAttrData(attr.getAttrData());
+			if (specValueId <= 0) {
+				continue;
+			}
+			valueIdsByItemId.computeIfAbsent(attr.getItemId(), k -> new ArrayList<>()).add(specValueId);
+		}
+		Map<String, Long> signatureToItemId = new LinkedHashMap<>();
+		for (Map.Entry<Long, List<Long>> e : valueIdsByItemId.entrySet()) {
+			String sig = normalizeSpecValueSignature(e.getValue());
+			if (StringUtils.hasText(sig)) {
+				signatureToItemId.put(sig, e.getKey());
+			}
+		}
+		return signatureToItemId;
+	}
+
+	private long parseSpecValueIdFromAttrData(String attrData) {
+		if (!StringUtils.hasText(attrData)) {
+			return 0L;
+		}
+		try {
+			Map<String, Object> root =
+					SPEC_ITEMS_JSON.readValue(attrData.trim(), new TypeReference<Map<String, Object>>() {});
+			Object inner = root.get("item_spec");
+			if (!(inner instanceof Map<?, ?> specMap)) {
+				return 0L;
+			}
+			long id = toLong(((Map<?, ?>) specMap).get("attribute_value_id"));
+			if (id <= 0) {
+				id = toLong(((Map<?, ?>) specMap).get("spec_value_id"));
+			}
+			return id;
+		} catch (Exception ignored) {
+			return 0L;
+		}
+	}
+
+	private static long resolveSupplierSkuItemId(
+			Map<String, Object> row,
+			List<SupplierItems> orderedSkus,
+			Map<String, Long> itemBnToId,
+			Map<String, Long> signatureToItemId,
+			int rowIndex) {
+		long id = supplierItemIdFromRow(row);
+		if (id > 0) {
+			return id;
+		}
+		Object bn = row.get("item_bn");
+		if (bn != null && StringUtils.hasText(bn.toString())) {
+			Long found = itemBnToId.get(bn.toString().trim());
+			if (found != null) {
+				return found;
+			}
+		}
+		Object skuId = row.get("sku_id");
+		if (skuId != null && StringUtils.hasText(skuId.toString())) {
+			String skuKey = skuId.toString().trim();
+			Long byBn = itemBnToId.get(skuKey);
+			if (byBn != null) {
+				return byBn;
+			}
+			Long bySig = signatureToItemId.get(normalizeSpecValueSignature(skuKey));
+			if (bySig != null) {
+				return bySig;
+			}
+		}
+		String rowSig = specValueSignatureFromRow(row);
+		if (StringUtils.hasText(rowSig)) {
+			Long bySig = signatureToItemId.get(rowSig);
+			if (bySig != null) {
+				return bySig;
+			}
+		}
+		if (rowIndex >= 0 && rowIndex < orderedSkus.size()) {
+			return orderedSkus.get(rowIndex).getItemId();
+		}
+		return 0L;
+	}
+
+	private static String specValueSignatureFromRow(Map<String, Object> row) {
+		Object skuId = row.get("sku_id");
+		if (skuId != null && StringUtils.hasText(skuId.toString())) {
+			return normalizeSpecValueSignature(skuId.toString());
+		}
+		List<Map<String, Object>> specs = asMapList(row.get("item_spec"));
+		if (specs.isEmpty()) {
+			return "";
+		}
+		List<Long> ids = new ArrayList<>();
+		for (Map<String, Object> spec : specs) {
+			long valueId = toLong(spec.get("spec_value_id"));
+			if (valueId <= 0) {
+				valueId = toLong(spec.get("attribute_value_id"));
+			}
+			if (valueId > 0) {
+				ids.add(valueId);
+			}
+		}
+		return normalizeSpecValueSignature(ids);
+	}
+
+	private static String normalizeSpecValueSignature(String raw) {
+		if (!StringUtils.hasText(raw)) {
+			return "";
+		}
+		String[] parts = raw.trim().split("_");
+		List<Long> ids = new ArrayList<>();
+		for (String part : parts) {
+			if (part.matches("\\d+")) {
+				ids.add(Long.parseLong(part));
+			}
+		}
+		return normalizeSpecValueSignature(ids);
+	}
+
+	private static String normalizeSpecValueSignature(List<Long> ids) {
+		if (ids == null || ids.isEmpty()) {
+			return "";
+		}
+		List<Long> sorted = new ArrayList<>(ids);
+		Collections.sort(sorted);
+		return sorted.stream().map(String::valueOf).collect(Collectors.joining("_"));
 	}
 
 	private Map<Long, Integer> collectPlatformStocks(
