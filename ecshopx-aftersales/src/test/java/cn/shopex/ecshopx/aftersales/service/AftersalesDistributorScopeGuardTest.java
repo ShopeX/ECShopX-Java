@@ -80,4 +80,26 @@ class AftersalesDistributorScopeGuardTest {
 		assertDoesNotThrow(
 				() -> AftersalesDistributorScopeGuard.assertAftersalesDistributorAllowed(888L, jwt));
 	}
+
+	@Test
+	void supplier_canOperateOwnAftersales() {
+		Map<String, Object> jwt = new LinkedHashMap<>();
+		jwt.put("operator_type", "supplier");
+		jwt.put("operator_id", 42L);
+		assertDoesNotThrow(
+				() -> AftersalesDistributorScopeGuard.assertAftersalesOperatorAllowed(0L, 42, jwt));
+	}
+
+	@Test
+	void supplier_cannotOperateOtherOrPlatformAftersales() {
+		Map<String, Object> jwt = new LinkedHashMap<>();
+		jwt.put("operator_type", "supplier");
+		jwt.put("operator_id", 42L);
+		assertThrows(
+				ForbiddenException.class,
+				() -> AftersalesDistributorScopeGuard.assertAftersalesOperatorAllowed(0L, 9, jwt));
+		assertThrows(
+				ForbiddenException.class,
+				() -> AftersalesDistributorScopeGuard.assertAftersalesOperatorAllowed(0L, 0, jwt));
+	}
 }

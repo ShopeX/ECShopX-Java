@@ -29,7 +29,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
  * order_type（null/trim 空 → normal；normal_pointsmall 积分商城分支；supplier_order/membercard/白名单外 → 422「无此类型订单！」）；
  * refund_bn（可选，AftersalesRefundService.parseRefundBnOrNull:726-738 trim 空/"0"/≤0 → 视为未指定；
  * 指定按单号定位，未指定取最新 READY 售前退款单）。
- * company_id/operator_type/operator_id 由 JWT 注入；supplier 会话非积分商城 → 422「售前取消退款需由平台或店铺审核」。
+ * company_id/operator_type/operator_id 由 JWT 注入；supplier 会话以 operator_id 为 supplier_id 审核本供应商售前取消退款（与平台同规则）。
  */
 @Schema(
 		name = "OrdersConfirmCancelBody",

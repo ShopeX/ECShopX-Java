@@ -159,7 +159,6 @@ public class AftersalesReviewService {
 	public Map<String, Object> aftersalesReview(LinkedHashMap<String, Object> merged, HttpServletRequest request) {
 		mergeJwt(request, merged);
 		normalizeActionDefaults(merged);
-		merged.put("operator_type", "admin");
 		validateReviewParams(merged);
 		Object rawBn = merged.get("aftersales_bn");
 		if (isBatchForm(rawBn)) {
@@ -198,8 +197,8 @@ public class AftersalesReviewService {
 		if (row == null) {
 			throw new ResourceException("售后单数据异常");
 		}
-		AftersalesDistributorScopeGuard.assertAftersalesDistributorAllowed(
-				row.getDistributorId(), DualJwtSupport.claims(request));
+		AftersalesDistributorScopeGuard.assertAftersalesOperatorAllowed(
+				row.getDistributorId(), row.getSupplierId(), DualJwtSupport.claims(request));
 		Integer st = row.getAftersalesStatus();
 		if (st == null || st != 0) {
 			throw new ResourceException("售后" + bnLabel + "已处理，无需审核");

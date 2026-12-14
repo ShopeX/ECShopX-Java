@@ -31,10 +31,27 @@ public final class AftersalesDistributorScopeGuard {
 
 	public static void assertAftersalesDistributorAllowed(
 			Long aftersalesDistributorId, Map<String, Object> jwtMap) {
+		assertAftersalesOperatorAllowed(aftersalesDistributorId, null, jwtMap);
+	}
+
+	/**
+	 * Shop-scoped operators are limited by JWT distributor scope; supplier operators must match
+	 * {@code aftersalesSupplierId}.
+	 */
+	public static void assertAftersalesOperatorAllowed(
+			Long aftersalesDistributorId, Integer aftersalesSupplierId, Map<String, Object> jwtMap) {
 		if (jwtMap == null || jwtMap.isEmpty()) {
 			throw new ForbiddenException("店铺权限不足");
 		}
 		if (isAdmin(jwtMap.get("operator_type"))) {
+			return;
+		}
+		if (isSupplier(jwtMap.get("operator_type"))) {
+			long operatorSupplierId = parseNonNegativeLong(jwtMap.get("operator_id"));
+			int rowSupplierId = aftersalesSupplierId == null ? 0 : aftersalesSupplierId;
+			if (rowSupplierId <= 0 || operatorSupplierId != rowSupplierId) {
+				throw new ForbiddenException("无权操作该售后单");
+			}
 			return;
 		}
 		Set<Long> allowed = collectAllowedDistributorIds(jwtMap);
@@ -44,6 +61,31 @@ public final class AftersalesDistributorScopeGuard {
 		long target = aftersalesDistributorId == null ? 0L : aftersalesDistributorId;
 		if (!allowed.contains(target)) {
 			throw new ForbiddenException("店铺权限不足");
+		}
+	}
+
+	private static boolean isSupplier(Object operatorTypeRaw) {
+		if (operatorTypeRaw == null) {
+			return false;
+		}
+		return "supplier".equalsIgnoreCase(String.valueOf(operatorTypeRaw).trim());
+	}
+
+	private static long parseNonNegativeLong(Object raw) {
+		if (raw == null) {
+			return 0L;
+		}
+		if (raw instanceof Number n) {
+			return n.longValue();
+		}
+		String s = String.valueOf(raw).trim();
+		if (!StringUtils.hasText(s)) {
+			return 0L;
+		}
+		try {
+			return Long.parseLong(s);
+		} catch (NumberFormatException e) {
+			return 0L;
 		}
 	}
 

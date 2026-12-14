@@ -147,7 +147,6 @@ public class AftersalesRefundConfirmService {
 				LinkedHashMap<String, Object> per = new LinkedHashMap<>(merged);
 				per.put("aftersales_bn", bn);
 				fillRefundFeePointFromDbIfEmpty(companyId, bn, per);
-				per.put("operator_type", DualJwtSupport.isPosSession(request) ? "pos" : "admin");
 				per.put("operator_id", merged.get("operator_id"));
 				resultList.add(confirmRefund(per));
 			}
@@ -159,7 +158,6 @@ public class AftersalesRefundConfirmService {
 		long singleBn = longVal(rawBn);
 		assertPosOnAftersalesBn(request, companyId, singleBn);
 		fillRefundFeePointFromDbIfEmpty(companyId, singleBn, merged);
-		merged.put("operator_type", DualJwtSupport.isPosSession(request) ? "pos" : "admin");
 		Map<String, Object> single = confirmRefund(merged);
 		Map<String, Object> out = new LinkedHashMap<>();
 		out.put("status", true);
@@ -177,8 +175,8 @@ public class AftersalesRefundConfirmService {
 		if (row == null) {
 			return;
 		}
-		AftersalesDistributorScopeGuard.assertAftersalesDistributorAllowed(
-				row.getDistributorId(), DualJwtSupport.claims(request));
+		AftersalesDistributorScopeGuard.assertAftersalesOperatorAllowed(
+				row.getDistributorId(), row.getSupplierId(), DualJwtSupport.claims(request));
 		if (row.getOrderId() == null) {
 			return;
 		}
@@ -273,6 +271,11 @@ public class AftersalesRefundConfirmService {
 		if (aftersales == null) {
 			throw new ResourceException("需要退款的售后单不存在");
 		}
+		Map<String, Object> scopeJwt = new LinkedHashMap<>();
+		scopeJwt.put("operator_type", param.get("operator_type"));
+		scopeJwt.put("operator_id", param.get("operator_id"));
+		AftersalesDistributorScopeGuard.assertAftersalesOperatorAllowed(
+				aftersales.getDistributorId(), aftersales.getSupplierId(), scopeJwt);
 		Integer st = aftersales.getAftersalesStatus();
 		if (st != null && (st == 2 || st == 3)) {
 			throw new ResourceException("售后单已处理");

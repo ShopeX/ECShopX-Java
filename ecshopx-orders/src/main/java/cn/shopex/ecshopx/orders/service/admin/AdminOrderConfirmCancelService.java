@@ -110,9 +110,6 @@ public class AdminOrderConfirmCancelService {
 		if ("normal_pointsmall".equalsIgnoreCase(orderType)) {
 			return confirmPointsmallBranch(companyId, orderIdNum, merged, checkCancel, shopRejectReason, params);
 		}
-		if ("supplier".equals(safeOperatorType(operatorType))) {
-			throw new ResourceException("售前取消退款需由平台或店铺审核");
-		}
 		if ("supplier_order".equalsIgnoreCase(orderType) || "membercard".equalsIgnoreCase(orderType)) {
 			throw new ResourceException("无此类型订单！");
 		}
