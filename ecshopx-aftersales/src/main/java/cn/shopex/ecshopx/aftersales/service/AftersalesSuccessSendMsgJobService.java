@@ -22,6 +22,7 @@ import cn.shopex.ecshopx.common.port.aftersales.AftersalesSuccessWxaSubscribeSen
 import cn.shopex.ecshopx.common.port.order.OrderTradeMiniProgramRecipientLookupPort;
 import cn.shopex.ecshopx.common.port.order.OrderTradeMiniProgramRecipientLookupPort.MiniProgramTradeRecipient;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import java.math.BigDecimal;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Optional;
@@ -61,7 +62,11 @@ public class AftersalesSuccessSendMsgJobService {
 			}
 			Long linkedOrderId = aftersales.getOrderId();
 			int refundCents = aftersales.getRefundFee() != null ? aftersales.getRefundFee() : 0;
-			String refundYuan = (refundCents / 100) + "元";
+			String refundYuan = BigDecimal.valueOf(refundCents)
+					.movePointLeft(2)
+					.stripTrailingZeros()
+					.toPlainString()
+					+ "元";
 
 			Map<String, Object> data = new LinkedHashMap<>();
 			data.put(
