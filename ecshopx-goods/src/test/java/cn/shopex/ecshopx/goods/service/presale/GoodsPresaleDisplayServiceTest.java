@@ -41,13 +41,19 @@ class GoodsPresaleDisplayServiceTest {
 	@Mock OperatorCartCompanyProductModelReader productModelReader;
 
 	GoodsPresaleDisplayService service;
+	private PresaleSkuStockResolver presaleSkuStockResolver;
 
 	@BeforeEach
 	void setUp() {
 		when(productModelReader.getProductModel(COMPANY_ID)).thenReturn("platform");
+		presaleSkuStockResolver = new PresaleSkuStockResolver(supplierItemsRepository);
 		service =
 				new GoodsPresaleDisplayService(
-						presaleConfigRepository, itemsRepository, supplierItemsRepository, productModelReader);
+						presaleConfigRepository,
+						itemsRepository,
+						supplierItemsRepository,
+						productModelReader,
+						presaleSkuStockResolver);
 	}
 
 	private GoodsPresaleConfig activeDepositConfig() {

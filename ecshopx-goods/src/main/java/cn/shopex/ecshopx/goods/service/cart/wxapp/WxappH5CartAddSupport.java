@@ -32,6 +32,7 @@ import cn.shopex.ecshopx.goods.service.distributor.DistributorSupplierPlatformCo
 import cn.shopex.ecshopx.goods.service.items.ItemLogisticsStoreEnricher;
 import cn.shopex.ecshopx.goods.service.items.ItemSpecImageLookupService;
 import cn.shopex.ecshopx.goods.service.items.OnlineRuleInventoryService;
+import cn.shopex.ecshopx.goods.service.presale.PresaleSkuStockResolver;
 import cn.shopex.ecshopx.goods.service.wxapp.WxappGoodsItemsDetailPromotionActivityService;
 import cn.shopex.ecshopx.orders.service.front.wxapp.OrdersCartColumnNamesMapSupport;
 import cn.shopex.ecshopx.pointsmall.domain.PointsmallItems;
@@ -62,6 +63,7 @@ public class WxappH5CartAddSupport {
 	private final OnlineRuleInventoryService onlineRuleInventoryService;
 	private final ItemsCategoryDistributorIdResolver itemsCategoryDistributorIdResolver;
 	private final GoodsPresaleStatusPort goodsPresaleStatusPort;
+	private final PresaleSkuStockResolver presaleSkuStockResolver;
 
 	public WxappH5CartAddSupport(
 			ItemsRepository itemsRepository,
@@ -78,7 +80,8 @@ public class WxappH5CartAddSupport {
 			ItemSpecImageLookupService itemSpecImageLookupService,
 			OnlineRuleInventoryService onlineRuleInventoryService,
 			ItemsCategoryDistributorIdResolver itemsCategoryDistributorIdResolver,
-			GoodsPresaleStatusPort goodsPresaleStatusPort) {
+			GoodsPresaleStatusPort goodsPresaleStatusPort,
+			PresaleSkuStockResolver presaleSkuStockResolver) {
 		this.itemsRepository = itemsRepository;
 		this.itemsMedicineRepository = itemsMedicineRepository;
 		this.distributorMapper = distributorMapper;
@@ -94,6 +97,7 @@ public class WxappH5CartAddSupport {
 		this.onlineRuleInventoryService = onlineRuleInventoryService;
 		this.itemsCategoryDistributorIdResolver = itemsCategoryDistributorIdResolver;
 		this.goodsPresaleStatusPort = goodsPresaleStatusPort;
+		this.presaleSkuStockResolver = presaleSkuStockResolver;
 	}
 
 	public Map<String, Object> formatAddCartData(Map<String, Object> params, Map<String, Object> cartInfo) {
@@ -380,6 +384,9 @@ public class WxappH5CartAddSupport {
 					companyId,
 					shopId,
 					itemId);
+		}
+		if (goodsPresaleStatusPort.activePresaleItemIds(companyId, List.of(itemId)).contains(itemId)) {
+			effectiveStore = presaleSkuStockResolver.resolve(companyId, baseItem);
 		}
 		return new ResolvedSku(itemName, pics, price, approve, effectiveStore);
 	}

@@ -19,6 +19,7 @@ package cn.shopex.ecshopx.goods.service.cart.wxapp;
 import cn.shopex.ecshopx.common.goods.GoodsPresaleStatusPort;
 import cn.shopex.ecshopx.goods.domain.Items;
 import cn.shopex.ecshopx.goods.repository.ItemsRepository;
+import cn.shopex.ecshopx.goods.service.presale.PresaleSkuStockResolver;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashMap;
@@ -35,10 +36,15 @@ public class PresaleCartSellableSupport {
 
 	private final GoodsPresaleStatusPort goodsPresaleStatusPort;
 	private final ItemsRepository itemsRepository;
+	private final PresaleSkuStockResolver presaleSkuStockResolver;
 
-	public PresaleCartSellableSupport(GoodsPresaleStatusPort goodsPresaleStatusPort, ItemsRepository itemsRepository) {
+	public PresaleCartSellableSupport(
+			GoodsPresaleStatusPort goodsPresaleStatusPort,
+			ItemsRepository itemsRepository,
+			PresaleSkuStockResolver presaleSkuStockResolver) {
 		this.goodsPresaleStatusPort = goodsPresaleStatusPort;
 		this.itemsRepository = itemsRepository;
+		this.presaleSkuStockResolver = presaleSkuStockResolver;
 	}
 
 	/**
@@ -76,10 +82,9 @@ public class PresaleCartSellableSupport {
 			}
 			line.put("is_presale", Boolean.TRUE);
 			line.put("presale_stock", stock);
-			if (checkout) {
-				line.put("store", stock);
-				line.put("logistics_store", stock);
-			}
+			// 列表/结算展示库存均用预售池，避免后续门店 overlay 用 items.store 覆盖
+			line.put("store", stock);
+			line.put("logistics_store", stock);
 		}
 		return presaleSellable;
 	}
@@ -99,7 +104,7 @@ public class PresaleCartSellableSupport {
 			if (row.getItemId() == null) {
 				continue;
 			}
-			int stock = row.getPresaleStock() == null ? 0 : row.getPresaleStock();
+			int stock = presaleSkuStockResolver.resolve(companyId, row);
 			out.put(row.getItemId(), stock);
 		}
 		return out;

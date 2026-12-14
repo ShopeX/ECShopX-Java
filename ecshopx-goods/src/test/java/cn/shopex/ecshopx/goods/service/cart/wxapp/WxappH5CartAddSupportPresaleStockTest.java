@@ -20,6 +20,7 @@ import cn.shopex.ecshopx.goods.service.items.ItemLogisticsStoreEnricher;
 import cn.shopex.ecshopx.goods.service.items.ItemSpecImageLookupService;
 import cn.shopex.ecshopx.goods.service.inventoryrule.EffectiveSource;
 import cn.shopex.ecshopx.goods.service.items.OnlineRuleInventoryService;
+import cn.shopex.ecshopx.goods.service.presale.PresaleSkuStockResolver;
 import cn.shopex.ecshopx.goods.service.wxapp.WxappGoodsItemsDetailPromotionActivityService;
 import cn.shopex.ecshopx.promotions.service.CartMemberpreferenceValidationService;
 import cn.shopex.ecshopx.promotions.service.GoodsItemsListPromotionEnrichmentService;
@@ -55,6 +56,7 @@ class WxappH5CartAddSupportPresaleStockTest {
 	@Mock OnlineRuleInventoryService onlineRuleInventoryService;
 	@Mock ItemsCategoryDistributorIdResolver itemsCategoryDistributorIdResolver;
 	@Mock GoodsPresaleStatusPort goodsPresaleStatusPort;
+	@Mock PresaleSkuStockResolver presaleSkuStockResolver;
 
 	private WxappH5CartAddSupport support;
 
@@ -75,7 +77,8 @@ class WxappH5CartAddSupportPresaleStockTest {
 				itemSpecImageLookupService,
 				onlineRuleInventoryService,
 				itemsCategoryDistributorIdResolver,
-				goodsPresaleStatusPort);
+				goodsPresaleStatusPort,
+				presaleSkuStockResolver);
 	}
 
 	@Test
@@ -100,6 +103,7 @@ class WxappH5CartAddSupportPresaleStockTest {
 				.thenReturn(new EffectiveSource(true, true, true, EffectiveSource.SOURCE_GLOBAL));
 		when(onlineRuleInventoryService.mergedSellable(any(), eq(COMPANY), eq(SHOP), eq(ITEM))).thenReturn(0);
 		when(goodsPresaleStatusPort.activePresaleItemIds(eq(COMPANY), eq(List.of(ITEM)))).thenReturn(Set.of(ITEM));
+		when(presaleSkuStockResolver.resolve(COMPANY, base)).thenReturn(2);
 		when(wxappGoodsItemsDetailPromotionActivityService.getCurrentActivityByItemId(
 						COMPANY, ITEM, SHOP, 1L))
 				.thenReturn(null);
@@ -133,6 +137,7 @@ class WxappH5CartAddSupportPresaleStockTest {
 		when(distributorItemSkuInfoForStoreService.findRow(COMPANY, ITEM, SHOP)).thenReturn(null);
 		when(itemLogisticsStoreEnricher.combineEffectiveStore(eq(COMPANY), eq(SHOP), eq(0), eq(base))).thenReturn(0);
 		when(goodsPresaleStatusPort.activePresaleItemIds(eq(COMPANY), eq(List.of(ITEM)))).thenReturn(Set.of(ITEM));
+		when(presaleSkuStockResolver.resolve(COMPANY, base)).thenReturn(1);
 		when(wxappGoodsItemsDetailPromotionActivityService.getCurrentActivityByItemId(
 						COMPANY, ITEM, SHOP, 1L))
 				.thenReturn(null);

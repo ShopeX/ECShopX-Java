@@ -119,10 +119,11 @@ public class CheckoutCartDistributorStoreOverlayService {
 		if (!supplierSku && di.getPrice() != null && di.getPrice() > 0L) {
 			target.put("price", di.getPrice().intValue());
 		}
-		if (totalStore || supplierSku) {
+		if (Boolean.TRUE.equals(target.get("is_presale"))) {
+			applyPresaleDisplayStore(target, skuFallback);
 			return;
 		}
-		if (Boolean.TRUE.equals(target.get("is_presale"))) {
+		if (totalStore || supplierSku) {
 			return;
 		}
 		int platformStore =
@@ -167,6 +168,7 @@ public class CheckoutCartDistributorStoreOverlayService {
 			target.put("price", di.getPrice().intValue());
 		}
 		if (Boolean.TRUE.equals(target.get("is_presale"))) {
+			applyPresaleDisplayStore(target, skuFallback);
 			return;
 		}
 		int platformStore =
@@ -193,6 +195,19 @@ public class CheckoutCartDistributorStoreOverlayService {
 						distributorId,
 						itemId);
 		target.put("store", merged);
+	}
+
+	/** 进行中预售：展示库存用 {@code presale_stock}，不用 {@code items.store} / 门店池。 */
+	private static void applyPresaleDisplayStore(Map<String, Object> target, Map<String, Object> skuFallback) {
+		int presale = intVal(target.get("presale_stock"), -1);
+		if (presale < 0 && skuFallback != null) {
+			presale = intVal(skuFallback.get("presale_stock"), -1);
+		}
+		if (presale < 0) {
+			return;
+		}
+		target.put("store", presale);
+		target.put("logistics_store", presale);
 	}
 
 	private static String stringVal(Object v) {

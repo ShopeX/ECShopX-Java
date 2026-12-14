@@ -122,6 +122,29 @@ class CheckoutCartDistributorStoreOverlayServiceTest {
 	}
 
 	@Test
+	void applyForSkuMaps_presaleSupplier_keepsPresaleStock_notPlatformStore() {
+		DistributorItems di = new DistributorItems();
+		di.setIsTotalStore(true);
+		di.setStore(0L);
+		di.setPrice(0L);
+		when(distributorItemSkuInfoForStoreService.findRow(38L, 8116L, 129L)).thenReturn(di);
+
+		Map<String, Object> row = new LinkedHashMap<>();
+		row.put("item_id", 8116L);
+		row.put("supplier_id", 7L);
+		row.put("is_presale", Boolean.TRUE);
+		row.put("presale_stock", 8);
+		row.put("store", 8);
+		row.put("price", 8800);
+
+		service.applyForSkuMaps(38L, 129L, List.of(row));
+
+		assertEquals(8, row.get("store"));
+		assertEquals(8, row.get("logistics_store"));
+		assertEquals(8800, row.get("price"));
+	}
+
+	@Test
 	void applyForSkuMaps_supplierSku_keepsPlatformStore_notDistributorZero() {
 		DistributorItems di = new DistributorItems();
 		di.setIsTotalStore(true);

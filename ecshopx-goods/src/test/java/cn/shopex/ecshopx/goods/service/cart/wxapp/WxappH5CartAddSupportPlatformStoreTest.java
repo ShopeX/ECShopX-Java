@@ -19,6 +19,7 @@ import cn.shopex.ecshopx.goods.service.distributor.DistributorItemSkuInfoForStor
 import cn.shopex.ecshopx.goods.service.items.ItemLogisticsStoreEnricher;
 import cn.shopex.ecshopx.goods.service.items.ItemSpecImageLookupService;
 import cn.shopex.ecshopx.goods.service.items.OnlineRuleInventoryService;
+import cn.shopex.ecshopx.goods.service.presale.PresaleSkuStockResolver;
 import cn.shopex.ecshopx.goods.service.wxapp.WxappGoodsItemsDetailPromotionActivityService;
 import cn.shopex.ecshopx.promotions.service.CartMemberpreferenceValidationService;
 import cn.shopex.ecshopx.promotions.service.GoodsItemsListPromotionEnrichmentService;
@@ -53,6 +54,7 @@ class WxappH5CartAddSupportPlatformStoreTest {
 	@Mock OnlineRuleInventoryService onlineRuleInventoryService;
 	@Mock ItemsCategoryDistributorIdResolver itemsCategoryDistributorIdResolver;
 	@Mock GoodsPresaleStatusPort goodsPresaleStatusPort;
+	@Mock PresaleSkuStockResolver presaleSkuStockResolver;
 
 	private WxappH5CartAddSupport support;
 
@@ -73,7 +75,8 @@ class WxappH5CartAddSupportPlatformStoreTest {
 				itemSpecImageLookupService,
 				onlineRuleInventoryService,
 				itemsCategoryDistributorIdResolver,
-				goodsPresaleStatusPort);
+				goodsPresaleStatusPort,
+				presaleSkuStockResolver);
 	}
 
 	@Test

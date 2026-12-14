@@ -41,16 +41,19 @@ public class GoodsPresaleDisplayService {
 	private final SupplierItemsRepository supplierItemsRepository;
 
 	private final OperatorCartCompanyProductModelReader productModelReader;
+	private final PresaleSkuStockResolver presaleSkuStockResolver;
 
 	public GoodsPresaleDisplayService(
 			GoodsPresaleConfigRepository presaleConfigRepository,
 			ItemsRepository itemsRepository,
 			SupplierItemsRepository supplierItemsRepository,
-			OperatorCartCompanyProductModelReader productModelReader) {
+			OperatorCartCompanyProductModelReader productModelReader,
+			PresaleSkuStockResolver presaleSkuStockResolver) {
 		this.presaleConfigRepository = presaleConfigRepository;
 		this.itemsRepository = itemsRepository;
 		this.supplierItemsRepository = supplierItemsRepository;
 		this.productModelReader = productModelReader;
+		this.presaleSkuStockResolver = presaleSkuStockResolver;
 	}
 
 	/** 商品列表展示数据（F-100）：仅返回进行中预售的商品，非预售商品不在结果中。 */
@@ -190,24 +193,7 @@ public class GoodsPresaleDisplayService {
 	 * 平台 SKU 为主；供应商商品在 items.presale_stock 未同步时回落 supplier_items（与后管 ECX-11603 一致）。
 	 */
 	private int resolvePresaleStock(long companyId, Items sku) {
-		if (sku == null) {
-			return 0;
-		}
-		Integer platformStock = sku.getPresaleStock();
-		int fromPlatform = platformStock == null ? 0 : platformStock;
-		Integer supplierItemId = sku.getSupplierItemId();
-		if (supplierItemId == null || supplierItemId <= 0) {
-			return fromPlatform;
-		}
-		SupplierItems supplierSku =
-				supplierItemsRepository.getByItemIdAndCompany(supplierItemId.longValue(), companyId);
-		if (supplierSku == null || supplierSku.getPresaleStock() == null) {
-			return fromPlatform;
-		}
-		if (platformStock == null) {
-			return supplierSku.getPresaleStock();
-		}
-		return fromPlatform;
+		return presaleSkuStockResolver.resolve(companyId, sku);
 	}
 
 	private long sumPresaleStock(long companyId, List<Items> skus) {
