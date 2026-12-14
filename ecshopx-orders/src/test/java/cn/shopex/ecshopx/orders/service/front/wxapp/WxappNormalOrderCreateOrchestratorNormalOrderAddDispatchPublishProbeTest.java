@@ -127,7 +127,13 @@ class WxappNormalOrderCreateOrchestratorNormalOrderAddDispatchPublishProbeTest {
 						wxappNormalOrderCreateTransactionalRunner,
 						publisher,
 						mock(cn.shopex.ecshopx.supplier.service.SupplierOrderSplitOnNormalOrderAddService.class),
-						goodsRecommendCheckoutMergePort);
+						goodsRecommendCheckoutMergePort,
+						org.mockito.Mockito.mock(cn.shopex.ecshopx.common.order.normal.OrderCreatePresaleCartPort.class),
+						org.mockito.Mockito.mock(
+								cn.shopex.ecshopx.orders.service.normal.create
+										.OrderPresaleCheckoutPreviewEnrichmentService.class),
+						org.mockito.Mockito.mock(
+								cn.shopex.ecshopx.orders.service.normal.create.NormalOrderPointDeductFormatter.class));
 	}
 
 	@Test

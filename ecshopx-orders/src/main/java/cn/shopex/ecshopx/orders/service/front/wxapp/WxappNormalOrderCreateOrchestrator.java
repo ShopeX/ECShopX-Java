@@ -30,6 +30,8 @@ import cn.shopex.ecshopx.common.order.normal.OrderCreateGroupsNormalCheckoutPort
 import cn.shopex.ecshopx.common.order.normal.OrderCreateItemCheckPort;
 import cn.shopex.ecshopx.common.order.normal.OrderCreateNeedParamsPort;
 import cn.shopex.ecshopx.orders.service.normal.create.NormalOrderCreateState;
+import cn.shopex.ecshopx.orders.service.normal.create.NormalOrderPointDeductFormatter;
+import cn.shopex.ecshopx.orders.service.normal.create.OrderPresaleCheckoutPreviewEnrichmentService;
 import cn.shopex.ecshopx.supplier.service.SupplierOrderSplitOnNormalOrderAddService;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.LinkedHashMap;
@@ -60,6 +62,12 @@ public class WxappNormalOrderCreateOrchestrator {
 	private final SupplierOrderSplitOnNormalOrderAddService supplierOrderSplitOnNormalOrderAddService;
 	private final GoodsRecommendCheckoutMergePort goodsRecommendCheckoutMergePort;
 
+	private final cn.shopex.ecshopx.common.order.normal.OrderCreatePresaleCartPort presaleCartPort;
+
+	private final OrderPresaleCheckoutPreviewEnrichmentService orderPresaleCheckoutPreviewEnrichmentService;
+
+	private final NormalOrderPointDeductFormatter normalOrderPointDeductFormatter;
+
 	public WxappNormalOrderCreateOrchestrator(
 			OrderCreateNeedParamsPort orderCreateNeedParamsPort,
 			OrderCheckoutCartPort orderCheckoutCartPort,
@@ -74,7 +82,10 @@ public class WxappNormalOrderCreateOrchestrator {
 			WxappNormalOrderCreateTransactionalRunner wxappNormalOrderCreateTransactionalRunner,
 			NormalOrderAddDispatchPublisher normalOrderAddDispatchPublisher,
 			SupplierOrderSplitOnNormalOrderAddService supplierOrderSplitOnNormalOrderAddService,
-			GoodsRecommendCheckoutMergePort goodsRecommendCheckoutMergePort) {
+			GoodsRecommendCheckoutMergePort goodsRecommendCheckoutMergePort,
+			cn.shopex.ecshopx.common.order.normal.OrderCreatePresaleCartPort presaleCartPort,
+			OrderPresaleCheckoutPreviewEnrichmentService orderPresaleCheckoutPreviewEnrichmentService,
+			NormalOrderPointDeductFormatter normalOrderPointDeductFormatter) {
 		this.orderCreateNeedParamsPort = orderCreateNeedParamsPort;
 		this.orderCheckoutCartPort = orderCheckoutCartPort;
 		this.orderCheckoutEmployeePurchaseCartPort = orderCheckoutEmployeePurchaseCartPort;
@@ -89,6 +100,9 @@ public class WxappNormalOrderCreateOrchestrator {
 		this.normalOrderAddDispatchPublisher = normalOrderAddDispatchPublisher;
 		this.supplierOrderSplitOnNormalOrderAddService = supplierOrderSplitOnNormalOrderAddService;
 		this.goodsRecommendCheckoutMergePort = goodsRecommendCheckoutMergePort;
+		this.presaleCartPort = presaleCartPort;
+		this.orderPresaleCheckoutPreviewEnrichmentService = orderPresaleCheckoutPreviewEnrichmentService;
+		this.normalOrderPointDeductFormatter = normalOrderPointDeductFormatter;
 	}
 
 	public Map<String, Object> create(NormalOrderCreateState state, HttpServletRequest request, String expectedOrderType) {
@@ -105,10 +119,13 @@ public class WxappNormalOrderCreateOrchestrator {
 			throw new ResourceException(msg);
 		}
 		orderCreateItemCheckPort.check(state);
+		if (presaleCartPort.isPresaleCart(state)) {
+			// 预售单事务前快速失败（ECX-10797）：单商品/混购校验；全量校验在事务内
+			presaleCartPort.checkPresaleCart(state);
+		}
 		orderCreateDistributorCheckPort.check(state);
 		orderCreateFormatDataPort.format(state);
 		applyCommunityCheckoutFormatIfNeeded(state, expectedOrderType, true);
-		orderCreateFormatDataPort.assertDepositBalance(state);
 		applyEmployeePurchaseFormatIfNeeded(state, expectedOrderType, true);
 		if ("normal_groups".equals(expectedOrderType)) {
 			orderCreateGroupsNormalCheckoutPort.applyAfterFormat(state);
@@ -117,6 +134,10 @@ public class WxappNormalOrderCreateOrchestrator {
 		orderCreateFormatDataPort.applyCheckoutCouponAfterFreight(state);
 		wxappNormalOrderTempInfoEnrichmentService.applyDefaultCurrency(state);
 		assertEmployeePurchasePrepaidQuotaAfterFreight(state, expectedOrderType, true);
+		// 储值校验必须在积分抵扣 + 预售首期应付算完之后（与结算预览口径一致）
+		normalOrderPointDeductFormatter.applyIfNeeded(state);
+		orderPresaleCheckoutPreviewEnrichmentService.enrich(state);
+		orderCreateFormatDataPort.assertDepositBalance(state);
 		wxappNormalOrderCreateTransactionalRunner.runInTransaction(state, request);
 		splitSupplierOrders(state);
 		normalOrderAddDispatchPublisher.publish(buildNormalOrderAddPayload(state));
@@ -148,6 +169,7 @@ public class WxappNormalOrderCreateOrchestrator {
 			wxappNormalOrderTempInfoEnrichmentService.applyForOnlineWxappNormalPhysical(state);
 		}
 		assertEmployeePurchasePrepaidQuotaAfterFreight(state, expectedOrderType, false);
+		orderPresaleCheckoutPreviewEnrichmentService.enrich(state);
 		Map<String, Object> res = buildTempInfoPayload(state);
 		enrichTempInfoInvoiceKeys(state, res);
 		return res;
