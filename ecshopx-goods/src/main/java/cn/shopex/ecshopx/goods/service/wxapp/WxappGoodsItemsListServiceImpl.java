@@ -32,6 +32,7 @@ import cn.shopex.ecshopx.goods.repository.ItemCrossBorderTaxQueryRepository;
 import cn.shopex.ecshopx.goods.repository.ItemsRelTagsRepository;
 import cn.shopex.ecshopx.goods.repository.ItemsRepository;
 import cn.shopex.ecshopx.goods.repository.ItemsTagsRepository;
+import cn.shopex.ecshopx.goods.service.distributor.DistributorSupplierPlatformCommercialPolicy;
 import cn.shopex.ecshopx.goods.service.items.ItemLogisticsStoreEnricher;
 import cn.shopex.ecshopx.goods.search.GoodsSearchFacade;
 import cn.shopex.ecshopx.goods.search.SearchEsProperties;
@@ -263,6 +264,7 @@ public class WxappGoodsItemsListServiceImpl implements WxappGoodsItemsListServic
 			wxappGoodsItemsListMemberPriceApplyService.applyForRows(companyId, userId, list, acceptLang);
 			goodsItemsListPromotionEnrichmentService.enrich(list, userId);
 			restoreSalePriceWhenNoActivityPriceTag(list);
+			wxappStandardDistributorSkuListReplaceService.refreshSupplierPlatformListPriceIfNeeded(companyId, params, list);
 		}
 
 		if (!list.isEmpty()) {
@@ -513,7 +515,7 @@ public class WxappGoodsItemsListServiceImpl implements WxappGoodsItemsListServic
 			row.remove("activity_price");
 			// 无活动标签时：若门店 replace 未改价，用 ES 销售价兜底（兼容旧路径曾写入 effectivePrice）
 			long sale = longVal(saleRaw);
-			if (sale > 0L) {
+			if (sale > 0L && !DistributorSupplierPlatformCommercialPolicy.isSupplierPlatformSku(row)) {
 				row.put("price", sale);
 			}
 		}

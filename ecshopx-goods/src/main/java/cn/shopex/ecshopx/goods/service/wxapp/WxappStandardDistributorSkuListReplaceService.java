@@ -60,15 +60,37 @@ public class WxappStandardDistributorSkuListReplaceService {
 		if (!Boolean.TRUE.equals(params.get("is_can_sale"))) {
 			return;
 		}
-		if (!"standard".equals(itemsCategoryDistributorIdResolver.resolveProductModel(companyId))) {
-			return;
-		}
+		String productModel = itemsCategoryDistributorIdResolver.resolveProductModel(companyId);
 		long distributorId = resolvePrimaryDistributorIdFromParams(params.get("distributor_id"));
 		if (distributorId <= 0) {
 			return;
 		}
+		if (!"standard".equals(productModel)) {
+			return;
+		}
 		salespersonCartDistributorSkuReplaceService.apply(companyId, distributorId, list);
 		refreshSupplierPlatformListPrice(companyId, list);
+		applyStandardStoreInventoryOverlay(companyId, distributorId, list);
+	}
+
+	/**
+	 * ES {@code restoreSalePriceWhenNoActivityPriceTag} 会用快照价覆盖 {@code price}；供应铺货在 enrichment 后再次跟平台池。
+	 */
+	public void refreshSupplierPlatformListPriceIfNeeded(long companyId, Map<String, Object> params, List<Map<String, Object>> list) {
+		if (list == null || list.isEmpty() || !Boolean.TRUE.equals(params.get("is_can_sale"))) {
+			return;
+		}
+		String productModel = itemsCategoryDistributorIdResolver.resolveProductModel(companyId);
+		if (!"standard".equals(productModel)) {
+			return;
+		}
+		if (resolvePrimaryDistributorIdFromParams(params.get("distributor_id")) <= 0) {
+			return;
+		}
+		refreshSupplierPlatformListPrice(companyId, list);
+	}
+
+	private void applyStandardStoreInventoryOverlay(long companyId, long distributorId, List<Map<String, Object>> list) {
 		// ECX-11188/F-235：列表 store/v_store 按生效规则合并可售（供应商行保持现状）
 		List<Long> itemIds = new ArrayList<>();
 		Set<Map<String, Object>> supplierRows = new HashSet<>();

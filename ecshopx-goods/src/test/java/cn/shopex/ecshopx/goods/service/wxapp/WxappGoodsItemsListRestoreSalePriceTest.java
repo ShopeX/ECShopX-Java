@@ -60,4 +60,16 @@ class WxappGoodsItemsListRestoreSalePriceTest {
 		assertNull(row.get("activity_price"));
 		assertEquals(1200000L, ((Number) row.get("price")).longValue());
 	}
+
+	@Test
+	void whenNoActivityTag_supplierSku_doesNotRestoreEsSnapshotPrice() {
+		Map<String, Object> row = new LinkedHashMap<>();
+		row.put("price", 299L);
+		row.put("supplier_id", 246L);
+		row.put(GoodsSearchFacade.KEY_LIST_SALE_PRICE, 199L);
+
+		WxappGoodsItemsListServiceImpl.restoreSalePriceWhenNoActivityPriceTag(new ArrayList<>(List.of(row)));
+
+		assertEquals(299L, ((Number) row.get("price")).longValue());
+	}
 }
