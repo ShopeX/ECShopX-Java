@@ -80,7 +80,7 @@ class WxappStandardDistributorSkuListReplaceServiceTest {
 		List<Map<String, Object>> list = new java.util.ArrayList<>();
 		list.add(row);
 		Items platform = new Items();
-		platform.setItemId(10711);
+		platform.setItemId(10711L);
 		platform.setPrice(299);
 		when(itemsRepository.listByCompanyAndItemIds(38L, List.of(10711L))).thenReturn(List.of(platform));
 
