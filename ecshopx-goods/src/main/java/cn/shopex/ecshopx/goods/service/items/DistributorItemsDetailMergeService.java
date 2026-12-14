@@ -101,15 +101,19 @@ public class DistributorItemsDetailMergeService {
 			detail.put("item_total_store", toInt(detail.get("store")));
 		}
 
-		if (specItems != null) {
-			List<Map<String, Object>> itemDataSpecItems = new ArrayList<>();
-			for (Map<String, Object> row : specItems) {
-				row.put("distributor_id", distributorId);
-				long sid = toLong(row.get("item_id"));
-				DistributorItems dr = bySku.get(sid);
-				if (dr != null) {
-					row.put("item_name", detail.get("item_name"));
-					applyShopOverlay(row, dr, distributorId, false, true, productModel);
+			boolean supplierGoods = DistributorSupplierPlatformCommercialPolicy.isSupplierPlatformSku(detail);
+			if (specItems != null) {
+				List<Map<String, Object>> itemDataSpecItems = new ArrayList<>();
+				for (Map<String, Object> row : specItems) {
+					row.put("distributor_id", distributorId);
+					if (supplierGoods) {
+						inheritSupplierCommercialContext(detail, row);
+					}
+					long sid = toLong(row.get("item_id"));
+					DistributorItems dr = bySku.get(sid);
+					if (dr != null) {
+						row.put("item_name", detail.get("item_name"));
+						applyShopOverlay(row, dr, distributorId, false, true, productModel);
 				} else {
 					row.put("store", 0);
 					row.put("approve_status", "instock");
@@ -266,6 +270,24 @@ public class DistributorItemsDetailMergeService {
 		detail.put(
 				"distributor_info",
 				GoodsItemsDetailDistributorInfoLoader.load(adminOrderDetailDistributionSupportPort, companyId, distributorId));
+	}
+
+	/**
+	 * 平台详情 {@code spec_items[]} 未带 {@code supplier_id}，云店 merge 须继承主商品标识，
+	 * 否则 overlay 会按门店价写入 {@code distributor_items.price}（供应商常为 0）。
+	 */
+	private static void inheritSupplierCommercialContext(Map<String, Object> detail, Map<String, Object> specRow) {
+		if (detail == null || specRow == null) {
+			return;
+		}
+		Object sid = detail.get("supplier_id");
+		if (sid != null && toLong(sid) > 0L) {
+			specRow.putIfAbsent("supplier_id", sid);
+		}
+		Object supItem = detail.get("supplier_item_id");
+		if (supItem != null && toLong(supItem) > 0L) {
+			specRow.putIfAbsent("supplier_item_id", supItem);
+		}
 	}
 
 	private static boolean truthy(Boolean b) {

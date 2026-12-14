@@ -10,6 +10,7 @@ import static org.mockito.Mockito.when;
 import cn.shopex.ecshopx.common.orders.port.AdminOrderDetailDistributionSupportPort;
 import cn.shopex.ecshopx.distribution.domain.DistributorItems;
 import cn.shopex.ecshopx.distribution.repository.DistributorItemsRepository;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -69,5 +70,44 @@ class DistributorItemsDetailMergeServiceSupplierOverlayTest {
 
 		assertThat(out.get("price")).isEqualTo(5000);
 		assertThat(out.get("store")).isEqualTo(77);
+	}
+
+	@Test
+	void merge_standard_supplierSpecItems_keepsPlatformSkuPrice() {
+		Map<String, Object> spec = new HashMap<>();
+		spec.put("item_id", 101L);
+		spec.put("price", 3200);
+		spec.put("store", 10);
+		spec.put("approve_status", "onsale");
+
+		Map<String, Object> detail = new HashMap<>();
+		detail.put("item_id", ITEM);
+		detail.put("default_item_id", ITEM);
+		detail.put("supplier_id", 9L);
+		detail.put("price", 3200);
+		detail.put("store", 10);
+		detail.put("approve_status", "onsale");
+		detail.put("spec_items", new ArrayList<>(List.of(spec)));
+		when(platformItemsDetailCoreService.build(eq(COMPANY), eq(ITEM), any(), anyList())).thenReturn(detail);
+
+		DistributorItems di = new DistributorItems();
+		di.setItemId(101L);
+		di.setDistributorId(SHOP);
+		di.setIsTotalStore(true);
+		di.setStore(0L);
+		di.setPrice(0L);
+		di.setIsCanSale(true);
+		di.setGoodsCanSale(true);
+		when(distributorItemsRepository.listByCompanyDistributorAndSkuScope(
+						eq(COMPANY), eq(SHOP), eq(ITEM), any()))
+				.thenReturn(List.of(di));
+
+		Map<String, Object> out = service.merge(COMPANY, ITEM, SHOP, "wxapp", "standard", List.of());
+
+		@SuppressWarnings("unchecked")
+		List<Map<String, Object>> specs = (List<Map<String, Object>>) out.get("spec_items");
+		assertThat(specs).hasSize(1);
+		assertThat(specs.get(0).get("price")).isEqualTo(3200);
+		assertThat(specs.get(0).get("supplier_id")).isEqualTo(9L);
 	}
 }
