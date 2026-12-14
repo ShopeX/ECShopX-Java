@@ -32,8 +32,10 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
 import lombok.RequiredArgsConstructor;
+import org.springframework.context.MessageSource;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.context.i18n.LocaleContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
@@ -50,6 +52,7 @@ public class PcTemplateEditService {
 	private final ThemePcTemplateRowMapper themePcTemplateRowMapper;
 	private final CommonLangModWriteService commonLangModWriteService;
 	private final LangueProperties langueProperties;
+	private final MessageSource messageSource;
 
 	public Map<String, Object> edit(long companyId, String requestLang, PcTemplateEditRequest req) {
 		logEditParams(req);
@@ -219,7 +222,11 @@ public class PcTemplateEditService {
 								.ne(ThemePcTemplate::getThemePcTemplateId, excludeThemePcTemplateId)
 								.isNull(ThemePcTemplate::getDeletedAt));
 		if (cnt != null && cnt > 0) {
-			throw new ResourceException("已有启用的模版");
+			throw new ResourceException(messageSource.getMessage(
+					"theme.pc_template.already_enabled",
+					null,
+					"已有启用的模版",
+					LocaleContextHolder.getLocale()));
 		}
 	}
 

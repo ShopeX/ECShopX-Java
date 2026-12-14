@@ -29,6 +29,8 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.Set;
 import lombok.RequiredArgsConstructor;
+import org.springframework.context.MessageSource;
+import org.springframework.context.i18n.LocaleContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
@@ -44,6 +46,7 @@ public class PcTemplateAddService {
 	private final ThemePcTemplateRowMapper themePcTemplateRowMapper;
 	private final CommonLangModWriteService commonLangModWriteService;
 	private final LangueProperties langueProperties;
+	private final MessageSource messageSource;
 
 	public Map<String, Object> add(long companyId, String requestLang, PcTemplateAddRequest req) {
 		String v = req.getVersion();
@@ -139,7 +142,11 @@ public class PcTemplateAddService {
 								.eq(ThemePcTemplate::getStatus, 1)
 								.isNull(ThemePcTemplate::getDeletedAt));
 		if (cnt != null && cnt > 0) {
-			throw new ResourceException("已有启用的模版");
+			throw new ResourceException(messageSource.getMessage(
+					"theme.pc_template.already_enabled",
+					null,
+					"已有启用的模版",
+					LocaleContextHolder.getLocale()));
 		}
 	}
 }

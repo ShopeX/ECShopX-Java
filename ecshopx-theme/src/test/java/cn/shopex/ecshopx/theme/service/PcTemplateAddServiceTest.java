@@ -16,6 +16,7 @@ import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.context.support.StaticMessageSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -30,18 +31,25 @@ class PcTemplateAddServiceTest {
 	private CommonLangModWriteService commonLangModWriteService;
 
 	private LangueProperties langueProperties;
+	private StaticMessageSource messageSource;
 	private PcTemplateAddService service;
 
 	@BeforeEach
 	void setUp() {
 		langueProperties = new LangueProperties();
 		langueProperties.setDefaultLang("zh-CN");
+		messageSource = new StaticMessageSource();
+		messageSource.addMessage(
+				"theme.pc_template.already_enabled",
+				java.util.Locale.KOREA,
+				"이미 활성화된 템플릿이 있습니다");
 		service =
 				new PcTemplateAddService(
 						themePcTemplateMapper,
 						new ThemePcTemplateRowMapper(),
 						commonLangModWriteService,
-						langueProperties);
+						langueProperties,
+						messageSource);
 	}
 
 	@Test
@@ -53,8 +61,6 @@ class PcTemplateAddServiceTest {
 							e.setThemePcTemplateId(100L);
 							return 1;
 						});
-		when(themePcTemplateMapper.selectCount(any())).thenReturn(0L);
-
 		PcTemplateAddRequest req = new PcTemplateAddRequest();
 		req.setTemplateTitle("한국어 제목");
 		req.setTemplateDescription("설명");
@@ -73,5 +79,25 @@ class PcTemplateAddServiceTest {
 
 		assertThat(row.get("template_title")).isEqualTo("한국어 제목");
 		assertThat(row.get("template_description")).isEqualTo("설명");
+	}
+
+	@Test
+	void addEnabledIndexTemplateUsesRequestLocaleForConflictMessage() {
+		when(themePcTemplateMapper.selectCount(any())).thenReturn(1L);
+
+		PcTemplateAddRequest req = new PcTemplateAddRequest();
+		req.setTemplateTitle("한국어 제목");
+		req.setTemplateDescription("설명");
+		req.setPageType("index");
+		req.setStatus(1);
+
+		org.springframework.context.i18n.LocaleContextHolder.setLocale(java.util.Locale.KOREA);
+		try {
+			org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.add(38L, "ko-KR", req))
+					.isInstanceOf(cn.shopex.ecshopx.common.exception.ResourceException.class)
+					.hasMessage("이미 활성화된 템플릿이 있습니다");
+		} finally {
+			org.springframework.context.i18n.LocaleContextHolder.resetLocaleContext();
+		}
 	}
 }
