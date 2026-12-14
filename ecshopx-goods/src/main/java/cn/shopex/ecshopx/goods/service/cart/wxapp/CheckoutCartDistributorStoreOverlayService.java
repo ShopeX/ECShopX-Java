@@ -19,6 +19,7 @@ package cn.shopex.ecshopx.goods.service.cart.wxapp;
 import cn.shopex.ecshopx.distribution.domain.DistributorItems;
 import cn.shopex.ecshopx.goods.service.ItemsCategoryDistributorIdResolver;
 import cn.shopex.ecshopx.goods.service.distributor.DistributorItemSkuInfoForStoreService;
+import cn.shopex.ecshopx.goods.service.distributor.DistributorSupplierPlatformCommercialPolicy;
 import cn.shopex.ecshopx.goods.service.items.OnlineRuleInventoryService;
 import java.util.List;
 import java.util.Map;
@@ -110,12 +111,15 @@ public class CheckoutCartDistributorStoreOverlayService {
 			applyPlatformOverlay(target, di);
 			return;
 		}
+		boolean supplierSku =
+				DistributorSupplierPlatformCommercialPolicy.isSupplierPlatformSku(target)
+						|| DistributorSupplierPlatformCommercialPolicy.isSupplierPlatformSku(skuFallback);
 		boolean totalStore = Boolean.TRUE.equals(di.getIsTotalStore());
 		target.put("is_total_store", totalStore);
-		if (di.getPrice() != null && di.getPrice() > 0L) {
+		if (!supplierSku && di.getPrice() != null && di.getPrice() > 0L) {
 			target.put("price", di.getPrice().intValue());
 		}
-		if (totalStore) {
+		if (totalStore || supplierSku) {
 			return;
 		}
 		if (Boolean.TRUE.equals(target.get("is_presale"))) {
@@ -156,7 +160,10 @@ public class CheckoutCartDistributorStoreOverlayService {
 			Map<String, Object> skuFallback,
 			DistributorItems di,
 			boolean writeLogisticsWhenApproveMissing) {
-		if (di.getPrice() != null && di.getPrice() > 0L) {
+		boolean supplierSku =
+				DistributorSupplierPlatformCommercialPolicy.isSupplierPlatformSku(target)
+						|| DistributorSupplierPlatformCommercialPolicy.isSupplierPlatformSku(skuFallback);
+		if (!supplierSku && di.getPrice() != null && di.getPrice() > 0L) {
 			target.put("price", di.getPrice().intValue());
 		}
 		if (Boolean.TRUE.equals(target.get("is_presale"))) {
@@ -175,10 +182,8 @@ public class CheckoutCartDistributorStoreOverlayService {
 		if (writeLogistics) {
 			target.put("logistics_store", platformStore);
 		}
-		if (isSupplierCtx(target, skuFallback)) {
-			if (di.getStore() != null) {
-				target.put("store", di.getStore().intValue());
-			}
+		if (supplierSku) {
+			target.put("store", platformStore);
 			return;
 		}
 		int merged =
@@ -188,17 +193,6 @@ public class CheckoutCartDistributorStoreOverlayService {
 						distributorId,
 						itemId);
 		target.put("store", merged);
-	}
-
-	private static boolean isSupplierCtx(Map<String, Object> target, Map<String, Object> skuFallback) {
-		if (longVal(target.get("supplier_id"), 0L) > 0L || longVal(target.get("supplier_item_id"), 0L) > 0L) {
-			return true;
-		}
-		if (skuFallback == null) {
-			return false;
-		}
-		return longVal(skuFallback.get("supplier_id"), 0L) > 0L
-				|| longVal(skuFallback.get("supplier_item_id"), 0L) > 0L;
 	}
 
 	private static String stringVal(Object v) {

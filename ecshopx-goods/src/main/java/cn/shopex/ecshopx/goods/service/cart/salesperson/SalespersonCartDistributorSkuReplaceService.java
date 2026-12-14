@@ -18,6 +18,7 @@ package cn.shopex.ecshopx.goods.service.cart.salesperson;
 
 import cn.shopex.ecshopx.distribution.domain.DistributorItems;
 import cn.shopex.ecshopx.distribution.repository.DistributorItemsRepository;
+import cn.shopex.ecshopx.goods.service.distributor.DistributorSupplierPlatformCommercialPolicy;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
@@ -50,12 +51,12 @@ public class SalespersonCartDistributorSkuReplaceService {
 			row.put("distributor_id", distributorId);
 			if (di != null) {
 				row.put("distributor_store", di.getStore() != null ? di.getStore().intValue() : -1);
+				boolean supplierSku = DistributorSupplierPlatformCommercialPolicy.isSupplierPlatformSku(row);
 				boolean totalStore = Boolean.TRUE.equals(di.getIsTotalStore());
-				// 门店访问一律读门店销售价；库存仍仅在 is_total_store=false 时覆盖
-				if (di.getPrice() != null) {
+				if (!supplierSku && di.getPrice() != null) {
 					row.put("price", di.getPrice().intValue());
 				}
-				if (!totalStore) {
+				if (!supplierSku && !totalStore) {
 					if (di.getStore() != null) {
 						row.put("store", di.getStore());
 					}

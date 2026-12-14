@@ -25,6 +25,7 @@ import cn.shopex.ecshopx.goods.domain.ItemsMedicine;
 import cn.shopex.ecshopx.goods.repository.ItemsMedicineRepository;
 import cn.shopex.ecshopx.goods.repository.ItemsRepository;
 import cn.shopex.ecshopx.goods.service.distributor.DistributorItemSkuInfoForStoreService;
+import cn.shopex.ecshopx.goods.service.distributor.DistributorSupplierPlatformCommercialPolicy;
 import cn.shopex.ecshopx.goods.service.items.ItemLogisticsStoreEnricher;
 import cn.shopex.ecshopx.goods.service.items.ItemSpecImageLookupService;
 import cn.shopex.ecshopx.orders.domain.Cart;
@@ -175,12 +176,12 @@ public class WxappDistributorCartAddCoreService {
 		if (shopId > 0L && shopType != null && !"community".equals(shopType)) {
 			DistributorItems row = distributorItemSkuInfoForStoreService.findRow(companyId, itemId, shopId);
 			if (row != null) {
+				boolean supplierSku = DistributorSupplierPlatformCommercialPolicy.skipDistributorCommercialOverlay(baseItem);
 				boolean totalStore = row.getIsTotalStore() == null || Boolean.TRUE.equals(row.getIsTotalStore());
-				// 门店访问一律读门店销售价；库存仍仅在 is_total_store=false 时覆盖
-				if (row.getPrice() != null && row.getPrice() > 0L) {
+				if (!supplierSku && row.getPrice() != null && row.getPrice() > 0L) {
 					price = row.getPrice().intValue();
 				}
-				if (!totalStore) {
+				if (!supplierSku && !totalStore) {
 					long distStore = row.getStore() == null ? 0L : row.getStore();
 					effectiveStore = (int) Math.min(distStore, Integer.MAX_VALUE);
 				}

@@ -484,7 +484,12 @@ public class ItemsRepository {
 		LambdaQueryWrapper<Items> w = new LambdaQueryWrapper<>();
 		w.eq(Items::getCompanyId, companyId)
 				.eq(Items::getItemId, itemId)
-				.select(Items::getItemId, Items::getSupplierItemId, Items::getGoodsId, Items::getApproveStatus);
+				.select(
+						Items::getItemId,
+						Items::getSupplierId,
+						Items::getSupplierItemId,
+						Items::getGoodsId,
+						Items::getApproveStatus);
 		return mapper.selectList(w);
 	}
 
@@ -506,7 +511,12 @@ public class ItemsRepository {
 		LambdaQueryWrapper<Items> w = new LambdaQueryWrapper<>();
 		w.eq(Items::getCompanyId, companyId)
 				.in(Items::getGoodsId, goodsIds)
-				.select(Items::getItemId, Items::getSupplierItemId, Items::getGoodsId, Items::getApproveStatus);
+				.select(
+						Items::getItemId,
+						Items::getSupplierId,
+						Items::getSupplierItemId,
+						Items::getGoodsId,
+						Items::getApproveStatus);
 		return mapper.selectList(w);
 	}
 

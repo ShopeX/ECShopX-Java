@@ -26,6 +26,7 @@ import cn.shopex.ecshopx.goods.domain.Items;
 import cn.shopex.ecshopx.goods.domain.ItemsRelTags;
 import cn.shopex.ecshopx.goods.mapper.ItemsMapper;
 import cn.shopex.ecshopx.goods.repository.ItemsRelTagsRepository;
+import cn.shopex.ecshopx.goods.service.distributor.DistributorSupplierPlatformCommercialPolicy;
 import cn.shopex.ecshopx.goods.service.items.ItemLogisticsStoreEnricher;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import java.util.ArrayList;
@@ -149,7 +150,8 @@ public class OperatorCartSkuLoadFacadeImpl implements OperatorCartSkuLoadFacade 
 			if (di != null && Boolean.FALSE.equals(di.getIsCanSale())) {
 				r.setSaleDisabled(true);
 			}
-			if (di != null && di.getPrice() != null && di.getPrice() > 0) {
+			boolean supplierSku = DistributorSupplierPlatformCommercialPolicy.isSupplierPlatformSku(it);
+			if (di != null && !supplierSku && di.getPrice() != null && di.getPrice() > 0) {
 				r.setUnitPriceFen(di.getPrice().intValue());
 			}
 			if (di == null) {
@@ -163,7 +165,11 @@ public class OperatorCartSkuLoadFacadeImpl implements OperatorCartSkuLoadFacade 
 				r.setStore(0);
 				continue;
 			}
-			r.setStore(shopStore);
+			if (supplierSku && it != null) {
+				r.setStore(it.getStore() != null ? Math.max(0, it.getStore()) : 0);
+			} else {
+				r.setStore(shopStore);
+			}
 		}
 		return rows;
 	}

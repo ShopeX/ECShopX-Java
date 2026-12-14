@@ -28,6 +28,7 @@ import cn.shopex.ecshopx.goods.repository.ItemsMedicineRepository;
 import cn.shopex.ecshopx.goods.repository.ItemsRepository;
 import cn.shopex.ecshopx.goods.service.ItemsCategoryDistributorIdResolver;
 import cn.shopex.ecshopx.goods.service.distributor.DistributorItemSkuInfoForStoreService;
+import cn.shopex.ecshopx.goods.service.distributor.DistributorSupplierPlatformCommercialPolicy;
 import cn.shopex.ecshopx.goods.service.items.ItemLogisticsStoreEnricher;
 import cn.shopex.ecshopx.goods.service.items.ItemSpecImageLookupService;
 import cn.shopex.ecshopx.goods.service.items.OnlineRuleInventoryService;
@@ -337,7 +338,8 @@ public class WxappH5CartAddSupport {
 			DistributorItems row = distributorItemSkuInfoForStoreService.findRow(companyId, itemId, shopId);
 			if (row != null) {
 				boolean platformShop = itemsCategoryDistributorIdResolver.isBbcPlatformMenuType(companyId);
-				if (row.getPrice() != null && row.getPrice() > 0L) {
+				boolean supplierSku = DistributorSupplierPlatformCommercialPolicy.skipDistributorCommercialOverlay(baseItem);
+				if (!supplierSku && row.getPrice() != null && row.getPrice() > 0L) {
 					price = row.getPrice().intValue();
 				}
 				if (platformShop) {
@@ -348,8 +350,7 @@ public class WxappH5CartAddSupport {
 					}
 				} else {
 					boolean totalStore = row.getIsTotalStore() == null || Boolean.TRUE.equals(row.getIsTotalStore());
-					// 门店访问一律读门店销售价；库存仍仅在 is_total_store=false 时覆盖（standard 展示后由规则合并覆盖）
-					if (!totalStore) {
+					if (!supplierSku && !totalStore) {
 						long distStore = row.getStore() == null ? 0L : row.getStore();
 						effectiveStore = (int) Math.min(distStore, Integer.MAX_VALUE);
 					}

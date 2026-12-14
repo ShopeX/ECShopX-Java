@@ -209,7 +209,11 @@ public class DistributorItemsPagedAddRunner {
 			boolean isShow = defaultItemId == itemId;
 			Integer sup = item.getSupplierId();
 			boolean isTotalStore = sup != null && sup > 0;
-			long price = item.getPrice() != null ? item.getPrice().longValue() : 0L;
+			boolean supplierSku = isTotalStore;
+			long price =
+					supplierSku
+							? 0L
+							: (item.getPrice() != null ? item.getPrice().longValue() : 0L);
 			DistributorItems rowEx = byItemId.get(itemId);
 			if (rowEx == null) {
 				DistributorItems ins = new DistributorItems();

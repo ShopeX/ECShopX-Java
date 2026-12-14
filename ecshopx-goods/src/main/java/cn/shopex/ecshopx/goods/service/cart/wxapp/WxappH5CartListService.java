@@ -24,6 +24,7 @@ import cn.shopex.ecshopx.distribution.service.DistributorListQueryService;
 import cn.shopex.ecshopx.distribution.service.HandleValidCartValidShopIdsService;
 import cn.shopex.ecshopx.goods.repository.GoodsPresaleConfigRepository;
 import cn.shopex.ecshopx.goods.service.distributor.DistributorItemSkuInfoForStoreService;
+import cn.shopex.ecshopx.goods.service.distributor.DistributorSupplierPlatformCommercialPolicy;
 import cn.shopex.ecshopx.goods.service.distributor.DistributorItemsRelListCoreService;
 import cn.shopex.ecshopx.goods.service.items.ItemAvailableStoreResolver;
 import cn.shopex.ecshopx.goods.service.items.ItemLogisticsStoreEnricher;
@@ -1625,7 +1626,10 @@ public class WxappH5CartListService {
 		}
 		if (sid > 0L && c.getItemId() != null && !"community".equals(shopType)) {
 			var row = distributorItemSkuInfoForStoreService.findRow(companyId, c.getItemId(), sid);
-			if (row != null && row.getPrice() != null && row.getPrice() > 0L) {
+			if (row != null
+					&& !DistributorSupplierPlatformCommercialPolicy.isSupplierPlatformSku(sku)
+					&& row.getPrice() != null
+					&& row.getPrice() > 0L) {
 				line.put("price", row.getPrice().intValue());
 			}
 		}

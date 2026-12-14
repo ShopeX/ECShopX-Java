@@ -18,6 +18,7 @@ package cn.shopex.ecshopx.goods.service.items;
 
 import cn.shopex.ecshopx.distribution.domain.DistributorItems;
 import cn.shopex.ecshopx.distribution.repository.DistributorItemsRepository;
+import cn.shopex.ecshopx.goods.service.distributor.DistributorSupplierPlatformCommercialPolicy;
 import cn.shopex.ecshopx.common.orders.port.AdminOrderDetailDistributionSupportPort;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -136,12 +137,15 @@ public class DistributorItemsDetailMergeService {
 			applyPlatformShopOverlay(target, di, distributorId, mainRow, replaceApprove);
 			return;
 		}
+		boolean supplierSku = DistributorSupplierPlatformCommercialPolicy.isSupplierPlatformSku(target);
 		boolean totalStore = truthy(di.getIsTotalStore());
-		// 门店访问一律读门店销售价；库存仍仅在 is_total_store=false 时覆盖
-		if (di.getPrice() != null) {
-			target.put("price", di.getPrice().intValue());
+		if (!supplierSku) {
+			// 平台自建：门店销售价；库存仅在独立门店库存时覆盖
+			if (di.getPrice() != null) {
+				target.put("price", di.getPrice().intValue());
+			}
 		}
-		if (!totalStore) {
+		if (!supplierSku && !totalStore) {
 			// 对齐 PHP DistributorItemsService::replaceItemInfo：替换店存前保留总部/池子可补货量到 logistics_store
 			if ("onsale".equals(str(target.get("approve_status")))) {
 				target.put("logistics_store", toInt(target.get("store")));
