@@ -16,10 +16,14 @@
 
 package cn.shopex.ecshopx.goods.service.wxapp;
 
+import cn.shopex.ecshopx.goods.domain.Items;
+import cn.shopex.ecshopx.goods.repository.ItemsRepository;
 import cn.shopex.ecshopx.goods.service.ItemsCategoryDistributorIdResolver;
 import cn.shopex.ecshopx.goods.service.cart.salesperson.SalespersonCartDistributorSkuReplaceService;
+import cn.shopex.ecshopx.goods.service.distributor.DistributorSupplierPlatformCommercialPolicy;
 import cn.shopex.ecshopx.goods.service.items.OnlineRuleInventoryService;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -36,14 +40,17 @@ public class WxappStandardDistributorSkuListReplaceService {
 	private final ItemsCategoryDistributorIdResolver itemsCategoryDistributorIdResolver;
 	private final SalespersonCartDistributorSkuReplaceService salespersonCartDistributorSkuReplaceService;
 	private final OnlineRuleInventoryService onlineRuleInventoryService;
+	private final ItemsRepository itemsRepository;
 
 	public WxappStandardDistributorSkuListReplaceService(
 			ItemsCategoryDistributorIdResolver itemsCategoryDistributorIdResolver,
 			SalespersonCartDistributorSkuReplaceService salespersonCartDistributorSkuReplaceService,
-			OnlineRuleInventoryService onlineRuleInventoryService) {
+			OnlineRuleInventoryService onlineRuleInventoryService,
+			ItemsRepository itemsRepository) {
 		this.itemsCategoryDistributorIdResolver = itemsCategoryDistributorIdResolver;
 		this.salespersonCartDistributorSkuReplaceService = salespersonCartDistributorSkuReplaceService;
 		this.onlineRuleInventoryService = onlineRuleInventoryService;
+		this.itemsRepository = itemsRepository;
 	}
 
 	public void applyIfNeeded(long companyId, Map<String, Object> params, List<Map<String, Object>> list) {
@@ -61,6 +68,7 @@ public class WxappStandardDistributorSkuListReplaceService {
 			return;
 		}
 		salespersonCartDistributorSkuReplaceService.apply(companyId, distributorId, list);
+		refreshSupplierPlatformListPrice(companyId, list);
 		// ECX-11188/F-235：列表 store/v_store 按生效规则合并可售（供应商行保持现状）
 		List<Long> itemIds = new ArrayList<>();
 		Set<Map<String, Object>> supplierRows = new HashSet<>();
@@ -90,6 +98,38 @@ public class WxappStandardDistributorSkuListReplaceService {
 		// C 端可售库存已走库存规则；旧开关对前端无意义，不落列表响应
 		for (Map<String, Object> row : list) {
 			row.remove("is_total_store");
+		}
+	}
+
+	/** ES 快照里门店价可能非 0；供应商铺货 C 端售价 SSOT 为平台池 {@code items.price}。 */
+	private void refreshSupplierPlatformListPrice(long companyId, List<Map<String, Object>> list) {
+		List<Long> supplierItemIds = new ArrayList<>();
+		for (Map<String, Object> row : list) {
+			if (!DistributorSupplierPlatformCommercialPolicy.isSupplierPlatformSku(row)) {
+				continue;
+			}
+			long rowItemId = longVal(row.get("item_id"));
+			if (rowItemId > 0L) {
+				supplierItemIds.add(rowItemId);
+			}
+		}
+		if (supplierItemIds.isEmpty()) {
+			return;
+		}
+		Map<Long, Items> platformByItemId = new HashMap<>();
+		for (Items it : itemsRepository.listByCompanyAndItemIds(companyId, supplierItemIds)) {
+			if (it.getItemId() != null) {
+				platformByItemId.put(it.getItemId().longValue(), it);
+			}
+		}
+		for (Map<String, Object> row : list) {
+			if (!DistributorSupplierPlatformCommercialPolicy.isSupplierPlatformSku(row)) {
+				continue;
+			}
+			Items platform = platformByItemId.get(longVal(row.get("item_id")));
+			if (platform != null && platform.getPrice() != null && platform.getPrice() > 0) {
+				row.put("price", platform.getPrice());
+			}
 		}
 	}
 

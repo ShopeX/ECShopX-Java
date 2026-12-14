@@ -5,6 +5,8 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import cn.shopex.ecshopx.goods.domain.Items;
+import cn.shopex.ecshopx.goods.repository.ItemsRepository;
 import cn.shopex.ecshopx.goods.service.ItemsCategoryDistributorIdResolver;
 import cn.shopex.ecshopx.goods.service.cart.salesperson.SalespersonCartDistributorSkuReplaceService;
 import cn.shopex.ecshopx.goods.service.items.OnlineRuleInventoryService;
@@ -24,6 +26,7 @@ class WxappStandardDistributorSkuListReplaceServiceTest {
 	@Mock ItemsCategoryDistributorIdResolver itemsCategoryDistributorIdResolver;
 	@Mock SalespersonCartDistributorSkuReplaceService salespersonCartDistributorSkuReplaceService;
 	@Mock OnlineRuleInventoryService onlineRuleInventoryService;
+	@Mock ItemsRepository itemsRepository;
 
 	private WxappStandardDistributorSkuListReplaceService service;
 
@@ -32,7 +35,7 @@ class WxappStandardDistributorSkuListReplaceServiceTest {
 		service =
 				new WxappStandardDistributorSkuListReplaceService(
 						itemsCategoryDistributorIdResolver, salespersonCartDistributorSkuReplaceService,
-						onlineRuleInventoryService);
+						onlineRuleInventoryService, itemsRepository);
 	}
 
 	@Test
@@ -62,6 +65,28 @@ class WxappStandardDistributorSkuListReplaceServiceTest {
 		assertThat(listCaptor.getValue()).isSameAs(list);
 		assertThat(row.get("v_store")).isEqualTo(1);
 		assertThat(row.containsKey("is_total_store")).isFalse();
+	}
+
+	@Test
+	void applyIfNeeded_supplierRow_usesPlatformPoolPriceNotEsSnapshot() {
+		when(itemsCategoryDistributorIdResolver.resolveProductModel(38L)).thenReturn("standard");
+		LinkedHashMap<String, Object> params = new LinkedHashMap<>();
+		params.put("is_can_sale", Boolean.TRUE);
+		params.put("distributor_id", 129L);
+		LinkedHashMap<String, Object> row = new LinkedHashMap<>();
+		row.put("item_id", 10711L);
+		row.put("supplier_id", 246L);
+		row.put("price", 199);
+		List<Map<String, Object>> list = new java.util.ArrayList<>();
+		list.add(row);
+		Items platform = new Items();
+		platform.setItemId(10711);
+		platform.setPrice(299);
+		when(itemsRepository.listByCompanyAndItemIds(38L, List.of(10711L))).thenReturn(List.of(platform));
+
+		service.applyIfNeeded(38L, params, list);
+
+		assertThat(row.get("price")).isEqualTo(299);
 	}
 
 	@Test

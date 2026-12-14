@@ -29,6 +29,7 @@ import cn.shopex.ecshopx.goods.repository.GoodsPresaleConfigRepository;
 import cn.shopex.ecshopx.goods.repository.ItemsRelCatsRepository;
 import cn.shopex.ecshopx.goods.repository.ItemsRelTagsRepository;
 import cn.shopex.ecshopx.goods.repository.ItemsTagsRepository;
+import cn.shopex.ecshopx.goods.service.distributor.DistributorSupplierPlatformCommercialPolicy;
 import cn.shopex.ecshopx.goods.service.presale.GoodsListHasStockPolicy;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import java.util.ArrayList;
@@ -306,6 +307,9 @@ public class MybatisSearchIndexSourceLoader implements SearchIndexSourceLoader {
 			long defaultItemId,
 			Items anchor,
 			Map<Long, DistributorItems> distByItemId) {
+		if (DistributorSupplierPlatformCommercialPolicy.isSupplierPlatformSku(anchor)) {
+			return null;
+		}
 		if (distributorId <= 0) {
 			return null;
 		}

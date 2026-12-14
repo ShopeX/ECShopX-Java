@@ -25,6 +25,17 @@ import org.junit.jupiter.api.Test;
 class SearchIndexMapperTest {
 
 	@Test
+	void hqPriceUsedWhenDistributorPriceAbsent() {
+		SearchIndexSource src = SearchIndexSource.builder()
+				.companyId(1).distributorId(9).defaultItemId(100)
+				.hqPriceFen(29900).distributorPriceFen(null)
+				.marketPriceFen(59900)
+				.build();
+		GoodsSearchDocument doc = new SearchIndexMapper().toDocument(src);
+		assertThat(doc.salePrice()).isEqualTo(29900);
+	}
+
+	@Test
 	void storePriceOverridesHqPrice() {
 		SearchIndexSource src = SearchIndexSource.builder()
 				.companyId(1).distributorId(9).defaultItemId(100)
