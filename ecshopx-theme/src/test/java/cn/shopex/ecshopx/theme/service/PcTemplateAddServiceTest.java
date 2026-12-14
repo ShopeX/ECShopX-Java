@@ -16,10 +16,10 @@ import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.springframework.context.support.StaticMessageSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.context.support.ResourceBundleMessageSource;
 
 @ExtendWith(MockitoExtension.class)
 class PcTemplateAddServiceTest {
@@ -31,18 +31,16 @@ class PcTemplateAddServiceTest {
 	private CommonLangModWriteService commonLangModWriteService;
 
 	private LangueProperties langueProperties;
-	private StaticMessageSource messageSource;
+	private ResourceBundleMessageSource messageSource;
 	private PcTemplateAddService service;
 
 	@BeforeEach
 	void setUp() {
 		langueProperties = new LangueProperties();
 		langueProperties.setDefaultLang("zh-CN");
-		messageSource = new StaticMessageSource();
-		messageSource.addMessage(
-				"theme.pc_template.already_enabled",
-				java.util.Locale.KOREA,
-				"이미 활성화된 템플릿이 있습니다");
+		messageSource = new ResourceBundleMessageSource();
+		messageSource.setBasenames("theme-messages");
+		messageSource.setDefaultEncoding("UTF-8");
 		service =
 				new PcTemplateAddService(
 						themePcTemplateMapper,
