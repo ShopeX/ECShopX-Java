@@ -114,6 +114,9 @@ class WxappOfflinePaymentUploadVoucherOrderProcessLogDispatchPublishProbeTest {
 		order.setPayType("offline_pay");
 		order.setSalesmanId(0L);
 		order.setTotalFee("9900");
+		order.setIsPresale(true);
+		order.setPayStatus("NOTPAY");
+		when(presalePaymentStateService.cashPayableOf(companyId, orderId, "deposit")).thenReturn(1500);
 		order.setShopId(3L);
 		order.setDistributorId(0L);
 
@@ -133,6 +136,12 @@ class WxappOfflinePaymentUploadVoucherOrderProcessLogDispatchPublishProbeTest {
 		when(normalOrdersMapper.update(isNull(), any())).thenReturn(1);
 
 		service.uploadOfflineVoucher(httpServletRequest, merged, auth);
+
+		ArgumentCaptor<OfflinePayment> payment = ArgumentCaptor.forClass(OfflinePayment.class);
+		verify(offlinePaymentMapper).insert(payment.capture());
+		assertEquals("deposit", payment.getValue().getNodeType());
+		assertEquals(1500L, payment.getValue().getTotalFee());
+		assertEquals(1500L, payment.getValue().getPayFee());
 
 		verify(dispatchFacade, times(1))
 				.publishEvent(

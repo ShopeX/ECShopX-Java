@@ -142,13 +142,16 @@ public class WxappOfflinePaymentUploadVoucherService {
 		entity.setUserId(order.getUserId() == null ? 0L : order.getUserId());
 		entity.setShopId(order.getShopId() == null ? 0L : order.getShopId());
 		entity.setDistributorId(order.getDistributorId() == null ? 0L : order.getDistributorId());
-		long orderTotalFee = OfflinePaymentPayFeeSupport.parseTotalFeeToLong(order.getTotalFee());
-		entity.setTotalFee(orderTotalFee);
-		// 预售按当前节点现金应付记账，不能用整单金额
-		entity.setPayFee(
-				nodeType.isEmpty()
-						? OfflinePaymentPayFeeSupport.resolveUploadPayFee(merged.get("pay_fee"), orderTotalFee)
-						: presalePaymentStateService.cashPayableOf(companyId, orderId, nodeType));
+		if (nodeType.isEmpty()) {
+			long orderTotalFee = OfflinePaymentPayFeeSupport.parseTotalFeeToLong(order.getTotalFee());
+			entity.setTotalFee(orderTotalFee);
+			entity.setPayFee(OfflinePaymentPayFeeSupport.resolveUploadPayFee(merged.get("pay_fee"), orderTotalFee));
+		} else {
+			// 预售凭证只记录本次定金、尾款或全款的现金应付金额。
+			long nodeFee = presalePaymentStateService.cashPayableOf(companyId, orderId, nodeType);
+			entity.setTotalFee(nodeFee);
+			entity.setPayFee(nodeFee);
+		}
 		entity.setCheckStatus(0);
 		entity.setBankAccountId(acc.getId());
 		entity.setBankAccountName(nullToEmpty(acc.getBankAccountName()));
