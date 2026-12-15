@@ -68,6 +68,7 @@ class WxappOrderCancelServicePayedPendingFullCancelDelegatesToAdminProbeTest {
 	void payed_pending_delivery_buyer_cancel_delegates_to_admin_normal_order_full_cancel_execute() {
 		OrderAssociations assoc = payedPendingAssoc();
 		when(orderAssociationsMapper.selectOne(any())).thenReturn(assoc);
+		when(normalOrdersMapper.selectOne(any())).thenReturn(new NormalOrders());
 		when(adminNormalOrderFullCancelService.execute(
 						eq(1L),
 						eq("buyer"),
@@ -120,6 +121,7 @@ class WxappOrderCancelServicePayedPendingFullCancelDelegatesToAdminProbeTest {
 	void other_reason_overrides_preset_cancel_reason_when_both_present() {
 		OrderAssociations assoc = payedPendingAssoc();
 		when(orderAssociationsMapper.selectOne(any())).thenReturn(assoc);
+		when(normalOrdersMapper.selectOne(any())).thenReturn(new NormalOrders());
 		when(adminNormalOrderFullCancelService.execute(
 						eq(1L),
 						eq("buyer"),

@@ -9,6 +9,7 @@ import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -161,7 +162,7 @@ class AdminNormalOrderFullCancelServiceUnshippedRefundSplitTest {
 
 		when(normalOrdersMapper.update(any(), any())).thenReturn(1);
 		when(orderAssociationsMapper.update(any(), any())).thenReturn(1);
-		when(orderAssociationsMapper.selectOne(any()))
+		lenient().when(orderAssociationsMapper.selectOne(any()))
 				.thenAnswer(
 						inv -> {
 							OrderAssociations a = new OrderAssociations();
@@ -351,7 +352,7 @@ class AdminNormalOrderFullCancelServiceUnshippedRefundSplitTest {
 
 		when(normalOrdersMapper.update(any(), any())).thenReturn(1);
 		when(orderAssociationsMapper.update(any(), any())).thenReturn(1);
-		when(orderAssociationsMapper.selectOne(any()))
+		lenient().when(orderAssociationsMapper.selectOne(any()))
 				.thenAnswer(
 						inv -> {
 							OrderAssociations a = new OrderAssociations();
@@ -521,7 +522,7 @@ class AdminNormalOrderFullCancelServiceUnshippedRefundSplitTest {
 		when(supplierOrderMapper.update(any(), any())).thenReturn(1);
 		when(normalOrdersMapper.update(any(), any())).thenReturn(1);
 		when(orderAssociationsMapper.update(any(), any())).thenReturn(1);
-		when(orderAssociationsMapper.selectOne(any()))
+		lenient().when(orderAssociationsMapper.selectOne(any()))
 				.thenAnswer(
 						inv -> {
 							OrderAssociations a = new OrderAssociations();

@@ -4,11 +4,15 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import cn.shopex.ecshopx.aftersales.service.AftersalesRefundService;
+import cn.shopex.ecshopx.aftersales.domain.AftersalesRefund;
+import cn.shopex.ecshopx.orders.mapper.NormalOrdersItemsMapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import cn.shopex.ecshopx.common.dispatch.JushuitanTradeCancelDispatchPublisher;
 import cn.shopex.ecshopx.common.dispatch.NormalOrderCancelDispatchPublisher;
 import cn.shopex.ecshopx.common.dispatch.ThirdPartyTradeUpdateDispatchPublisher;
@@ -43,6 +47,8 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.context.ApplicationEventPublisher;
@@ -60,10 +66,11 @@ class AdminNormalOrderFullCancelServicePresaleDepositPhaseTest {
 		TableInfoHelper.initTableInfo(new MapperBuilderAssistant(cfg, ""), SupplierOrder.class);
 	}
 
-	@Test
+	@ParameterizedTest
+	@ValueSource(longs = {0L, 246L})
 	@DisplayName("ADVANCE_PAY 申请取消：WAIT_CHECK + READY 矩阵退款，不当场 CANCEL")
 	@SuppressWarnings("unchecked")
-	void depositPhaseCancel_createsReadyRefundAndWaitProcess() {
+	void depositPhaseCancel_createsReadyRefundAndWaitProcess(long supplierId) {
 		NormalOrdersMapper normalOrdersMapper = mock(NormalOrdersMapper.class);
 		SupplierOrderMapper supplierOrderMapper = mock(SupplierOrderMapper.class);
 		CancelOrdersMapper cancelOrdersMapper = mock(CancelOrdersMapper.class);
@@ -72,7 +79,14 @@ class AdminNormalOrderFullCancelServicePresaleDepositPhaseTest {
 		TradeCancelSettingRedisService tradeCancelSettingRedisService = mock(TradeCancelSettingRedisService.class);
 		OrderSuccessTradeReadPort orderSuccessTradeReadPort = mock(OrderSuccessTradeReadPort.class);
 		AftersalesRefundService aftersalesRefundService = mock(AftersalesRefundService.class);
-		NormalOrderStatusUpdateService statusUpdateService = mock(NormalOrderStatusUpdateService.class);
+		NormalOrderStatusUpdateService statusUpdateService =
+				new NormalOrderStatusUpdateService(normalOrdersMapper, mock(NormalOrdersItemsMapper.class),
+						supplierOrderMapper, orderAssociationsMapper);
+		when(supplierOrderMapper.findSoleCancelSupplierId(1L, 300L))
+				.thenReturn(supplierId == 0L ? null : supplierId);
+		when(supplierOrderMapper.selectCount(any())).thenReturn(0L, supplierId == 0L ? 0L : 1L);
+		when(normalOrdersMapper.update(any(), any())).thenReturn(1);
+		TradeRefundDispatchPublisher tradeRefundPublisher = mock(TradeRefundDispatchPublisher.class);
 		NormalOrderFullCancelItemStoreRestoreService storeRestore =
 				mock(NormalOrderFullCancelItemStoreRestoreService.class);
 		OrderPresaleCancelRefundService presaleCancelRefund =
@@ -152,7 +166,7 @@ class AdminNormalOrderFullCancelServicePresaleDepositPhaseTest {
 						mock(JushuitanTradeCancelDispatchPublisher.class),
 						mock(WdtErpTradeCancelDispatchPublisher.class),
 						mock(NormalOrderCancelDispatchPublisher.class),
-						mock(TradeRefundDispatchPublisher.class),
+						tradeRefundPublisher,
 						mock(ThirdPartyTradeUpdateDispatchPublisher.class),
 						storeRestore,
 						statusUpdateService,
@@ -167,28 +181,60 @@ class AdminNormalOrderFullCancelServicePresaleDepositPhaseTest {
 		assertThat(result.get("refund_status")).isEqualTo("WAIT_CHECK");
 		assertThat(result.get("progress")).isEqualTo(0);
 
-		verify(statusUpdateService).applyStatusUpdate(1L, 300L, 0L, null, "WAIT_PROCESS");
+		assertThat(result.get("supplier_id")).isEqualTo(supplierId);
+		ArgumentCaptor<CancelOrders> cancelCaptor = ArgumentCaptor.forClass(CancelOrders.class);
+		verify(cancelOrdersMapper).insert(cancelCaptor.capture());
+		assertThat(cancelCaptor.getValue().getSupplierId()).isEqualTo(supplierId);
+		assertThat(cancelCaptor.getValue().getRefundStatus()).isEqualTo("WAIT_CHECK");
+
+		ArgumentCaptor<LambdaUpdateWrapper<NormalOrders>> parentUpdate = ArgumentCaptor.forClass(LambdaUpdateWrapper.class);
+		verify(normalOrdersMapper).update(isNull(), parentUpdate.capture());
+		assertThat(parentUpdate.getValue().getSqlSet()).contains("cancel_status=").doesNotContain("order_status=", "pay_status=");
+		assertThat(parentUpdate.getValue().getParamNameValuePairs()).containsValue("WAIT_PROCESS");
+		if (supplierId > 0L) {
+			ArgumentCaptor<LambdaUpdateWrapper<SupplierOrder>> childUpdate = ArgumentCaptor.forClass(LambdaUpdateWrapper.class);
+			verify(supplierOrderMapper).update(isNull(), childUpdate.capture());
+			assertThat(childUpdate.getValue().getSqlSet()).contains("cancel_status=").doesNotContain("order_status=", "pay_status=");
+			assertThat(childUpdate.getValue().getParamNameValuePairs()).containsValue("WAIT_PROCESS");
+		} else {
+			verify(supplierOrderMapper, never()).update(any(), any());
+		}
+		ArgumentCaptor<Map<String, Object>> dispatchCaptor = ArgumentCaptor.forClass(Map.class);
+		verify(tradeRefundPublisher).publish(dispatchCaptor.capture());
+		assertThat(dispatchCaptor.getValue()).containsEntry("supplier_id", supplierId);
 		verify(storeRestore, never()).restoreOnCancelSuccess(any(Long.class), any(Long.class), any(Long.class));
 		verify(presaleCancelRefund, never()).onNotPayCancel(any(), any());
 
 		ArgumentCaptor<Map<String, Object>> refundCaptor = ArgumentCaptor.forClass(Map.class);
 		verify(aftersalesRefundService).createRefund(refundCaptor.capture());
+		assertThat(refundCaptor.getValue().get("supplier_id")).isEqualTo(supplierId);
 		assertThat(refundCaptor.getValue().get("refund_fee")).isEqualTo(5700);
 		assertThat(refundCaptor.getValue().get("refund_point")).isEqualTo(300);
 		assertThat(refundCaptor.getValue().get("refund_status")).isEqualTo("READY");
 	}
 
-	@Test
+	@ParameterizedTest
+	@ValueSource(longs = {0L, 246L})
 	@DisplayName("全款预售已付待发货取消：WAIT_CHECK + READY，不走售后自动退")
 	@SuppressWarnings("unchecked")
-	void fullPayedCancel_createsReadyRefundAndWaitProcess() {
+	void fullPayedCancel_createsReadyRefundAndWaitProcess(long supplierId) {
 		NormalOrdersMapper normalOrdersMapper = mock(NormalOrdersMapper.class);
+		SupplierOrderMapper supplierOrderMapper = mock(SupplierOrderMapper.class);
+		when(supplierOrderMapper.findSoleCancelSupplierId(1L, 301L))
+				.thenReturn(supplierId == 0L ? null : supplierId);
+		TradeRefundDispatchPublisher tradeRefundPublisher = mock(TradeRefundDispatchPublisher.class);
 		CancelOrdersMapper cancelOrdersMapper = mock(CancelOrdersMapper.class);
 		OrderAssociationsMapper orderAssociationsMapper = mock(OrderAssociationsMapper.class);
 		NormalOrdersRelDadaMapper normalOrdersRelDadaMapper = mock(NormalOrdersRelDadaMapper.class);
 		TradeCancelSettingRedisService tradeCancelSettingRedisService = mock(TradeCancelSettingRedisService.class);
 		OrderSuccessTradeReadPort orderSuccessTradeReadPort = mock(OrderSuccessTradeReadPort.class);
 		AftersalesRefundService aftersalesRefundService = mock(AftersalesRefundService.class);
+		AftersalesRefund freshRefund = new AftersalesRefund();
+		freshRefund.setRefundBn(987L);
+		freshRefund.setRefundStatus("READY");
+		when(aftersalesRefundService.findSingleForConfirmCancel(
+				eq(1L), eq(301L), eq(supplierId), isNull(), eq(List.of("READY"))))
+				.thenReturn(freshRefund);
 		NormalOrderStatusUpdateService statusUpdateService = mock(NormalOrderStatusUpdateService.class);
 		OrderPresaleCancelRefundService presaleCancelRefund = mock(OrderPresaleCancelRefundService.class);
 
@@ -249,7 +295,7 @@ class AdminNormalOrderFullCancelServicePresaleDepositPhaseTest {
 		AdminNormalOrderFullCancelService svc =
 				new AdminNormalOrderFullCancelService(
 						normalOrdersMapper,
-						mock(SupplierOrderMapper.class),
+						supplierOrderMapper,
 						cancelOrdersMapper,
 						orderAssociationsMapper,
 						normalOrdersRelDadaMapper,
@@ -265,7 +311,7 @@ class AdminNormalOrderFullCancelServicePresaleDepositPhaseTest {
 						mock(JushuitanTradeCancelDispatchPublisher.class),
 						mock(WdtErpTradeCancelDispatchPublisher.class),
 						mock(NormalOrderCancelDispatchPublisher.class),
-						mock(TradeRefundDispatchPublisher.class),
+						tradeRefundPublisher,
 						mock(ThirdPartyTradeUpdateDispatchPublisher.class),
 						mock(NormalOrderFullCancelItemStoreRestoreService.class),
 						statusUpdateService,
@@ -278,10 +324,18 @@ class AdminNormalOrderFullCancelServicePresaleDepositPhaseTest {
 				svc.execute(1L, "shop", 0L, 0L, 100L, "13800000000", 301L, "不想要了", Map.of(), "shop");
 
 		assertThat(result.get("refund_status")).isEqualTo("WAIT_CHECK");
+		assertThat(result.get("supplier_id")).isEqualTo(supplierId);
+		ArgumentCaptor<CancelOrders> cancelCaptor = ArgumentCaptor.forClass(CancelOrders.class);
+		verify(cancelOrdersMapper).insert(cancelCaptor.capture());
+		assertThat(cancelCaptor.getValue().getSupplierId()).isEqualTo(supplierId);
+		ArgumentCaptor<Map<String, Object>> dispatchCaptor = ArgumentCaptor.forClass(Map.class);
+		verify(tradeRefundPublisher).publish(dispatchCaptor.capture());
+		assertThat(dispatchCaptor.getValue()).containsEntry("supplier_id", supplierId).containsEntry("refund_bn", 987L);
 		verify(statusUpdateService).applyStatusUpdate(1L, 301L, 0L, null, "WAIT_PROCESS");
 
 		ArgumentCaptor<Map<String, Object>> refundCaptor = ArgumentCaptor.forClass(Map.class);
 		verify(aftersalesRefundService).createRefund(refundCaptor.capture());
+		assertThat(refundCaptor.getValue().get("supplier_id")).isEqualTo(supplierId);
 		assertThat(refundCaptor.getValue().get("refund_fee")).isEqualTo(100);
 		assertThat(refundCaptor.getValue().get("refund_status")).isEqualTo("READY");
 		assertThat(refundCaptor.getValue().get("refund_type")).isEqualTo("1");

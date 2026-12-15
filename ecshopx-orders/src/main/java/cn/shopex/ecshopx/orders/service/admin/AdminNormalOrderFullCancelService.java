@@ -324,6 +324,8 @@ public class AdminNormalOrderFullCancelService {
 			if (!supplierMode) {
 				ensureNoPendingSupplierSubCancel(companyId, orderId);
 			}
+			Long soleCancelSupplierId =
+					!supplierMode ? supplierOrderMapper.findSoleCancelSupplierId(companyId, orderId) : null;
 			cancelRow =
 					insertOrUpdateCancelForPayed(
 							companyId,
@@ -333,7 +335,8 @@ public class AdminNormalOrderFullCancelService {
 							normalOrder,
 							supplierOrder,
 							reasonText,
-							cancelFromNorm);
+							cancelFromNorm,
+							soleCancelSupplierId);
 			OrderPresaleCancelRefundService.Outcome presaleOutcome = null;
 			if (!supplierMode && normalOrder != null) {
 				// 后管/非买家：强制退定金；C 买家仍读快照（待发货不可退只退尾款）
@@ -351,7 +354,7 @@ public class AdminNormalOrderFullCancelService {
 					&& !supplierMode
 					&& normalOrder != null) {
 				createPresaleMatrixReadyRefund(
-						companyId, userId, orderId, normalOrder, presaleOutcome.decision());
+						companyId, userId, orderId, normalOrder, presaleOutcome.decision(), cancelRow);
 			} else if (!skipStandardPayedRefund) {
 				createPayedRefunds(
 						companyId,
@@ -419,7 +422,10 @@ public class AdminNormalOrderFullCancelService {
 				&& cancelRow.getCancelId() > 0) {
 			tradeRefundPayload.put("action", "cancel_order");
 			mergeFreshPreorderRefundFieldsIntoPayload(
-					companyId, orderId, supplierMode, supplierMode ? supplierId : 0L, tradeRefundPayload);
+					companyId,
+					orderId,
+					cancelRow.getSupplierId() == null ? 0L : cancelRow.getSupplierId(),
+					tradeRefundPayload);
 		}
 
 		Map<String, Object> cancelDispatchPayload = new LinkedHashMap<>();
@@ -436,13 +442,11 @@ public class AdminNormalOrderFullCancelService {
 	private void mergeFreshPreorderRefundFieldsIntoPayload(
 			long companyId,
 			long orderId,
-			boolean supplierMode,
-			long supplierFilterId,
+			long refundSupplierId,
 			Map<String, Object> tradeRefundPayload) {
-		long sid = supplierMode && supplierFilterId > 0L ? supplierFilterId : 0L;
 		AftersalesRefund latest =
 				aftersalesRefundService.findSingleForConfirmCancel(
-						companyId, orderId, sid, null, List.of("READY"));
+						companyId, orderId, refundSupplierId, null, List.of("READY"));
 		if (latest == null) {
 			return;
 		}
@@ -609,16 +613,15 @@ public class AdminNormalOrderFullCancelService {
 			NormalOrders normalOrder,
 			SupplierOrder supplierOrder,
 			String reasonText,
-			String cancelFromForRecord) {
+			String cancelFromForRecord,
+			Long soleCancelSupplierId) {
 		LambdaQueryWrapper<CancelOrders> cq = new LambdaQueryWrapper<>();
 		cq.eq(CancelOrders::getCompanyId, companyId)
 				.eq(CancelOrders::getOrderId, supplierMode ? supplierOrder.getOrderId() : normalOrder.getOrderId())
 				.eq(CancelOrders::getUserId, userId);
-		if (supplierMode) {
-			cq.eq(CancelOrders::getSupplierId, supplierId);
-		} else {
-			cq.eq(CancelOrders::getSupplierId, 0L);
-		}
+		long cancelSupplierScope =
+				supplierMode ? supplierId : (soleCancelSupplierId == null ? 0L : soleCancelSupplierId);
+		cq.eq(CancelOrders::getSupplierId, cancelSupplierScope);
 		CancelOrders existing = cancelOrdersMapper.selectOne(cq.last("LIMIT 1"));
 		Map<String, Object> setting = tradeCancelSettingRedisService.getCancelSetting(companyId);
 		boolean repeat = Boolean.TRUE.equals(setting.get("repeat_cancel"));
@@ -639,7 +642,7 @@ public class AdminNormalOrderFullCancelService {
 		} else {
 			data.setOrderId(normalOrder.getOrderId());
 			data.setCompanyId(normalOrder.getCompanyId());
-			data.setSupplierId(0L);
+			data.setSupplierId(soleCancelSupplierId == null ? 0L : soleCancelSupplierId);
 			data.setShopId(normalOrder.getShopId() == null ? 0L : normalOrder.getShopId());
 			data.setUserId(normalOrder.getUserId());
 			data.setDistributorId(normalOrder.getDistributorId() == null ? 0L : normalOrder.getDistributorId());
@@ -682,7 +685,7 @@ public class AdminNormalOrderFullCancelService {
 		row.setDistributorId(data.getDistributorId());
 		row.setOrderType(data.getOrderType());
 		row.setShopId(data.getShopId());
-		row.setSupplierId(supplierMode ? supplierId : 0L);
+		row.setSupplierId(data.getSupplierId());
 		row.setTotalFee(data.getTotalFee());
 		row.setPoint(data.getPoint());
 		row.setPayType(data.getPayType());
@@ -741,10 +744,7 @@ public class AdminNormalOrderFullCancelService {
 				supplierMode ? safe(supplierOrder.getPayType()) : safe(normalOrder.getPayType());
 		String refundChannel = "offline_pay".equalsIgnoreCase(tradePayType) ? "offline" : "original";
 
-		long refundSupplierId =
-				supplierMode
-						? (supplierOrder.getSupplierId() == null ? 0L : supplierOrder.getSupplierId())
-						: 0L;
+		long refundSupplierId = cancelRow.getSupplierId() == null ? 0L : cancelRow.getSupplierId();
 		String freightType =
 				supplierMode ? safe(supplierOrder.getFreightType()) : safe(normalOrder.getFreightType());
 		Map<String, Object> p = baseRefundParams(companyId, userId, orderId, trade, tradeId, shopId, distributorId);
@@ -779,7 +779,8 @@ public class AdminNormalOrderFullCancelService {
 			long userId,
 			long orderId,
 			NormalOrders normalOrder,
-			cn.shopex.ecshopx.orders.service.normal.create.OrderPresaleRefundPolicy.Decision decision) {
+			cn.shopex.ecshopx.orders.service.normal.create.OrderPresaleRefundPolicy.Decision decision,
+			CancelOrders cancelRow) {
 		List<OrderPresaleCancelRefundService.NodeReadyRefundSlice> slices =
 				orderPresaleCancelRefundService.buildReadyRefundSlices(normalOrder, decision);
 		if (slices.isEmpty()) {
@@ -797,7 +798,7 @@ public class AdminNormalOrderFullCancelService {
 			int refundPoint = slice.refundPoint();
 			String refundChannel = "offline_pay".equalsIgnoreCase(tradePayType) ? "offline" : "original";
 			Map<String, Object> p = baseRefundParams(companyId, userId, orderId, trade, tradeId, shopId, distributorId);
-			p.put("supplier_id", 0L);
+			p.put("supplier_id", cancelRow.getSupplierId() == null ? 0L : cancelRow.getSupplierId());
 			p.put("refund_fee", refundFee);
 			p.put("refund_point", refundPoint);
 			p.put("return_freight", 0);
