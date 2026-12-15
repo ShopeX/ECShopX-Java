@@ -202,6 +202,8 @@ public class WxappOrderListFilterAssembler {
 				// 待付款 = 还有钱要付（ECX-10653）：普通未付款单 + 预售待付定金/待付尾款单
 				// （预售单全付清时状态机才置 order_status=PAYED，故 NOTPAY 天然涵盖待付定金/待付尾款）
 				f.put("order_status", "NOTPAY");
+				// 列表与 pager.count 用同一秒判断截止边界。
+				f.put("wxapp_pending_payment_at", java.time.Instant.now().getEpochSecond());
 			}
 			case 6 -> {
 				// F-108/Q9（ECX-10653）：待发货 = 已付清 + 未发货/部分发货 + 未自提

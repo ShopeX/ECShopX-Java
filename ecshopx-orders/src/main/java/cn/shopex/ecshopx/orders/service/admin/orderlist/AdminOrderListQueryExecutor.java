@@ -476,7 +476,7 @@ public class AdminOrderListQueryExecutor {
 		applyPrescriptionExists(w, companyId, filter);
 	}
 
-	private static void applyNotpayAutoCancelConstraint(LambdaQueryWrapper<NormalOrders> w, Map<String, Object> filter) {
+	static void applyNotpayAutoCancelConstraint(LambdaQueryWrapper<NormalOrders> w, Map<String, Object> filter) {
 		Object osNeq = filter.get("order_status|neq");
 		if (osNeq != null && StringUtils.hasText(String.valueOf(osNeq).trim())) {
 			return;
@@ -488,13 +488,23 @@ public class AdminOrderListQueryExecutor {
 		if (!"NOTPAY".equals(str(filter.get("order_status")))) {
 			return;
 		}
-		int now = (int) (System.currentTimeMillis() / 1000L);
-		w.apply(
-				"( (orders_normal_orders.pay_type = {0} AND orders_normal_orders.offline_payment_status = {1}) OR ( (orders_normal_orders.pay_type <> {0} OR orders_normal_orders.offline_payment_status = {2}) AND CAST(orders_normal_orders.auto_cancel_time AS SIGNED) > {3} ) )",
-				"offline_pay",
-				0,
-				-1,
-				now);
+		String constraint = "( (orders_normal_orders.pay_type = {0} AND orders_normal_orders.offline_payment_status = {1}) OR ( (orders_normal_orders.pay_type <> {0} OR orders_normal_orders.offline_payment_status = {2}) AND CAST(orders_normal_orders.auto_cancel_time AS SIGNED) > {3} ) )";
+		long now = System.currentTimeMillis() / 1000L;
+		if (filter.get("wxapp_pending_payment_at") instanceof Long requestedAt) {
+			now = requestedAt;
+			// 已付定金单只走尾款截止判断，不回落到普通单的关单时间或线下支付状态。
+			constraint = """
+					(CASE WHEN orders_normal_orders.is_presale = 1
+					       AND orders_normal_orders.pay_status IN ('ADVANCE_PAY', 'TAIL_PAY')
+					 THEN orders_normal_orders.cancel_status NOT IN ('WAIT_PROCESS', 'REFUND_PROCESS', 'SUCCESS')
+					      AND COALESCE(NULLIF(orders_normal_orders.tail_pay_deadline, 0),
+					          CAST(JSON_UNQUOTE(JSON_EXTRACT(IF(JSON_VALID(orders_normal_orders.presale_snapshot),
+					              orders_normal_orders.presale_snapshot, NULL), '$.tail_end')) AS SIGNED)) >= {3}
+					 WHEN orders_normal_orders.is_presale = 1 AND orders_normal_orders.pay_status = 'PAYED' THEN FALSE
+					 ELSE %s END)
+					""".formatted(constraint);
+		}
+		w.apply(constraint, "offline_pay", 0, -1, now);
 	}
 
 	private static void applyPrescriptionExists(

@@ -15,6 +15,16 @@ class WxappOrderListFilterAssemblerStatusSwitchTest {
 			new WxappOrderListFilterAssembler(mock(AdminOrderDetailDistributionSupportPort.class));
 
 	@Test
+	void onlyPendingPaymentTabSetsSharedQueryTime() {
+		Map<String, Object> auth = Map.of("user_id", 1001L);
+		var pending = assembler.built(141L, auth, Map.of("order_type", "normal", "status", "5")).filter();
+		assertThat(pending).containsEntry("order_status", "NOTPAY");
+		assertThat(pending.get("wxapp_pending_payment_at")).isInstanceOf(Long.class);
+		assertThat(assembler.built(141L, auth, Map.of("order_type", "normal", "status", "0")).filter())
+				.doesNotContainKey("wxapp_pending_payment_at");
+	}
+
+	@Test
 	@DisplayName("status=8：部分发货 → PAYED + PARTAIL")
 	void status8_filtersPartialDelivery() {
 		Map<String, Object> auth = new LinkedHashMap<>();
