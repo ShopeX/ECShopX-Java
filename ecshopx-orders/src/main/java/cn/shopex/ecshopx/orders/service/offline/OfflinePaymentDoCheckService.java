@@ -187,7 +187,7 @@ public class OfflinePaymentDoCheckService {
 			try {
 				if (cs == 1) {
 					executeConfirm(
-							id, companyId, orderIdNum, operatorId, operatorType, operatorName, body, payFeeBd);
+							id, companyId, orderIdNum, operatorId, operatorType, operatorName, body, payFeeBd, row.getNodeType());
 				} else {
 					executeRefuse(
 							id,
@@ -227,7 +227,8 @@ public class OfflinePaymentDoCheckService {
 			String operatorType,
 			String operatorName,
 			Map<String, Object> body,
-			BigDecimal payFeeBd) {
+			BigDecimal payFeeBd,
+			String nodeType) {
 		String operatorNameStored = operatorName == null ? "" : operatorName;
 		transactionTemplate.executeWithoutResult(status -> {
 			try {
@@ -249,7 +250,8 @@ public class OfflinePaymentDoCheckService {
 					"线下转账审核通过",
 					"审核通过",
 					buildFirstConfirmParams(id, orderIdNum, operatorNameStored, body));
-			String tradeId = updateTradeStatus(companyId, orderIdNum, operatorId, operatorType);
+			String tradeId = updateTradeStatus(companyId, orderIdNum, operatorId, operatorType, nodeType,
+					payFeeBd.setScale(0, RoundingMode.HALF_UP).longValue());
 			Trade reloaded = tradeMapper.selectById(tradeId);
 			Map<String, Object> tradeRow =
 					OFFLINE_PAYMENT_SNAKE_ROW.convertValue(reloaded, new TypeReference<>() {});
@@ -377,13 +379,21 @@ public class OfflinePaymentDoCheckService {
 		return p;
 	}
 
-	private String updateTradeStatus(long companyId, long orderIdNum, long operatorId, String operatorType) {
-		// 预售定金/尾款同一订单各有交易单：定金单已 SUCCESS，须取当前待付那张
-		Trade trade = tradeMapper.selectOne(new LambdaQueryWrapper<Trade>()
+	private String updateTradeStatus(long companyId, long orderIdNum, long operatorId, String operatorType,
+			String nodeType, long payFee) {
+		LambdaQueryWrapper<Trade> pending = new LambdaQueryWrapper<Trade>()
 				.eq(Trade::getCompanyId, String.valueOf(companyId))
 				.eq(Trade::getOrderId, String.valueOf(orderIdNum))
-				.eq(Trade::getTradeState, "NOTPAY")
-				.last("LIMIT 1"));
+				.eq(Trade::getTradeState, "NOTPAY");
+		if (!trimToEmpty(nodeType).isEmpty()) {
+			// 节点来自已保存的凭证，不接受审核请求传入的节点，也不选择其它支付渠道。
+			pending.eq(Trade::getPayType, "offline_pay").eq(Trade::getPayFee, payFee)
+					.and(w -> w.eq(Trade::getPresaleNodeType, nodeType).or().isNull(Trade::getPresaleNodeType))
+					.orderByDesc(Trade::getPresaleNodeType); // 精确阶段优先，NULL 仅兼容历史流水
+		} else {
+			pending.isNull(Trade::getPresaleNodeType);
+		}
+		Trade trade = tradeMapper.selectOne(pending.last("LIMIT 1"));
 		if (trade == null) {
 			throw new ResourceException("更新已处理，不需要更新");
 		}

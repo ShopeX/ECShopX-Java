@@ -140,7 +140,8 @@ class OrdersPaymentDoPaymentServicePaymentSubjectTest {
 						companysRedisTemplate,
 						hfpayPayPort,
 						vipGradeMembercardTradePaidPort,
-						paymentSubjectDistributorIdPort);
+						paymentSubjectDistributorIdPort,
+						mock(cn.shopex.ecshopx.orders.service.normal.create.OrderPresalePaymentStateService.class));
 	}
 
 	@Test

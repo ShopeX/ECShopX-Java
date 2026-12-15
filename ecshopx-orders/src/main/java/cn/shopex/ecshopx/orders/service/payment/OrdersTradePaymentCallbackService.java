@@ -53,8 +53,6 @@ public class OrdersTradePaymentCallbackService {
 	private final OrdersTradeFinishDispatchPublisher ordersTradeFinishDispatchPublisher;
 	private final WdtErpTradeFinishDispatchPublisher wdtErpTradeFinishDispatchPublisher;
 	private final ObjectProvider<VipGradeMembercardTradePaidPort> vipGradeMembercardTradePaidPort;
-	private final cn.shopex.ecshopx.orders.service.normal.create.OrderPresalePaymentStateService presalePaymentStateService;
-	private final cn.shopex.ecshopx.orders.mapper.NormalOrdersMapper normalOrdersMapper;
 
 	public OrdersTradePaymentCallbackService(
 			TradeMapper tradeMapper,
@@ -63,9 +61,7 @@ public class OrdersTradePaymentCallbackService {
 			JushuitanTradeFinishDispatchPublisher jushuitanTradeFinishDispatchPublisher,
 			OrdersTradeFinishDispatchPublisher ordersTradeFinishDispatchPublisher,
 			WdtErpTradeFinishDispatchPublisher wdtErpTradeFinishDispatchPublisher,
-			ObjectProvider<VipGradeMembercardTradePaidPort> vipGradeMembercardTradePaidPort,
-			cn.shopex.ecshopx.orders.service.normal.create.OrderPresalePaymentStateService presalePaymentStateService,
-			cn.shopex.ecshopx.orders.mapper.NormalOrdersMapper normalOrdersMapper) {
+			ObjectProvider<VipGradeMembercardTradePaidPort> vipGradeMembercardTradePaidPort) {
 		this.tradeMapper = tradeMapper;
 		this.objectMapper = objectMapper;
 		this.redisTemplate = redisTemplate;
@@ -73,8 +69,6 @@ public class OrdersTradePaymentCallbackService {
 		this.ordersTradeFinishDispatchPublisher = ordersTradeFinishDispatchPublisher;
 		this.wdtErpTradeFinishDispatchPublisher = wdtErpTradeFinishDispatchPublisher;
 		this.vipGradeMembercardTradePaidPort = vipGradeMembercardTradePaidPort;
-		this.presalePaymentStateService = presalePaymentStateService;
-		this.normalOrdersMapper = normalOrdersMapper;
 	}
 
 	public void applyTradePaymentNotify(String outTradeNo, String status, Map<String, Object> options) {
@@ -137,58 +131,7 @@ public class OrdersTradePaymentCallbackService {
 		}
 		if ("SUCCESS".equals(status)) {
 			publishSystemLinkTradeFinishAfterSuccess(outTradeNo);
-			completePresaleNodeOnSuccess(trade);
 		}
-	}
-
-	/**
-	 * 预售订单支付成功（ECX-10800 编排挂载）：按订单当前 pay_status 完成对应节点——
-	 * NOTPAY → 定金/全款节点；TAIL_PAY → 尾款节点。非预售单无操作。
-	 * 节点状态机内部幂等（重复回调不重复流转）。
-	 */
-	private void completePresaleNodeOnSuccess(Trade trade) {
-		if (trade.getOrderId() == null || trade.getCompanyId() == null) {
-			return;
-		}
-		try {
-			long orderId = Long.parseLong(trade.getOrderId().trim());
-			cn.shopex.ecshopx.orders.domain.NormalOrders order = normalOrdersMapper.selectOne(
-					new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<cn.shopex.ecshopx.orders.domain.NormalOrders>()
-							.eq(cn.shopex.ecshopx.orders.domain.NormalOrders::getOrderId, orderId));
-			if (order == null || !Boolean.TRUE.equals(order.getIsPresale())) {
-				return;
-			}
-			String orderStatus = order.getOrderStatus() == null ? "" : order.getOrderStatus().trim();
-			String orderPayStatus = order.getPayStatus() == null ? "" : order.getPayStatus().trim();
-			if ("CANCEL".equals(orderStatus) || "CLOSED".equals(orderPayStatus)) {
-				return;
-			}
-			long companyId = order.getCompanyId() == null ? 0L : order.getCompanyId();
-			String tradeId = trade.getTradeId() == null ? null : trade.getTradeId().trim();
-			switch (order.getPayStatus() == null ? "" : order.getPayStatus()) {
-				case "NOTPAY" -> {
-					if ("full".equals(presaleTypeOf(order))) {
-						presalePaymentStateService.completeFull(companyId, orderId, tradeId);
-					} else {
-						presalePaymentStateService.completeDeposit(companyId, orderId, tradeId);
-					}
-				}
-				case "ADVANCE_PAY", "TAIL_PAY" ->
-						presalePaymentStateService.completeTailAfterChannelSuccess(companyId, orderId, tradeId);
-				default -> {
-					// 其他中间态无操作
-				}
-			}
-		} catch (NumberFormatException ignored) {
-			// 非数字订单号（非本仓订单）忽略
-		}
-	}
-
-	private String presaleTypeOf(cn.shopex.ecshopx.orders.domain.NormalOrders order) {
-		if (order.getPresaleSnapshot() != null && order.getPresaleSnapshot().contains("\"presale_type\":\"full\"")) {
-			return "full";
-		}
-		return "deposit";
 	}
 
 	private void publishSystemLinkTradeFinishAfterSuccess(String tradeId) {

@@ -224,6 +224,16 @@ public class WxappOrderCreateService {
 			data.put("alipay_user_id", stringVal(authInfo.get("alipay_user_id")));
 		}
 
+		if (Boolean.TRUE.equals(result.get("is_presale"))) {
+			// 旧版创单即支付入口也必须使用当前节点现金应付，不能用整单金额。
+			wxappOrderNewCreateResponsePayFieldsEnricher.enrich(companyId, result);
+			int nodeCash = parseFeeToInt(result.get("pay_fee"));
+			if (nodeCash == 0) {
+				return result; // 0 元节点在创单时已处理，不创建渠道交易
+			}
+			data.put("pay_fee", nodeCash);
+			data.put("auto_cancel_time", result.get("auto_cancel_time"));
+		}
 		Map<String, Object> payResult = ordersPaymentDoPaymentService.doPayment(authInfo, data, false);
 		payResult.put("team_id", result.get("team_id"));
 		payResult.put("order_created", result.get("create_time"));

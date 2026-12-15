@@ -193,6 +193,20 @@ class OrderPresalePaymentStateServiceTest {
 		verify(orderMapper).update(any(), any(LambdaUpdateWrapper.class));
 	}
 
+	@Test
+	void completeTailRejectsDepositTradeReuse() {
+		OrderPresalePaymentNode tail = node("tail", 222, 91, 0, "NOTPAY");
+		OrderPresalePaymentNode deposit = node("deposit", 13, 9, 0, "PAYED");
+		deposit.setTradeId("tid-deposit");
+		when(nodeMapper.selectOne(any())).thenReturn(tail, deposit);
+
+		assertThatThrownBy(() -> service.completeTail(COMPANY_ID, ORDER_ID, "tid-deposit"))
+				.isInstanceOf(ResourceException.class);
+
+		verify(nodeMapper, never()).update(any(), any(LambdaUpdateWrapper.class));
+		verify(orderMapper, never()).update(any(), any(LambdaUpdateWrapper.class));
+	}
+
 	/** 尾款完成 → 订单 PAYED。 */
 	@Test
 	void completeTailMarksOrderPayed() {

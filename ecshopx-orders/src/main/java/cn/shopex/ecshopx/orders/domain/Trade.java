@@ -56,6 +56,10 @@ public class Trade {
     @MpField(value = "trade_source_type", columnType = "string", nullable = true, comment = "交易单来源类型。可选值有 membercard-会员卡购买;normal-实体订单购买;servers-服务订单购买;normal_community-社区订单购买;diposit-预存款购买;order_pay-买单购买;")
     private String tradeSourceType;
 
+    /** 预售支付节点类型；普通单和历史交易为空。 */
+    @MpField(value = "presale_node_type", columnType = "string", length = 15, nullable = true, comment = "预售支付节点类型 deposit=定金 tail=尾款 full=全款")
+    private String presaleNodeType;
+
     /** 购买用户 */
     @MpField(value = "user_id", columnType = "string", comment = "购买用户")
     private String userId;

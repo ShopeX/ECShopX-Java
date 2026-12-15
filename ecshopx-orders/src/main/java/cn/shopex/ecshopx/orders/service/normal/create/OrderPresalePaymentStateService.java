@@ -7,6 +7,7 @@ import cn.shopex.ecshopx.orders.domain.NormalOrders;
 import cn.shopex.ecshopx.orders.domain.OrderPresalePaymentNode;
 import cn.shopex.ecshopx.orders.mapper.NormalOrdersMapper;
 import cn.shopex.ecshopx.orders.mapper.OrderPresalePaymentNodeMapper;
+import cn.shopex.ecshopx.orders.service.presale.OrderPresalePayableNodeResolver;
 import cn.shopex.ecshopx.orders.service.presale.OrderPresaleSnapshotSupport;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
@@ -115,6 +116,10 @@ public class OrderPresalePaymentStateService {
 	@Transactional(rollbackFor = Exception.class)
 	public void completeTail(long companyId, long orderId, String tradeId) {
 		OrderPresalePaymentNode node = requireNode(companyId, orderId, "tail");
+		String depositTradeId = depositChannelTradeId(companyId, orderId);
+		if (StringUtils.hasText(tradeId) && tradeId.trim().equals(depositTradeId)) {
+			throw new ResourceException("尾款支付不能复用定金支付单号");
+		}
 		if (!markNodePayed(node, tradeId)) {
 			return;
 		}
@@ -220,6 +225,37 @@ public class OrderPresalePaymentStateService {
 		orderMapper.update(null, u);
 	}
 
+	/** 共用建单入口：只认平台订单及待付节点，不从支付入参推断节点。 */
+	public String resolveTradeNodeType(long companyId, long orderId, int payFee, String payType) {
+		NormalOrders order = orderMapper.selectOne(new LambdaQueryWrapper<NormalOrders>()
+				.eq(NormalOrders::getCompanyId, companyId)
+				.eq(NormalOrders::getOrderId, orderId));
+		if (order == null || !Boolean.TRUE.equals(order.getIsPresale())) {
+			return null;
+		}
+		String nodeType = OrderPresalePayableNodeResolver.resolveFromOrder(order);
+		if (nodeType == null || "CANCEL".equals(trimOrderStatus(order.getOrderStatus()))) {
+			throw new ResourceException("当前预售订单不需要支付");
+		}
+		if ("tail".equals(nodeType)) {
+			Integer start = OrderPresaleSnapshotSupport.tailStartEpoch(order.getPresaleSnapshot());
+			Integer end = OrderPresaleSnapshotSupport.tailEndEpoch(order.getPresaleSnapshot());
+			long now = Instant.now().getEpochSecond();
+			if (start == null || end == null || now < start || now > end) {
+				throw new ResourceException("不在尾款支付时间内");
+			}
+		}
+		OrderPresalePaymentNode node = requireNode(companyId, orderId, nodeType);
+		if (!"NOTPAY".equals(node.getPayStatus())) {
+			throw new ResourceException("当前预售节点不需要支付");
+		}
+		int cash = cashPayable(node);
+		if ("point".equals(payType) ? cash != 0 : cash != payFee) {
+			throw new ResourceException("预售支付金额与节点应付金额不一致");
+		}
+		return nodeType;
+	}
+
 	/** 节点现金应付 = 节点应付 − 积分抵扣 − 储值抵扣（AC-003/005）。 */
 	public int cashPayable(OrderPresalePaymentNode node) {
 		int amount = node.getAmount() == null ? 0 : node.getAmount();
@@ -235,6 +271,14 @@ public class OrderPresalePaymentStateService {
 				.eq(OrderPresalePaymentNode::getOrderId, orderId)
 				.eq(OrderPresalePaymentNode::getNodeType, nodeType));
 		return node == null ? 0 : cashPayable(node);
+	}
+
+	public boolean isBoundPaidTrade(long companyId, long orderId, String tradeId) {
+		return nodeMapper.exists(new LambdaQueryWrapper<OrderPresalePaymentNode>()
+				.eq(OrderPresalePaymentNode::getCompanyId, companyId)
+				.eq(OrderPresalePaymentNode::getOrderId, orderId)
+				.eq(OrderPresalePaymentNode::getTradeId, tradeId)
+				.eq(OrderPresalePaymentNode::getPayStatus, "PAYED"));
 	}
 
 	/** 定金节点已付时对应的渠道 {@code trade_id}；否则 {@code null}（等额尾款与定金用单号区分）。 */

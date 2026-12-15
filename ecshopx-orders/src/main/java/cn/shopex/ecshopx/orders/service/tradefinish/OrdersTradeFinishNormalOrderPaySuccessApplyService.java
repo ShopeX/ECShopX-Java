@@ -24,6 +24,7 @@ import cn.shopex.ecshopx.orders.mapper.NormalOrdersItemsMapper;
 import cn.shopex.ecshopx.orders.mapper.NormalOrdersMapper;
 import cn.shopex.ecshopx.orders.mapper.OrderAssociationsMapper;
 import cn.shopex.ecshopx.orders.service.normal.create.OrderPresalePaymentStateService;
+import cn.shopex.ecshopx.orders.service.presale.OrderPresaleSnapshotSupport;
 import cn.shopex.ecshopx.orders.service.setting.OrderValiditySettingRedisReadService;
 import cn.shopex.ecshopx.supplier.domain.SupplierOrder;
 import cn.shopex.ecshopx.supplier.mapper.SupplierOrderMapper;
@@ -164,7 +165,8 @@ public class OrdersTradeFinishNormalOrderPaySuccessApplyService {
 							.eq(SupplierOrder::getOrderId, orderId)
 							.in(SupplierOrder::getOrderStatus, "NOTPAY", "PART_PAYMENT")
 							.set(SupplierOrder::getOrderStatus, targetOrderStatus)
-							.set(SupplierOrder::getPayStatus, "PAYED"));
+							.set(SupplierOrder::getPayStatus, "PAYED")
+							.set(SupplierOrder::getUpdateTime, (int) (System.currentTimeMillis() / 1000L)));
 		}
 
 		existing.setOrderStatus(targetOrderStatus);
@@ -186,11 +188,64 @@ public class OrdersTradeFinishNormalOrderPaySuccessApplyService {
 			NormalOrders order,
 			String tradeSource) {
 		String payStatus = trim(order.getPayStatus());
-		String presaleType = presaleTypeOf(order);
-		String tradeId = trim(tradeFinishPayload.get("trade_id"));
-		if (tradeId.isEmpty()) {
-			tradeId = null;
+		if ("CANCEL".equals(trim(order.getOrderStatus())) || "CLOSED".equals(payStatus)) {
+			return Optional.empty();
 		}
+		String nodeType = trim(tradeFinishPayload.get("presale_node_type"));
+		String tradeId = trim(tradeFinishPayload.get("trade_id"));
+		if (!nodeType.isEmpty()) {
+			if (!applyMarkedPresaleTrade(companyId, orderId, payStatus, nodeType, tradeId, tradeFinishPayload)) {
+				return Optional.empty();
+			}
+		} else if (!applyLegacyPresaleTrade(companyId, orderId, payStatus, presaleTypeOf(order),
+				tradeId.isEmpty() ? null : tradeId, tradeFinishPayload)) {
+			return Optional.empty();
+		}
+
+		NormalOrders after =
+				normalOrdersMapper.selectOne(
+						new LambdaQueryWrapper<NormalOrders>()
+								.eq(NormalOrders::getCompanyId, companyId)
+								.eq(NormalOrders::getOrderId, orderId)
+								.last("LIMIT 1"));
+		return syncPresaleOrderPaySuccess(tradeFinishPayload, companyId, orderId, tradeSource, after);
+	}
+
+	boolean isBoundPresaleTrade(long companyId, long orderId, String tradeId) {
+		return presalePaymentStateService.isBoundPaidTrade(companyId, orderId, tradeId);
+	}
+
+	private boolean applyMarkedPresaleTrade(long companyId, long orderId, String payStatus, String nodeType,
+			String tradeId, Map<String, Object> payload) {
+		if (tradeId.isEmpty() || "PAYED".equals(payStatus)
+				|| !("deposit".equals(nodeType) || "full".equals(nodeType) || "tail".equals(nodeType))) {
+			return false;
+		}
+		// cur_pay_fee is the original amount before conversion to the channel currency.
+		int fee = intVal(payload.getOrDefault("cur_pay_fee", payload.get("pay_fee")));
+		if ("point".equals(trim(payload.get("pay_type")))) {
+			fee = 0; // point trade amounts are in points, not cents
+		}
+		if (fee != presalePaymentStateService.cashPayableOf(companyId, orderId, nodeType)) {
+			return false;
+		}
+		switch (nodeType) {
+			case "deposit" -> presalePaymentStateService.completeDeposit(companyId, orderId, tradeId);
+			case "full" -> presalePaymentStateService.completeFull(companyId, orderId, tradeId);
+			case "tail" -> {
+				if (tradeId.equals(presalePaymentStateService.depositChannelTradeId(companyId, orderId))) {
+					return false;
+				}
+				presalePaymentStateService.completeTailAfterChannelSuccess(companyId, orderId, tradeId);
+				presalePaymentStateService.syncOrderPayedIfTailAlreadyPaid(companyId, orderId);
+			}
+			default -> throw new IllegalStateException("Unknown presale node: " + nodeType);
+		}
+		return true;
+	}
+
+	private boolean applyLegacyPresaleTrade(long companyId, long orderId, String payStatus, String presaleType,
+			String tradeId, Map<String, Object> tradeFinishPayload) {
 		switch (payStatus) {
 			case "NOTPAY" -> {
 				if ("full".equals(presaleType)) {
@@ -200,27 +255,38 @@ public class OrdersTradeFinishNormalOrderPaySuccessApplyService {
 				}
 			}
 			case "ADVANCE_PAY", "TAIL_PAY" -> {
-				// 定金渠道成功常先回调 completeDeposit 再 TradeFinish；ADVANCE_PAY 须用 pay_fee 区分尾款 trade
+				// 仅无标记的历史交易使用旧的金额/单号判断。
 				if (!shouldApplyTailTradeFinish(companyId, orderId, payStatus, presaleType, tradeFinishPayload)) {
-					return Optional.empty();
+					return false;
 				}
 				presalePaymentStateService.completeTailAfterChannelSuccess(companyId, orderId, tradeId);
 				presalePaymentStateService.syncOrderPayedIfTailAlreadyPaid(companyId, orderId);
 			}
 			default -> {
-				if (!presalePaymentStateService.syncOrderPayedIfTailAlreadyPaid(companyId, orderId)) {
-					return Optional.empty();
-				}
+				return presalePaymentStateService.syncOrderPayedIfTailAlreadyPaid(companyId, orderId);
 			}
 		}
+		return true;
+	}
 
-		NormalOrders after =
-				normalOrdersMapper.selectOne(
-						new LambdaQueryWrapper<NormalOrders>()
-								.eq(NormalOrders::getCompanyId, companyId)
-								.eq(NormalOrders::getOrderId, orderId)
-								.last("LIMIT 1"));
-		if (after == null || !"PAYED".equals(trim(after.getPayStatus()))) {
+	private Optional<Map<String, Object>> syncPresaleOrderPaySuccess(Map<String, Object> tradeFinishPayload,
+			long companyId, long orderId, String tradeSource, NormalOrders after) {
+		if (after == null) {
+			return Optional.empty();
+		}
+		if ("ADVANCE_PAY".equals(trim(after.getPayStatus()))) {
+			supplierOrderMapper.update(
+					null,
+					new LambdaUpdateWrapper<SupplierOrder>()
+							.eq(SupplierOrder::getCompanyId, companyId)
+							.eq(SupplierOrder::getOrderId, orderId)
+							.eq(SupplierOrder::getOrderStatus, "NOTPAY")
+							.in(SupplierOrder::getPayStatus, "NOTPAY", "ADVANCE_PAY", "TAIL_PAY")
+							.set(SupplierOrder::getPayStatus, "ADVANCE_PAY")
+							.set(SupplierOrder::getUpdateTime, (int) (System.currentTimeMillis() / 1000L)));
+			return Optional.empty();
+		}
+		if (!"PAYED".equals(trim(after.getPayStatus()))) {
 			return Optional.empty();
 		}
 
@@ -247,7 +313,8 @@ public class OrdersTradeFinishNormalOrderPaySuccessApplyService {
 							.eq(SupplierOrder::getOrderId, orderId)
 							.in(SupplierOrder::getOrderStatus, "NOTPAY", "PART_PAYMENT")
 							.set(SupplierOrder::getOrderStatus, targetOrderStatus)
-							.set(SupplierOrder::getPayStatus, "PAYED"));
+							.set(SupplierOrder::getPayStatus, "PAYED")
+							.set(SupplierOrder::getUpdateTime, (int) (System.currentTimeMillis() / 1000L)));
 		}
 
 		after.setOrderStatus(targetOrderStatus);
@@ -258,15 +325,15 @@ public class OrdersTradeFinishNormalOrderPaySuccessApplyService {
 	}
 
 	private static String presaleTypeOf(NormalOrders order) {
-		if (order.getPresaleSnapshot() != null && order.getPresaleSnapshot().contains("\"presale_type\":\"full\"")) {
+		if ("full".equals(OrderPresaleSnapshotSupport.presaleType(order.getPresaleSnapshot()))) {
 			return "full";
 		}
 		return "deposit";
 	}
 
 	/**
-	 * TradeFinish 尾款推进：{@code TAIL_PAY} 固定；{@code ADVANCE_PAY} 须本笔 {@code pay_fee} 对齐尾款现金应付。
-	 * 定金/尾款现金等额时再用本笔 {@code trade_id} 与定金节点渠道单区分，避免重复对账误完结。
+	 * TradeFinish 尾款推进：现金金额须对齐尾款应付，渠道单须与定金渠道单区分。
+	 * {@code ADVANCE_PAY} 定金/尾款现金等额时，须有定金渠道单供核对。
 	 */
 	boolean shouldApplyTailTradeFinish(
 			long companyId,
@@ -274,30 +341,22 @@ public class OrdersTradeFinishNormalOrderPaySuccessApplyService {
 			String payStatus,
 			String presaleType,
 			Map<String, Object> tradeFinishPayload) {
-		if ("full".equals(presaleType)) {
-			return false;
-		}
-		if ("TAIL_PAY".equals(payStatus)) {
-			return true;
-		}
-		if (!"ADVANCE_PAY".equals(payStatus)) {
+		if ("full".equals(presaleType)
+				|| !("ADVANCE_PAY".equals(payStatus) || "TAIL_PAY".equals(payStatus))) {
 			return false;
 		}
 		int payFee = intVal(tradeFinishPayload.get("pay_fee"));
 		int depositCash = presalePaymentStateService.cashPayableOf(companyId, orderId, "deposit");
 		int tailCash = presalePaymentStateService.cashPayableOf(companyId, orderId, "tail");
-		if (payFee <= 0 || payFee != tailCash) {
+		String tradeId = trim(tradeFinishPayload.get("trade_id"));
+		if (payFee <= 0 || payFee != tailCash || tradeId.isEmpty()) {
 			return false;
 		}
-		if (payFee == depositCash) {
-			String tradeId = trim(tradeFinishPayload.get("trade_id"));
-			String depositTradeId = presalePaymentStateService.depositChannelTradeId(companyId, orderId);
-			if (tradeId.isEmpty() || depositTradeId == null || depositTradeId.isEmpty()) {
-				return false;
-			}
-			return !tradeId.equals(depositTradeId);
+		String depositTradeId = trim(presalePaymentStateService.depositChannelTradeId(companyId, orderId));
+		if (tradeId.equals(depositTradeId)) {
+			return false;
 		}
-		return true;
+		return "TAIL_PAY".equals(payStatus) || payFee != depositCash || !depositTradeId.isEmpty();
 	}
 
 	/**

@@ -12,11 +12,15 @@ import cn.shopex.ecshopx.common.dispatch.WdtErpTradeFinishDispatchPublisher;
 import cn.shopex.ecshopx.orders.domain.NormalOrders;
 import cn.shopex.ecshopx.orders.domain.OrderPresalePaymentNode;
 import cn.shopex.ecshopx.orders.domain.Trade;
+import cn.shopex.ecshopx.orders.domain.OrderAssociations;
+import cn.shopex.ecshopx.supplier.domain.SupplierOrder;
+import cn.shopex.ecshopx.supplier.mapper.SupplierOrderMapper;
 import cn.shopex.ecshopx.orders.mapper.NormalOrdersMapper;
 import cn.shopex.ecshopx.orders.mapper.OrderPresalePaymentNodeMapper;
 import cn.shopex.ecshopx.orders.mapper.TradeMapper;
 import cn.shopex.ecshopx.orders.service.normal.create.OrderPresalePaymentStateService;
 import cn.shopex.ecshopx.orders.service.tradefinish.OrdersTradeFinishNormalOrderPaySuccessApplyService;
+import cn.shopex.ecshopx.orders.service.tradefinish.OrdersTradeFinishReconcileService;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
@@ -44,6 +48,8 @@ class OrdersTradePaymentCallbackServicePresaleOwnershipTest {
         TableInfoHelper.initTableInfo(assistant, NormalOrders.class);
         TableInfoHelper.initTableInfo(assistant, OrderPresalePaymentNode.class);
         TableInfoHelper.initTableInfo(assistant, Trade.class);
+        TableInfoHelper.initTableInfo(assistant, SupplierOrder.class);
+        TableInfoHelper.initTableInfo(assistant, OrderAssociations.class);
     }
 
     @ParameterizedTest
@@ -84,13 +90,27 @@ class OrdersTradePaymentCallbackServicePresaleOwnershipTest {
 
         OrderPresalePaymentStateService state = new OrderPresalePaymentStateService(
                 nodes, orders, mock(ObjectProvider.class), mock(ObjectProvider.class));
+        SupplierOrder supplier = new SupplierOrder();
+        supplier.setOrderStatus("NOTPAY");
+        supplier.setPayStatus("NOTPAY");
+        SupplierOrderMapper suppliers = mock(SupplierOrderMapper.class);
+        when(suppliers.update(any(), any(LambdaUpdateWrapper.class))).thenAnswer(invocation -> {
+            if ("supplier".equals(holder)) {
+                applyUpdate(supplier, invocation.getArgument(1));
+                return 1;
+            }
+            return 0;
+        });
         OrdersTradeFinishNormalOrderPaySuccessApplyService finish =
                 new OrdersTradeFinishNormalOrderPaySuccessApplyService(
                         orders, mock(cn.shopex.ecshopx.orders.mapper.NormalOrdersItemsMapper.class),
                         mock(cn.shopex.ecshopx.orders.mapper.OrderAssociationsMapper.class),
-                        mock(cn.shopex.ecshopx.supplier.mapper.SupplierOrderMapper.class),
+                        suppliers,
                         mock(cn.shopex.ecshopx.orders.service.setting.OrderValiditySettingRedisReadService.class),
                         state, mock(cn.shopex.ecshopx.common.dispatch.ThirdPartyTradeUpdateDispatchPublisher.class));
+        TradeMapper trades = mock(TradeMapper.class);
+        OrdersTradeFinishReconcileService reconcile = new OrdersTradeFinishReconcileService(
+                orders, trades, finish, mock(cn.shopex.ecshopx.aftersales.service.AftersalesRefundService.class));
         OrdersTradeFinishDispatchPublisher publisher = mock(OrdersTradeFinishDispatchPublisher.class);
         java.util.concurrent.atomic.AtomicReference<Map<String, Object>> pending =
                 new java.util.concurrent.atomic.AtomicReference<>();
@@ -99,7 +119,7 @@ class OrdersTradePaymentCallbackServicePresaleOwnershipTest {
             if (deferred) {
                 pending.set(payload);
             } else {
-                finish.markPayedIfNeeded(payload);
+                reconcile.reconcile(payload);
             }
             return null;
         }).when(publisher).publish(any());
@@ -113,8 +133,8 @@ class OrdersTradePaymentCallbackServicePresaleOwnershipTest {
         trade.setTradeState("NOTPAY");
         trade.setPayFee(4);
         trade.setTotalFee(135);
-        TradeMapper trades = mock(TradeMapper.class);
         when(trades.selectById(any())).thenAnswer(invocation -> trade);
+        when(trades.selectOne(any())).thenAnswer(invocation -> trade);
         when(trades.update(any(), any(LambdaUpdateWrapper.class))).thenAnswer(invocation -> {
             applyUpdate(trade, invocation.getArgument(1));
             return 1;
@@ -126,12 +146,12 @@ class OrdersTradePaymentCallbackServicePresaleOwnershipTest {
         OrdersTradePaymentCallbackService callback = new OrdersTradePaymentCallbackService(
                 trades, new ObjectMapper(), redis,
                 mock(JushuitanTradeFinishDispatchPublisher.class), publisher,
-                mock(WdtErpTradeFinishDispatchPublisher.class), mock(ObjectProvider.class), state, orders);
+                mock(WdtErpTradeFinishDispatchPublisher.class), mock(ObjectProvider.class));
         callback.applyTradePaymentNotify(trade.getTradeId(), "SUCCESS",
                 Map.of("pay_type", "wxpay", "transaction_id", "4500000623202612157504934584"));
 
         if (deferred) {
-            finish.markPayedIfNeeded(pending.get());
+            reconcile.reconcile(pending.get());
         }
         System.out.printf("holder=%s deferred=%s deposit=%s tail=%s order=%s/%s depositTrade=%s tailTrade=%s payFee=%s%n",
                 holder, deferred, deposit.getPayStatus(), tail.getPayStatus(), order.getOrderStatus(), order.getPayStatus(),
@@ -139,6 +159,35 @@ class OrdersTradePaymentCallbackServicePresaleOwnershipTest {
         assertThat(deposit.getPayStatus()).isEqualTo("PAYED");
         assertThat(tail.getPayStatus()).as("cash tail must remain unpaid for holder=%s", holder).isEqualTo("NOTPAY");
         assertThat(order.getPayStatus()).isEqualTo("ADVANCE_PAY");
+        assertThat(order.getOrderStatus()).isEqualTo("NOTPAY");
+        if ("supplier".equals(holder)) {
+            assertThat(supplier.getPayStatus()).isEqualTo("ADVANCE_PAY");
+            assertThat(supplier.getOrderStatus()).isEqualTo("NOTPAY");
+        }
+
+        // Replaying the successful deposit event must leave the cash tail unpaid.
+        reconcile.reconcile(new ObjectMapper()
+                .setPropertyNamingStrategy(com.fasterxml.jackson.databind.PropertyNamingStrategies.SNAKE_CASE)
+                .convertValue(trade, new com.fasterxml.jackson.core.type.TypeReference<Map<String, Object>>() {}));
+        assertThat(tail.getPayStatus()).isEqualTo("NOTPAY");
+
+        trade.setTradeId("independent-tail-trade");
+        trade.setTradeState("NOTPAY");
+        trade.setPayFee(131);
+        callback.applyTradePaymentNotify(trade.getTradeId(), "SUCCESS",
+                Map.of("pay_type", "wxpay", "transaction_id", "independent-tail-transaction"));
+        if (deferred) {
+            reconcile.reconcile(pending.get());
+        }
+        assertThat(tail.getPayStatus()).isEqualTo("PAYED");
+        assertThat(tail.getTradeId()).isEqualTo("independent-tail-trade");
+        assertThat(deposit.getTradeId()).isEqualTo("97855462404000370261");
+        assertThat(order.getOrderStatus()).isEqualTo("PAYED");
+        assertThat(order.getPayStatus()).isEqualTo("PAYED");
+        if ("supplier".equals(holder)) {
+            assertThat(supplier.getOrderStatus()).isEqualTo("PAYED");
+            assertThat(supplier.getPayStatus()).isEqualTo("PAYED");
+        }
     }
 
     private static OrderPresalePaymentNode node(long id, String type, int amount, int points) {

@@ -69,10 +69,6 @@ class OrdersTradePaymentCallbackServiceIdempotencyTest {
 	@Mock private OrdersTradeFinishDispatchPublisher ordersTradeFinishPublisher;
 	@Mock private WdtErpTradeFinishDispatchPublisher wdtPublisher;
 	@Mock private ObjectProvider<VipGradeMembercardTradePaidPort> vipGradeMembercardTradePaidPort;
-	@Mock
-	private cn.shopex.ecshopx.orders.service.normal.create.OrderPresalePaymentStateService
-			presalePaymentStateService;
-	@Mock private cn.shopex.ecshopx.orders.mapper.NormalOrdersMapper normalOrdersMapper;
 
 	private OrdersTradePaymentCallbackService service;
 
@@ -90,9 +86,7 @@ class OrdersTradePaymentCallbackServiceIdempotencyTest {
 						jushuitanPublisher,
 						ordersTradeFinishPublisher,
 						wdtPublisher,
-						vipGradeMembercardTradePaidPort,
-						presalePaymentStateService,
-						normalOrdersMapper);
+						vipGradeMembercardTradePaidPort);
 	}
 
 	@Test

@@ -249,7 +249,8 @@ class WxappPaymentServiceQueryTradeFinishPublishTest {
 						companysRedisTemplate,
 						hfpayPayPort,
 						vipGradeMembercardTradePaidPort,
-						paymentSubjectDistributorIdPort);
+						paymentSubjectDistributorIdPort,
+						mock(cn.shopex.ecshopx.orders.service.normal.create.OrderPresalePaymentStateService.class));
 
 		ordersPaymentTradeQueryService =
 				new OrdersPaymentTradeQueryService(

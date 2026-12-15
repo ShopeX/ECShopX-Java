@@ -23,7 +23,6 @@ import cn.shopex.ecshopx.common.goods.GoodsRecommendCheckoutMergePort;
 import cn.shopex.ecshopx.common.order.normal.OrderCheckoutCartPort;
 import cn.shopex.ecshopx.common.order.normal.OrderCheckoutEmployeePurchaseCartPort;
 import cn.shopex.ecshopx.common.order.normal.OrderCreateDistributorCheckPort;
-import cn.shopex.ecshopx.common.order.normal.OrderCreateCommunityCheckoutFormatPort;
 import cn.shopex.ecshopx.common.order.normal.OrderCreateEmployeePurchaseFormatPort;
 import cn.shopex.ecshopx.common.order.normal.OrderCreateFormatDataPort;
 import cn.shopex.ecshopx.common.order.normal.OrderCreateGroupsNormalCheckoutPort;
@@ -51,7 +50,6 @@ public class WxappNormalOrderCreateOrchestrator {
 	private final OrderCheckoutCartPort orderCheckoutCartPort;
 	private final OrderCheckoutEmployeePurchaseCartPort orderCheckoutEmployeePurchaseCartPort;
 	private final OrderCreateEmployeePurchaseFormatPort orderCreateEmployeePurchaseFormatPort;
-	private final OrderCreateCommunityCheckoutFormatPort orderCreateCommunityCheckoutFormatPort;
 	private final OrderCreateItemCheckPort orderCreateItemCheckPort;
 	private final OrderCreateDistributorCheckPort orderCreateDistributorCheckPort;
 	private final OrderCreateFormatDataPort orderCreateFormatDataPort;
@@ -73,7 +71,6 @@ public class WxappNormalOrderCreateOrchestrator {
 			OrderCheckoutCartPort orderCheckoutCartPort,
 			OrderCheckoutEmployeePurchaseCartPort orderCheckoutEmployeePurchaseCartPort,
 			OrderCreateEmployeePurchaseFormatPort orderCreateEmployeePurchaseFormatPort,
-			OrderCreateCommunityCheckoutFormatPort orderCreateCommunityCheckoutFormatPort,
 			OrderCreateItemCheckPort orderCreateItemCheckPort,
 			OrderCreateDistributorCheckPort orderCreateDistributorCheckPort,
 			OrderCreateFormatDataPort orderCreateFormatDataPort,
@@ -90,7 +87,6 @@ public class WxappNormalOrderCreateOrchestrator {
 		this.orderCheckoutCartPort = orderCheckoutCartPort;
 		this.orderCheckoutEmployeePurchaseCartPort = orderCheckoutEmployeePurchaseCartPort;
 		this.orderCreateEmployeePurchaseFormatPort = orderCreateEmployeePurchaseFormatPort;
-		this.orderCreateCommunityCheckoutFormatPort = orderCreateCommunityCheckoutFormatPort;
 		this.orderCreateItemCheckPort = orderCreateItemCheckPort;
 		this.orderCreateDistributorCheckPort = orderCreateDistributorCheckPort;
 		this.orderCreateFormatDataPort = orderCreateFormatDataPort;
@@ -125,7 +121,6 @@ public class WxappNormalOrderCreateOrchestrator {
 		}
 		orderCreateDistributorCheckPort.check(state);
 		orderCreateFormatDataPort.format(state);
-		applyCommunityCheckoutFormatIfNeeded(state, expectedOrderType, true);
 		applyEmployeePurchaseFormatIfNeeded(state, expectedOrderType, true);
 		if ("normal_groups".equals(expectedOrderType)) {
 			orderCreateGroupsNormalCheckoutPort.applyAfterFormat(state);
@@ -156,8 +151,6 @@ public class WxappNormalOrderCreateOrchestrator {
 		orderCreateItemCheckPort.check(state);
 		orderCreateDistributorCheckPort.check(state);
 		orderCreateFormatDataPort.format(state);
-		applyCommunityCheckoutFormatIfNeeded(state, expectedOrderType, false);
-		ensureCommunityCheckoutTotalItemNum(state, expectedOrderType);
 		applyEmployeePurchaseFormatIfNeeded(state, expectedOrderType, false);
 		applyCrossBorderIdentityAfterFormatForTempInfo(state);
 		if ("normal_groups".equals(expectedOrderType)) {
@@ -217,51 +210,6 @@ public class WxappNormalOrderCreateOrchestrator {
 			return;
 		}
 		orderCreateEmployeePurchaseFormatPort.applyEmployeePurchaseFormat(state, isCheck);
-	}
-
-	private void applyCommunityCheckoutFormatIfNeeded(
-			NormalOrderCreateState state, String expectedOrderType, boolean isCheck) {
-		if (!"normal_community".equals(expectedOrderType)) {
-			return;
-		}
-		orderCreateCommunityCheckoutFormatPort.applyCommunityCheckoutFormat(state, isCheck);
-	}
-
-	@SuppressWarnings("unchecked")
-	private static void ensureCommunityCheckoutTotalItemNum(
-			NormalOrderCreateState state, String expectedOrderType) {
-		if (!"normal_community".equals(expectedOrderType)) {
-			return;
-		}
-		Map<String, Object> od = state.getOrderData();
-		if (od == null || od.containsKey("totalItemNum")) {
-			return;
-		}
-		Object rawItems = od.get("items");
-		if (!(rawItems instanceof List<?> itemList) || itemList.isEmpty()) {
-			return;
-		}
-		int totalNum = 0;
-		for (Object o : itemList) {
-			if (!(o instanceof Map<?, ?> row)) {
-				continue;
-			}
-			Object numRaw = ((Map<String, Object>) row).get("num");
-			if (numRaw instanceof Number n) {
-				totalNum += n.intValue();
-			} else if (numRaw != null) {
-				try {
-					totalNum += Integer.parseInt(numRaw.toString().trim());
-				} catch (NumberFormatException ignored) {
-					totalNum += 1;
-				}
-			} else {
-				totalNum += 1;
-			}
-		}
-		if (totalNum > 0) {
-			od.put("totalItemNum", totalNum);
-		}
 	}
 
 	private void assertEmployeePurchasePrepaidQuotaAfterFreight(
@@ -423,8 +371,7 @@ public class WxappNormalOrderCreateOrchestrator {
 			if ("normal".equals(ot)
 					|| "normal_pointsmall".equals(ot)
 					|| "normal_groups".equals(ot)
-					|| "normal_employee_purchase".equals(ot)
-					|| "normal_community".equals(ot)) {
+					|| "normal_employee_purchase".equals(ot)) {
 				Map<String, Object> res = copyOrderDataToResponse(state.getOrderData());
 				if ("normal_groups".equals(ot)) {
 					res.remove("receipt_type");
@@ -467,6 +414,7 @@ public class WxappNormalOrderCreateOrchestrator {
 			copyIfPresent(res, od, "pay_type");
 			copyIfPresent(res, od, "purchase_mode");
 			copyIfPresent(res, od, "prepaid_payable_fee");
+			copyIfPresent(res, od, "is_presale");
 			copyIfPresent(res, od, "freight_type");
 			copyIfPresent(res, od, "freight_fee");
 			copyIfPresent(res, od, "receipt_type");

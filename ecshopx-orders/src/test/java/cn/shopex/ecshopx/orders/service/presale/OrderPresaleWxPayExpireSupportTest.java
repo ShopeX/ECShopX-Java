@@ -40,8 +40,10 @@ class OrderPresaleWxPayExpireSupportTest {
 	void tailPaymentPrefersSnapshotTailEndWhenDeadlineMissing() {
 		NormalOrders order = presaleOrder("ADVANCE_PAY");
 		order.setAutoCancelTime("1700000900");
+		long tailEnd = System.currentTimeMillis() / 1000L + 3600L;
+		order.setPresaleSnapshot("{\"presale_type\":\"deposit\",\"tail_end\":" + tailEnd + "}");
 		assertThat(OrderPresaleWxPayExpireSupport.resolveTradeAutoCancelTime(order, null))
-				.isEqualTo("1790008640");
+				.isEqualTo(String.valueOf(tailEnd));
 	}
 
 	private static NormalOrders presaleOrder(String payStatus) {

@@ -31,6 +31,7 @@ import cn.shopex.ecshopx.orders.mapper.DistributionDistributorPeekMapper;
 import cn.shopex.ecshopx.orders.mapper.TradeMapper;
 import cn.shopex.ecshopx.orders.port.OrdersMiniProgramHfpayPayPort;
 import cn.shopex.ecshopx.orders.service.excard.NormalOrderNumericIdService;
+import cn.shopex.ecshopx.orders.service.normal.create.OrderPresalePaymentStateService;
 import cn.shopex.ecshopx.payment.service.AlipayPaymentConfigValidationService;
 import cn.shopex.ecshopx.payment.service.WxpayPaymentConfigValidationService;
 import cn.shopex.ecshopx.payment.service.membercard.MembercardAdapayPaymentSdkService;
@@ -93,6 +94,7 @@ public class OrdersPaymentDoPaymentService {
 	private final ObjectProvider<OrdersMiniProgramHfpayPayPort> hfpayPayPort;
 	private final ObjectProvider<VipGradeMembercardTradePaidPort> vipGradeMembercardTradePaidPort;
 	private final PaymentSubjectDistributorIdPort paymentSubjectDistributorIdPort;
+	private final OrderPresalePaymentStateService presalePaymentStateService;
 
 	public OrdersPaymentDoPaymentService(
 			TradeMapper tradeMapper,
@@ -115,7 +117,8 @@ public class OrdersPaymentDoPaymentService {
 			@Qualifier("companysRedisTemplate") StringRedisTemplate companysRedisTemplate,
 			ObjectProvider<OrdersMiniProgramHfpayPayPort> hfpayPayPort,
 			ObjectProvider<VipGradeMembercardTradePaidPort> vipGradeMembercardTradePaidPort,
-			PaymentSubjectDistributorIdPort paymentSubjectDistributorIdPort) {
+			PaymentSubjectDistributorIdPort paymentSubjectDistributorIdPort,
+			OrderPresalePaymentStateService presalePaymentStateService) {
 		this.tradeMapper = tradeMapper;
 		this.normalOrderNumericIdService = normalOrderNumericIdService;
 		this.distributionDistributorPeekMapper = distributionDistributorPeekMapper;
@@ -137,6 +140,7 @@ public class OrdersPaymentDoPaymentService {
 		this.hfpayPayPort = hfpayPayPort;
 		this.vipGradeMembercardTradePaidPort = vipGradeMembercardTradePaidPort;
 		this.paymentSubjectDistributorIdPort = paymentSubjectDistributorIdPort;
+		this.presalePaymentStateService = presalePaymentStateService;
 	}
 
 	public Map<String, Object> doPayment(Map<String, Object> authInfo, Map<String, Object> data, boolean unusedFalse) {
@@ -163,14 +167,7 @@ public class OrdersPaymentDoPaymentService {
 			data.put("sub_orders", subOrders);
 		}
 
-		if (isAdapayFamily(payType) || isBspayFamily(payType)) {
-			Trade cached = findExistingWithPaymentParams(companyId, orderId, payType, payFee, payChannel, tradeSourceType);
-			if (cached != null) {
-				return decodePaymentParamsToResult(cached, tradeSourceType);
-			}
-		}
-
-		// TX1: ensure pending trade; complete local payments entirely inside this short transaction.
+		// TX1: resolve the phase, then reuse or persist its trade before invoking the channel.
 		PaymentPrepareResult prepared =
 				transactionTemplate.execute(
 						status ->
@@ -224,7 +221,25 @@ public class OrdersPaymentDoPaymentService {
 			int payFee,
 			String payChannel,
 			String tradeSourceType) {
-		Trade trade = findOpenTradeWithoutParams(companyId, orderId, payType, payFee, payChannel, tradeSourceType);
+		long platformOrderId = longVal(orderId);
+		String nodeType = platformOrderId > 0
+				? presalePaymentStateService.resolveTradeNodeType(companyId, platformOrderId, payFee, payType)
+				: null;
+		var match = pendingTradeMatch(companyId, orderId, payType, payFee, payChannel, tradeSourceType, nodeType);
+		if ("tail".equals(nodeType)) {
+			String depositTradeId = presalePaymentStateService.depositChannelTradeId(companyId, platformOrderId);
+			if (depositTradeId != null) {
+				match.ne(Trade::getTradeId, depositTradeId);
+			}
+		}
+		if (isAdapayFamily(payType) || isBspayFamily(payType)) {
+			Trade cached = tradeMapper.selectOne(match.clone().isNotNull(Trade::getPaymentParams)
+					.ne(Trade::getPaymentParams, "").last("LIMIT 1"));
+			if (cached != null) {
+				return PaymentPrepareResult.completed(decodePaymentParamsToResult(cached, tradeSourceType));
+			}
+		}
+		Trade trade = tradeMapper.selectOne(match.last("LIMIT 1"));
 		if (trade == null) {
 			int pointAmount = intVal(data.get("point_amount"), 0);
 			// 现金应付 0 且存在积分抵扣：按纯积分支付建单，避免落 localPay
@@ -234,7 +249,7 @@ public class OrdersPaymentDoPaymentService {
 				payFee = pointAmount;
 				data.put("pay_fee", payFee);
 			}
-			trade = insertPendingTrade(data, payType, payChannel, tradeSourceType, payFee, companyId, orderId, distributorId);
+			trade = insertPendingTrade(data, payType, payChannel, tradeSourceType, payFee, companyId, orderId, distributorId, nodeType);
 		}
 
 		boolean prescriptionHeavy = boolVal(data.get("prescription_requires_full_pay"));
@@ -493,44 +508,22 @@ public class OrdersPaymentDoPaymentService {
 		return "bspay".equals(payType);
 	}
 
-	private Trade findExistingWithPaymentParams(
-			long companyId,
-			String orderId,
-			String payType,
-			int payFee,
-			String payChannel,
-			String tradeSourceType) {
-		var w = baseTradeMatch(companyId, orderId, payType, payFee, tradeSourceType);
-		if (channelKeyed(payType)) {
-			w.eq(Trade::getPayChannel, payChannel == null ? "" : payChannel);
-		}
-		w.isNotNull(Trade::getPaymentParams).ne(Trade::getPaymentParams, "");
-		return tradeMapper.selectOne(w.last("LIMIT 1"));
-	}
-
-	private Trade findOpenTradeWithoutParams(
-			long companyId,
-			String orderId,
-			String payType,
-			int payFee,
-			String payChannel,
-			String tradeSourceType) {
-		var w = baseTradeMatch(companyId, orderId, payType, payFee, tradeSourceType);
-		if (channelKeyed(payType)) {
-			w.eq(Trade::getPayChannel, payChannel == null ? "" : payChannel);
-		}
-		return tradeMapper.selectOne(w.last("LIMIT 1"));
-	}
-
-	private static LambdaQueryWrapper<Trade> baseTradeMatch(
-			long companyId, String orderId, String payType, int payFee, String tradeSourceType) {
-		return Wrappers.<Trade>lambdaQuery()
+	private static LambdaQueryWrapper<Trade> pendingTradeMatch(
+			long companyId, String orderId, String payType, int payFee, String payChannel, String tradeSourceType,
+			String nodeType) {
+		var match = Wrappers.<Trade>lambdaQuery()
 				.eq(Trade::getCompanyId, String.valueOf(companyId))
 				.eq(Trade::getOrderId, orderId)
 				.eq(Trade::getPayType, payType)
-				.eq(Trade::getPayFee, payFee)
+				.eq(nodeType == null, Trade::getPayFee, payFee)
+				.eq(nodeType != null, Trade::getCurPayFee, payFee)
 				.eq(Trade::getTradeSourceType, tradeSourceType)
 				.eq(Trade::getTradeState, "NOTPAY");
+		if (channelKeyed(payType)) {
+			match.eq(Trade::getPayChannel, payChannel == null ? "" : payChannel);
+		}
+		// 历史预售交易仍可回调，但无可靠的阶段证据，不重新发起其支付。
+		return nodeType == null ? match.isNull(Trade::getPresaleNodeType) : match.eq(Trade::getPresaleNodeType, nodeType);
 	}
 
 	private static boolean channelKeyed(String payType) {
@@ -590,7 +583,8 @@ public class OrdersPaymentDoPaymentService {
 			int payFee,
 			long companyId,
 			String orderId,
-			long distributorId) {
+			long distributorId,
+			String nodeType) {
 		long userId = longVal(data.get("user_id"));
 		long shopId = longVal(data.get("shop_id"));
 		String openId = str(data.get("open_id"));
@@ -673,6 +667,7 @@ public class OrdersPaymentDoPaymentService {
 		row.setDistributorId(String.valueOf(distributorId));
 		row.setDealerId(dealerId);
 		row.setTradeSourceType(tradeSourceType);
+		row.setPresaleNodeType(nodeType);
 		row.setUserId(String.valueOf(userId));
 		row.setMobile(mobileEnc);
 		row.setOpenId(openId.isEmpty() ? null : openId);

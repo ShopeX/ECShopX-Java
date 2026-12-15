@@ -53,8 +53,7 @@ public final class OrderPresalePayableNodeResolver {
 	}
 
 	private static String presaleTypeOfOrder(NormalOrders order) {
-		if (order.getPresaleSnapshot() != null
-				&& order.getPresaleSnapshot().contains("\"presale_type\":\"full\"")) {
+		if ("full".equals(OrderPresaleSnapshotSupport.presaleType(order.getPresaleSnapshot()))) {
 			return "full";
 		}
 		return "deposit";

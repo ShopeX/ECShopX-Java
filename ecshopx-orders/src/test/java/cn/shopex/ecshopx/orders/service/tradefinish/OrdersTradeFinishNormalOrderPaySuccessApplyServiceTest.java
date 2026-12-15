@@ -1,5 +1,6 @@
 package cn.shopex.ecshopx.orders.service.tradefinish;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -24,6 +25,7 @@ import cn.shopex.ecshopx.orders.service.setting.OrderValiditySettingRedisReadSer
 import cn.shopex.ecshopx.supplier.domain.SupplierOrder;
 import cn.shopex.ecshopx.supplier.mapper.SupplierOrderMapper;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -37,6 +39,9 @@ import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.transaction.support.TransactionSynchronization;
@@ -109,7 +114,7 @@ class OrdersTradeFinishNormalOrderPaySuccessApplyServiceTest {
 		assertEquals(5331426000090002L, out.get().get("order_id"));
 		verify(normalOrdersMapper).update(any(), any());
 		verify(orderAssociationsMapper).update(any(), any());
-		verify(supplierOrderMapper).update(any(), any());
+		assertSupplierPaymentUpdate(supplierOrderMapper, "PAYED", "PAYED");
 		verify(tradeUpdatePublisher)
 				.publish(
 						argThat(
@@ -154,7 +159,7 @@ class OrdersTradeFinishNormalOrderPaySuccessApplyServiceTest {
 		assertEquals(600L, out.get().get("order_id"));
 		verify(normalOrdersMapper).update(any(), any());
 		verify(orderAssociationsMapper).update(any(), any());
-		verify(supplierOrderMapper).update(any(), any());
+		assertSupplierPaymentUpdate(supplierOrderMapper, "PAYED", "PAYED");
 	}
 
 	@Test
@@ -259,6 +264,7 @@ class OrdersTradeFinishNormalOrderPaySuccessApplyServiceTest {
 		verify(presalePaymentStateService)
 				.syncOrderPayedIfTailAlreadyPaid(eq(1L), eq(5457692000063850L));
 		verify(orderAssociationsMapper).update(any(), any());
+		assertSupplierPaymentUpdate(supplierOrderMapper, "PAYED", "PAYED");
 	}
 
 	@Test
@@ -406,8 +412,78 @@ class OrdersTradeFinishNormalOrderPaySuccessApplyServiceTest {
 		verify(presalePaymentStateService).completeDeposit(eq(1L), eq(5435620000250002L), any());
 		verify(presalePaymentStateService, never()).completeTailAfterChannelSuccess(anyLong(), anyLong(), any());
 		verify(normalOrdersMapper, never()).update(any(), any());
-		verifyNoInteractions(orderAssociationsMapper);
-		}
+		verifyNoInteractions(orderAssociationsMapper, supplierOrderMapper, tradeUpdatePublisher);
+	}
+
+	@Test
+	void markPayedIfNeeded_presaleDepositCompleted_syncsActiveSupplierPaymentStage() {
+		NormalOrders before = new NormalOrders();
+		before.setIsPresale(true);
+		before.setOrderStatus("NOTPAY");
+		before.setPayStatus("NOTPAY");
+		NormalOrders after = new NormalOrders();
+		after.setOrderStatus("NOTPAY");
+		after.setPayStatus("ADVANCE_PAY");
+		when(normalOrdersMapper.selectOne(any())).thenReturn(before, after);
+		SupplierOrderMapper supplierOrderMapper = mock(SupplierOrderMapper.class);
+		ThirdPartyTradeUpdateDispatchPublisher publisher = mock(ThirdPartyTradeUpdateDispatchPublisher.class);
+		OrdersTradeFinishNormalOrderPaySuccessApplyService service =
+				new OrdersTradeFinishNormalOrderPaySuccessApplyService(
+						normalOrdersMapper,
+						normalOrdersItemsMapper,
+						orderAssociationsMapper,
+						supplierOrderMapper,
+						orderValiditySettingRedisReadService,
+						presalePaymentStateService,
+						publisher);
+		Map<String, Object> payload = successPayload(1L, 9010L, "normal_normal");
+		payload.put("trade_id", "trade-deposit");
+
+		assertTrue(service.markPayedIfNeeded(payload).isEmpty());
+
+		verify(presalePaymentStateService).completeDeposit(1L, 9010L, "trade-deposit");
+		verify(presalePaymentStateService, never()).completeTailAfterChannelSuccess(anyLong(), anyLong(), any());
+		verify(normalOrdersMapper, never()).update(any(), any());
+		verifyNoInteractions(orderAssociationsMapper, normalOrdersItemsMapper, publisher);
+		LambdaUpdateWrapper<SupplierOrder> update =
+				assertSupplierPaymentUpdate(supplierOrderMapper, "ADVANCE_PAY", null);
+		assertThat(update.getSqlSegment()).contains("order_status =", "pay_status IN");
+		assertThat(update.getParamNameValuePairs().values())
+				.containsExactlyInAnyOrder("ADVANCE_PAY", supplierUpdateTime(update), 1L, 9010L,
+						"NOTPAY", "NOTPAY", "ADVANCE_PAY", "TAIL_PAY");
+	}
+
+	@Test
+	void markPayedIfNeeded_presaleFullCompleted_syncsSupplierPayedWithTimestamp() {
+		NormalOrders before = new NormalOrders();
+		before.setIsPresale(true);
+		before.setPayStatus("NOTPAY");
+		before.setOrderStatus("NOTPAY");
+		before.setPresaleSnapshot("{\"presale_type\":\"full\"}");
+		NormalOrders after = new NormalOrders();
+		after.setPayStatus("PAYED");
+		after.setOrderStatus("PAYED");
+		when(normalOrdersMapper.selectOne(any())).thenReturn(before, after);
+		SupplierOrderMapper supplierOrderMapper = mock(SupplierOrderMapper.class);
+		OrdersTradeFinishNormalOrderPaySuccessApplyService service =
+				new OrdersTradeFinishNormalOrderPaySuccessApplyService(
+						normalOrdersMapper,
+						normalOrdersItemsMapper,
+						orderAssociationsMapper,
+						supplierOrderMapper,
+						orderValiditySettingRedisReadService,
+						presalePaymentStateService,
+						mock(ThirdPartyTradeUpdateDispatchPublisher.class));
+		Map<String, Object> payload = successPayload(1L, 9011L, "normal_normal");
+		payload.put("trade_id", "trade-full");
+
+		assertTrue(service.markPayedIfNeeded(payload).isPresent());
+
+		verify(presalePaymentStateService).completeFull(1L, 9011L, "trade-full");
+		verify(presalePaymentStateService, never()).completeDeposit(anyLong(), anyLong(), any());
+		assertSupplierPaymentUpdate(supplierOrderMapper, "PAYED", "PAYED");
+		verify(orderAssociationsMapper).update(any(), any());
+	}
 
 	/**
 	 * Fallback: synchronizations active but no actual TX — publish TradeUpdate immediately.
@@ -520,6 +596,121 @@ class OrdersTradeFinishNormalOrderPaySuccessApplyServiceTest {
 		} finally {
 			TransactionSynchronizationManager.clear();
 		}
+	}
+
+	@ParameterizedTest
+	@CsvSource({"120, trade-tail, true", "119, trade-tail, false", "120, trade-deposit, false"})
+	void markedTailUsesNodeAmountAndRejectsDepositTradeId(int fee, String tradeId, boolean accepted) {
+		NormalOrders before = new NormalOrders();
+		before.setIsPresale(true);
+		before.setOrderStatus("NOTPAY");
+		before.setPayStatus("ADVANCE_PAY");
+		NormalOrders after = new NormalOrders();
+		after.setPayStatus("PAYED");
+		when(normalOrdersMapper.selectOne(any())).thenReturn(before, after);
+		when(presalePaymentStateService.cashPayableOf(1L, 9012L, "tail")).thenReturn(120);
+		if (fee == 120) {
+			when(presalePaymentStateService.depositChannelTradeId(1L, 9012L)).thenReturn("trade-deposit");
+		}
+		var service = new OrdersTradeFinishNormalOrderPaySuccessApplyService(normalOrdersMapper,
+				normalOrdersItemsMapper, orderAssociationsMapper, mock(SupplierOrderMapper.class),
+				orderValiditySettingRedisReadService, presalePaymentStateService,
+				mock(ThirdPartyTradeUpdateDispatchPublisher.class));
+		Map<String, Object> payload = successPayload(1L, 9012L, "normal_normal");
+		payload.put("presale_node_type", "tail");
+		payload.put("trade_id", tradeId);
+		payload.put("pay_fee", 300);
+		payload.put("cur_pay_fee", fee);
+
+		assertEquals(accepted, service.markPayedIfNeeded(payload).isPresent());
+		verify(presalePaymentStateService, never()).cashPayableOf(1L, 9012L, "deposit");
+		if (accepted) {
+			verify(presalePaymentStateService).completeTailAfterChannelSuccess(1L, 9012L, tradeId);
+		} else {
+			verify(presalePaymentStateService, never()).completeTailAfterChannelSuccess(anyLong(), anyLong(), any());
+		}
+	}
+
+	@ParameterizedTest
+	@CsvSource({
+		"TAIL_PAY, 50, 120, 120, trade-deposit, false",
+		"TAIL_PAY, 120, 120, 120, trade-deposit, false",
+		"TAIL_PAY, 50, 120, 50, trade-tail, false",
+		"TAIL_PAY, 50, 120, 120, trade-tail, true",
+		"TAIL_PAY, 120, 120, 120, trade-tail, true",
+		"TAIL_PAY, 50, 120, 120, ' ', false",
+		"ADVANCE_PAY, 50, 120, 120, trade-deposit, false",
+		"ADVANCE_PAY, 50, 120, 120, ' ', false",
+		"ADVANCE_PAY, 50, 120, 120, trade-tail, true"
+	})
+	void markPayedIfNeeded_tailTradeValidatesCashAndChannelIdentity(
+			String payStatus, int depositCash, int tailCash, int payFee, String tradeId, boolean accepted) {
+		NormalOrders before = new NormalOrders();
+		before.setIsPresale(true);
+		before.setOrderStatus("NOTPAY");
+		before.setPayStatus(payStatus);
+		NormalOrders after = new NormalOrders();
+		after.setPayStatus("PAYED");
+		after.setOrderStatus("PAYED");
+		when(normalOrdersMapper.selectOne(any())).thenReturn(before, after);
+		when(presalePaymentStateService.cashPayableOf(1L, 9012L, "deposit")).thenReturn(depositCash);
+		when(presalePaymentStateService.cashPayableOf(1L, 9012L, "tail")).thenReturn(tailCash);
+		if (payFee == tailCash && !tradeId.isBlank()) {
+			when(presalePaymentStateService.depositChannelTradeId(1L, 9012L)).thenReturn("trade-deposit");
+		}
+		SupplierOrderMapper supplierOrderMapper = mock(SupplierOrderMapper.class);
+		OrdersTradeFinishNormalOrderPaySuccessApplyService service =
+				new OrdersTradeFinishNormalOrderPaySuccessApplyService(
+						normalOrdersMapper,
+						normalOrdersItemsMapper,
+						orderAssociationsMapper,
+						supplierOrderMapper,
+						orderValiditySettingRedisReadService,
+						presalePaymentStateService,
+						mock(ThirdPartyTradeUpdateDispatchPublisher.class));
+		Map<String, Object> payload = successPayload(1L, 9012L, "normal_normal");
+		payload.put("pay_fee", payFee);
+		payload.put("trade_id", tradeId);
+
+		assertEquals(accepted, service.markPayedIfNeeded(payload).isPresent());
+
+		if (accepted) {
+			verify(presalePaymentStateService).completeTailAfterChannelSuccess(1L, 9012L, tradeId);
+			assertSupplierPaymentUpdate(supplierOrderMapper, "PAYED", "PAYED");
+		} else {
+			verify(presalePaymentStateService, never()).completeTailAfterChannelSuccess(anyLong(), anyLong(), any());
+			verifyNoInteractions(supplierOrderMapper, orderAssociationsMapper);
+		}
+	}
+
+	private static LambdaUpdateWrapper<SupplierOrder> assertSupplierPaymentUpdate(
+			SupplierOrderMapper mapper, String payStatus, String orderStatus) {
+		@SuppressWarnings("unchecked")
+		ArgumentCaptor<LambdaUpdateWrapper<SupplierOrder>> captor =
+				ArgumentCaptor.forClass(LambdaUpdateWrapper.class);
+		verify(mapper).update(any(), captor.capture());
+		LambdaUpdateWrapper<SupplierOrder> update = captor.getValue();
+		String assignments = update.getSqlSet();
+		for (Map.Entry<String, Object> parameter : update.getParamNameValuePairs().entrySet()) {
+			assignments = assignments.replace(
+					"#{ew.paramNameValuePairs." + parameter.getKey() + "}", String.valueOf(parameter.getValue()));
+		}
+		assertThat(assignments).contains("pay_status=" + payStatus, "update_time=");
+		if (orderStatus == null) {
+			assertThat(assignments).doesNotContain("order_status=");
+		} else {
+			assertThat(assignments).contains("order_status=" + orderStatus);
+		}
+		int now = (int) (System.currentTimeMillis() / 1000L);
+		assertThat(supplierUpdateTime(update)).isBetween(now - 10, now);
+		assertThat(update.getSqlSegment()).contains("company_id =", "order_id =", "order_status");
+		return update;
+	}
+
+	private static int supplierUpdateTime(LambdaUpdateWrapper<SupplierOrder> update) {
+		String timestampParameter = update.getSqlSet().split("update_time=", 2)[1]
+				.split("[},]", 2)[0].replace("#{ew.paramNameValuePairs.", "");
+		return (Integer) update.getParamNameValuePairs().get(timestampParameter);
 	}
 
 	private ThirdPartyTradeUpdateDispatchPublisher lastTradeUpdatePublisher;

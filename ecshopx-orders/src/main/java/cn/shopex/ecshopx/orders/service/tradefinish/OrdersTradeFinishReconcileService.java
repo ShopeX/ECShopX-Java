@@ -86,7 +86,7 @@ public class OrdersTradeFinishReconcileService {
 			return Optional.empty();
 		}
 
-		Optional<Map<String, Object>> tradeRowOpt = loadTradeForReconcile(companyId, tradeId);
+		Optional<Map<String, Object>> tradeRowOpt = loadTradeForReconcile(companyId, orderId, tradeId);
 		if (tradeRowOpt.isEmpty()) {
 			log.warn(
 					"trade_finish_reconcile_missing_trade order_id={} company_id={} trade_id={}",
@@ -96,6 +96,13 @@ public class OrdersTradeFinishReconcileService {
 			return Optional.empty();
 		}
 		Map<String, Object> tradeRow = tradeRowOpt.get();
+		Map<String, Object> applyPayload = new LinkedHashMap<>(tradeFinishPayload);
+		// 路由字段以实际流水为准，即使事件由旧版本发布或重放也不会退回阶段猜测。
+		applyPayload.put("presale_node_type", tradeRow.get("presale_node_type"));
+		if (tradeRow.get("presale_node_type") != null) {
+			applyPayload.put("cur_pay_fee", tradeRow.get("cur_pay_fee"));
+			applyPayload.put("pay_type", tradeRow.get("pay_type"));
+		}
 
 		for (int attempt = 0; attempt < MAX_CAS_ATTEMPTS; attempt++) {
 			NormalOrders order =
@@ -110,10 +117,15 @@ public class OrdersTradeFinishReconcileService {
 			}
 
 			long nowSec = System.currentTimeMillis() / 1000L;
+			if (Boolean.TRUE.equals(order.getIsPresale()) && "PAYED".equals(trim(order.getPayStatus()))
+					&& paySuccessApplyService.isBoundPresaleTrade(companyId, orderId, tradeId)) {
+				// 已完成的定金/尾款各有一笔成功交易，不应互相触发重复支付退款。
+				return Optional.empty();
+			}
 			String branch = resolveReconcileBranch(order, tradeId, nowSec);
 			if (BRANCH_PAYABLE.equals(branch)) {
 				Optional<Map<String, Object>> paySuccess =
-						paySuccessApplyService.markPayedIfNeeded(tradeFinishPayload);
+						paySuccessApplyService.markPayedIfNeeded(applyPayload);
 				if (paySuccess.isPresent()) {
 					log.info(
 							"trade_finish_reconcile_pay_success order_id={} company_id={} trade_id={} order_status={} result=pay_success",
@@ -256,11 +268,12 @@ public class OrdersTradeFinishReconcileService {
 				orderStatus);
 	}
 
-	private Optional<Map<String, Object>> loadTradeForReconcile(long companyId, String tradeId) {
+	private Optional<Map<String, Object>> loadTradeForReconcile(long companyId, long orderId, String tradeId) {
 		Trade t =
 				tradeMapper.selectOne(
 						new LambdaQueryWrapper<Trade>()
 								.eq(Trade::getCompanyId, String.valueOf(companyId))
+								.eq(Trade::getOrderId, String.valueOf(orderId))
 								.eq(Trade::getTradeId, tradeId)
 								.last("LIMIT 1"));
 		if (t == null) {
@@ -278,6 +291,8 @@ public class OrdersTradeFinishReconcileService {
 		m.put("cur_fee_rate", t.getCurFeeRate());
 		m.put("cur_fee_symbol", t.getCurFeeSymbol());
 		m.put("pay_fee", t.getPayFee());
+		m.put("cur_pay_fee", t.getCurPayFee());
+		m.put("presale_node_type", t.getPresaleNodeType());
 		m.put("merchant_id", t.getMerchantId());
 		return m;
 	}
