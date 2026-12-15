@@ -4288,6 +4288,38 @@
     }
   },
   {
+    "shopmenu_id": 1158,
+    "company_id": 0,
+    "name": "博客列表",
+    "url": "/site/article/pcblog",
+    "sort": 3,
+    "is_menu": true,
+    "pid": 921,
+    "apis": null,
+    "icon": null,
+    "is_show": true,
+    "alias_name": "pcblog",
+    "version": 1,
+    "disabled": false,
+    "created": 1797318300,
+    "updated": 1797318306,
+    "level": 3,
+    "parent_name": "软文",
+    "isChildrenMenu": false,
+    "menu_type": [
+      "all"
+    ],
+    "name_lang": {
+      "zh-CN": "博客列表",
+      "en-CN": "",
+      "ar-SA": "",
+      "zh-TW": "",
+      "ja-JP": "",
+      "ru-RU": "",
+      "ko-KR": ""
+    }
+  },
+  {
     "shopmenu_id": 924,
     "company_id": 0,
     "name": "素材",
