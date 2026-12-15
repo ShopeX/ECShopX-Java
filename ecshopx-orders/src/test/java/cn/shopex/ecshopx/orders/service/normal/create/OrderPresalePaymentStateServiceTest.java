@@ -21,6 +21,7 @@ import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
@@ -167,6 +168,23 @@ class OrderPresalePaymentStateServiceTest {
 
 		verify(nodeMapper, never()).update(any(), any(LambdaUpdateWrapper.class));
 		verify(orderMapper, never()).update(any(), any(LambdaUpdateWrapper.class));
+	}
+
+	@Test
+	void zeroCashDepositWithThirtyFiveFenTailAdvancesOrderWithoutPayingTail() {
+		OrderPresalePaymentNode deposit = node("deposit", 13, 13, 0, "NOTPAY");
+		OrderPresalePaymentNode tail = node("tail", 157, 122, 0, "NOTPAY");
+		when(nodeMapper.selectOne(any())).thenReturn(deposit, deposit, tail);
+
+		service.completeZeroCashNodeIfNeeded(COMPANY_ID, ORDER_ID, "deposit");
+
+		assertThat(service.cashPayable(tail)).isEqualTo(35);
+		verify(nodeMapper).update(any(), any(LambdaUpdateWrapper.class));
+		ArgumentCaptor<LambdaUpdateWrapper<NormalOrders>> update =
+				ArgumentCaptor.forClass(LambdaUpdateWrapper.class);
+		verify(orderMapper).update(any(), update.capture());
+		assertThat(update.getValue().getParamNameValuePairs().values()).contains("ADVANCE_PAY");
+		assertThat(tail.getPayStatus()).isEqualTo("NOTPAY");
 	}
 
 	@Test

@@ -179,8 +179,10 @@ public class SupplierOrderSplitOnNormalOrderAddService {
 			row.setReceiverDistrict(parent.getReceiverDistrict());
 			row.setReceiverAddress(parent.getReceiverAddress());
 			row.setZitiStatus("NOTZITI");
-			row.setOrderStatus("NOTPAY");
-			row.setPayStatus("NOTPAY");
+			// 0 元预售节点在拆单前已完成，子单须继承主单当前支付阶段。
+			boolean presale = Boolean.TRUE.equals(parent.getIsPresale());
+			row.setOrderStatus(presale && parent.getOrderStatus() != null ? parent.getOrderStatus() : "NOTPAY");
+			row.setPayStatus(presale && parent.getPayStatus() != null ? parent.getPayStatus() : "NOTPAY");
 			row.setOrderSource(safe(parent.getOrderSource()));
 			row.setOrderType(safe(parent.getOrderType()));
 			row.setIsDistribution(Boolean.TRUE.equals(parent.getIsDistribution()));
