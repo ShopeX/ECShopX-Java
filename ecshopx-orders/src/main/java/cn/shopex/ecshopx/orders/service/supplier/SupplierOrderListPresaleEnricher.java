@@ -17,10 +17,14 @@
 package cn.shopex.ecshopx.orders.service.supplier;
 
 import cn.shopex.ecshopx.orders.domain.NormalOrders;
+import cn.shopex.ecshopx.orders.domain.OrderPresalePaymentNode;
 import cn.shopex.ecshopx.orders.mapper.NormalOrdersMapper;
+import cn.shopex.ecshopx.orders.mapper.OrderPresalePaymentNodeMapper;
 import cn.shopex.ecshopx.orders.service.presale.OrderPresaleAdminListEnricher;
+import cn.shopex.ecshopx.orders.service.presale.OrderPresaleDepositRefundEligibility;
 import cn.shopex.ecshopx.orders.service.presale.OrderPresaleListPayableEnricher;
 import cn.shopex.ecshopx.orders.service.presale.OrderPresaleSnapshotSupport;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -37,14 +41,17 @@ public class SupplierOrderListPresaleEnricher {
 	private final NormalOrdersMapper normalOrdersMapper;
 	private final OrderPresaleAdminListEnricher orderPresaleAdminListEnricher;
 	private final OrderPresaleListPayableEnricher orderPresaleListPayableEnricher;
+	private final OrderPresalePaymentNodeMapper nodeMapper;
 
 	public SupplierOrderListPresaleEnricher(
 			NormalOrdersMapper normalOrdersMapper,
 			OrderPresaleAdminListEnricher orderPresaleAdminListEnricher,
-			OrderPresaleListPayableEnricher orderPresaleListPayableEnricher) {
+			OrderPresaleListPayableEnricher orderPresaleListPayableEnricher,
+			OrderPresalePaymentNodeMapper nodeMapper) {
 		this.normalOrdersMapper = normalOrdersMapper;
 		this.orderPresaleAdminListEnricher = orderPresaleAdminListEnricher;
 		this.orderPresaleListPayableEnricher = orderPresaleListPayableEnricher;
+		this.nodeMapper = nodeMapper;
 	}
 
 	public void enrichRows(long companyId, List<Map<String, Object>> rows) {
@@ -65,7 +72,7 @@ public class SupplierOrderListPresaleEnricher {
 		parentQuery
 				.eq("company_id", companyId)
 				.in("order_id", orderIds)
-				.select("order_id", "is_presale", "presale_snapshot");
+				.select("order_id", "is_presale", "presale_snapshot", "order_status");
 		List<NormalOrders> parents = normalOrdersMapper.selectList(parentQuery);
 		Map<Long, NormalOrders> parentByOrderId = new LinkedHashMap<>();
 		for (NormalOrders parent : parents) {
@@ -73,7 +80,25 @@ public class SupplierOrderListPresaleEnricher {
 				parentByOrderId.put(parent.getOrderId(), parent);
 			}
 		}
+		List<Long> presaleOrderIds = new ArrayList<>();
+		for (NormalOrders parent : parents) {
+			if (Boolean.TRUE.equals(parent.getIsPresale()) && parent.getOrderId() != null) {
+				presaleOrderIds.add(parent.getOrderId());
+			}
+		}
+		Map<Long, OrderPresalePaymentNode> deposits = new LinkedHashMap<>();
+		if (!presaleOrderIds.isEmpty()) {
+			List<OrderPresalePaymentNode> nodes = nodeMapper.selectList(
+					new LambdaQueryWrapper<OrderPresalePaymentNode>()
+							.eq(OrderPresalePaymentNode::getCompanyId, companyId)
+							.in(OrderPresalePaymentNode::getOrderId, presaleOrderIds)
+							.eq(OrderPresalePaymentNode::getNodeType, "deposit"));
+			for (OrderPresalePaymentNode node : nodes) {
+				deposits.put(node.getOrderId(), node);
+			}
+		}
 		for (Map<String, Object> row : rows) {
+			row.put("can_refund_deposit", false);
 			long orderId = longVal(row.get("order_id"));
 			NormalOrders parent = parentByOrderId.get(orderId);
 			if (parent == null) {
@@ -83,6 +108,16 @@ public class SupplierOrderListPresaleEnricher {
 			boolean presale = OrderPresaleSnapshotSupport.isPresaleFlag(parent.getIsPresale());
 			String snapshot = parent.getPresaleSnapshot();
 			OrderPresaleSnapshotSupport.putListPresaleFields(row, presale, snapshot);
+			OrderPresalePaymentNode deposit = deposits.get(orderId);
+			Map<String, Object> eligibility = new LinkedHashMap<>(row);
+			eligibility.put("order_status", parent.getOrderStatus());
+			if (longVal(row.get("supplier_id")) > 0
+					&& OrderPresaleDepositRefundEligibility.canRefundDeposit(eligibility, deposit)) {
+				int amount = deposit.getAmount() == null ? 0 : deposit.getAmount();
+				int points = deposit.getPointFee() == null ? 0 : deposit.getPointFee();
+				int balance = deposit.getDepositFee() == null ? 0 : deposit.getDepositFee();
+				row.put("can_refund_deposit", Math.max(0, amount - points - balance) > 0 || points > 0);
+			}
 			if (presale && snapshot != null) {
 				row.put("presale_snapshot", snapshot);
 			}

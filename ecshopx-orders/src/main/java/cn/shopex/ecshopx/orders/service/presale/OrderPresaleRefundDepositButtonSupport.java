@@ -23,6 +23,9 @@ public class OrderPresaleRefundDepositButtonSupport {
 		if (orderInfo == null || appInfo == null) {
 			return;
 		}
+		if ("supplier".equalsIgnoreCase(String.valueOf(orderInfo.get("order_holder")))) {
+			return;
+		}
 		if (!OrderPresaleSnapshotSupport.isPresaleFlag(orderInfo.get("is_presale"))) {
 			return;
 		}

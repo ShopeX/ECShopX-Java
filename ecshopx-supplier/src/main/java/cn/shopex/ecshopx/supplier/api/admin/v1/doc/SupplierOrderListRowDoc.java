@@ -254,6 +254,9 @@ public class SupplierOrderListRowDoc {
 	@Schema(description = "是否可申请取消（0/1：NOTPAY/PAYED 且取消状态允许（repeat_cancel 设置或被拒取消可再申请；非 FAILS 的已申请状态置 0））", example = "1")
 	public Integer can_apply_cancel;
 
+	@Schema(description = "是否显示退定金：预售母单已取消/已退款，定金已付且未进入退款流程，并有可退现金或积分；仅为按钮展示标记", example = "true")
+	public Boolean can_refund_deposit;
+
 	@Schema(description = "店铺名称（当前公司 distributor 查询；0=平台自营名；查不到空串）", example = "城东门店")
 	public String distributor_name;
 }
