@@ -30,6 +30,7 @@ import cn.shopex.ecshopx.members.service.admin.AdminBindUserSalespersonRelServic
 import cn.shopex.ecshopx.companys.service.setting.WhitelistSettingRedisService;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import cn.shopex.ecshopx.members.dispatch.MemberRegisterJobDispatchPublisher;
+import cn.shopex.ecshopx.members.service.h5.register.MemberRegistrationAttributionExtras;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -481,14 +482,7 @@ public class H5WxappLoginRegisterFacade {
 		extras.put("source_id", (long) numberOrZero(params.get("source_id")));
 		extras.put("monitor_id", (long) numberOrZero(params.get("monitor_id")));
 		extras.put("inviter_id", (long) numberOrZero(params.get("inviter_id")));
-		Object distObj = params.get("distributor_id");
-		if (distObj != null) {
-			extras.put("distributor_id", distObj);
-		}
-		Object spObj = params.get("salesperson_id");
-		if (spObj != null) {
-			extras.put("salesperson_id", spObj);
-		}
+		extras.putAll(MemberRegistrationAttributionExtras.from(params));
 		String wxa =
 				trim(String.valueOf(params.getOrDefault("wxa_appid", "")));
 		if (!StringUtils.hasText(wxa)) {
@@ -526,14 +520,7 @@ public class H5WxappLoginRegisterFacade {
 		extras.put("source_id", (long) numberOrZero(params.get("source_id")));
 		extras.put("monitor_id", (long) numberOrZero(params.get("monitor_id")));
 		extras.put("inviter_id", (long) numberOrZero(params.get("inviter_id")));
-		Object distObj = params.get("distributor_id");
-		if (distObj != null) {
-			extras.put("distributor_id", distObj);
-		}
-		Object spObj = params.get("salesperson_id");
-		if (spObj != null) {
-			extras.put("salesperson_id", spObj);
-		}
+		extras.putAll(MemberRegistrationAttributionExtras.from(params));
 		if (StringUtils.hasText(alipayAppid)) {
 			extras.put("alipay_appid", alipayAppid);
 			extras.put("wxa_appid", alipayAppid);
