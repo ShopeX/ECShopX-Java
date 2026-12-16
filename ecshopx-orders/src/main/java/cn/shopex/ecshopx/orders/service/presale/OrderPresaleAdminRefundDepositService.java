@@ -1,6 +1,9 @@
 package cn.shopex.ecshopx.orders.service.presale;
 
 import cn.shopex.ecshopx.common.exception.ResourceException;
+import cn.shopex.ecshopx.common.exception.ForbiddenException;
+import cn.shopex.ecshopx.supplier.domain.SupplierOrder;
+import cn.shopex.ecshopx.supplier.mapper.SupplierOrderMapper;
 import cn.shopex.ecshopx.orders.domain.NormalOrders;
 import cn.shopex.ecshopx.orders.domain.OrderPresalePaymentNode;
 import cn.shopex.ecshopx.orders.mapper.NormalOrdersMapper;
@@ -21,14 +24,17 @@ public class OrderPresaleAdminRefundDepositService {
 	private final NormalOrdersMapper normalOrdersMapper;
 	private final OrderPresalePaymentNodeMapper nodeMapper;
 	private final OrdersPresaleRefundExecutor refundExecutor;
+	private final SupplierOrderMapper supplierOrderMapper;
 
 	public OrderPresaleAdminRefundDepositService(
 			NormalOrdersMapper normalOrdersMapper,
 			OrderPresalePaymentNodeMapper nodeMapper,
-			OrdersPresaleRefundExecutor refundExecutor) {
+			OrdersPresaleRefundExecutor refundExecutor,
+			SupplierOrderMapper supplierOrderMapper) {
 		this.normalOrdersMapper = normalOrdersMapper;
 		this.nodeMapper = nodeMapper;
 		this.refundExecutor = refundExecutor;
+		this.supplierOrderMapper = supplierOrderMapper;
 	}
 
 	@Transactional(rollbackFor = Exception.class)
@@ -43,6 +49,7 @@ public class OrderPresaleAdminRefundDepositService {
 		if (order == null || !Boolean.TRUE.equals(order.getIsPresale())) {
 			throw new ResourceException("预售订单不存在");
 		}
+		assertOperatorAllowed(order, companyId, orderId, operatorType, operatorId);
 		OrderPresalePaymentNode deposit = requireDeposit(companyId, orderId);
 		Map<String, Object> gate = new LinkedHashMap<>();
 		gate.put("is_presale", true);
@@ -69,6 +76,32 @@ public class OrderPresaleAdminRefundDepositService {
 		out.put("refund_point", point);
 		out.put("refund_status", OrderPresaleDepositRefundEligibility.REFUND_PROCESSING);
 		return out;
+	}
+
+	private void assertOperatorAllowed(
+			NormalOrders order, long companyId, long orderId, String operatorType, long operatorId) {
+		boolean supplierOperator = "supplier".equalsIgnoreCase(operatorType == null ? "" : operatorType.trim());
+		boolean supplierOrder = "supplier".equalsIgnoreCase(order.getOrderHolder())
+				|| "self_supplier".equalsIgnoreCase(order.getOrderHolder())
+				|| (order.getSupplierId() != null && order.getSupplierId() > 0);
+		if (!supplierOperator) {
+			if (supplierOrder) {
+				throw new ForbiddenException("供应商订单仅允许所属供应商退定金");
+			}
+			return;
+		}
+		if (!supplierOrder || operatorId <= 0 || operatorId > Integer.MAX_VALUE) {
+			throw new ForbiddenException("无权操作该订单");
+		}
+		SupplierOrder ownedOrder = supplierOrderMapper.selectOne(
+				new LambdaQueryWrapper<SupplierOrder>()
+						.eq(SupplierOrder::getCompanyId, companyId)
+						.eq(SupplierOrder::getOrderId, orderId)
+						.eq(SupplierOrder::getSupplierId, operatorId)
+						.last("LIMIT 1"));
+		if (ownedOrder == null) {
+			throw new ForbiddenException("无权操作该订单");
+		}
 	}
 
 	private OrderPresalePaymentNode requireDeposit(long companyId, long orderId) {

@@ -7,6 +7,12 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import cn.shopex.ecshopx.common.exception.ForbiddenException;
+import cn.shopex.ecshopx.supplier.domain.SupplierOrder;
+import cn.shopex.ecshopx.supplier.mapper.SupplierOrderMapper;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import static org.mockito.Mockito.when;
 
 import cn.shopex.ecshopx.common.exception.ResourceException;
@@ -33,6 +39,7 @@ class OrderPresaleAdminRefundDepositServiceTest {
 	@Mock NormalOrdersMapper normalOrdersMapper;
 	@Mock OrderPresalePaymentNodeMapper nodeMapper;
 	@Mock OrdersPresaleRefundExecutor refundExecutor;
+	@Mock SupplierOrderMapper supplierOrderMapper;
 
 	OrderPresaleAdminRefundDepositService service;
 
@@ -41,7 +48,9 @@ class OrderPresaleAdminRefundDepositServiceTest {
 		MapperBuilderAssistant assistant = new MapperBuilderAssistant(new MybatisConfiguration(), "");
 		TableInfoHelper.initTableInfo(assistant, OrderPresalePaymentNode.class);
 		TableInfoHelper.initTableInfo(assistant, NormalOrders.class);
-		service = new OrderPresaleAdminRefundDepositService(normalOrdersMapper, nodeMapper, refundExecutor);
+		TableInfoHelper.initTableInfo(assistant, SupplierOrder.class);
+		service = new OrderPresaleAdminRefundDepositService(
+				normalOrdersMapper, nodeMapper, refundExecutor, supplierOrderMapper);
 	}
 
 	@Test
@@ -77,6 +86,69 @@ class OrderPresaleAdminRefundDepositServiceTest {
 		verify(refundExecutor)
 				.execute(eq(10L), eq(20L), decisionCaptor.capture(), eq("后管补退定金"), eq("admin"), eq(99L));
 		assertThat(decisionCaptor.getValue().refundDeposit()).isTrue();
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = {"admin", "distributor", "merchant"})
+	void nonSupplierCannotRefundSupplierOrder(String operatorType) {
+		NormalOrders order = order("supplier");
+		when(normalOrdersMapper.selectOne(any())).thenReturn(order);
+
+		assertThatThrownBy(() -> service.refundDeposit(10L, 20L, operatorType, 99L))
+				.isInstanceOf(ForbiddenException.class);
+		verifyNoInteractions(nodeMapper, refundExecutor);
+	}
+
+	@Test
+	void supplierCannotRefundPlatformOrder() {
+		when(normalOrdersMapper.selectOne(any())).thenReturn(order("self"));
+		assertThatThrownBy(() -> service.refundDeposit(10L, 20L, "supplier", 246L))
+				.isInstanceOf(ForbiddenException.class);
+		verifyNoInteractions(nodeMapper, refundExecutor);
+	}
+
+	@Test
+	void supplierCannotRefundForeignOrder() {
+		when(normalOrdersMapper.selectOne(any())).thenReturn(order("supplier"));
+		when(supplierOrderMapper.selectOne(any())).thenReturn(null);
+		assertThatThrownBy(() -> service.refundDeposit(10L, 20L, "supplier", 246L))
+				.isInstanceOf(ForbiddenException.class);
+		verifyNoInteractions(nodeMapper, refundExecutor);
+	}
+
+	@Test
+	void supplierCanRefundOwnOrderWithZeroMainSupplierId() {
+		when(normalOrdersMapper.selectOne(any())).thenReturn(order("supplier"));
+		SupplierOrder supplier = new SupplierOrder();
+		supplier.setCompanyId(10L);
+		supplier.setOrderId(20L);
+		supplier.setSupplierId(246);
+		when(supplierOrderMapper.selectOne(any())).thenReturn(supplier);
+		OrderPresalePaymentNode deposit = new OrderPresalePaymentNode();
+		deposit.setPayStatus("PAYED");
+		deposit.setRefundStatus("NONE");
+		deposit.setAmount(13);
+		deposit.setPointFee(13);
+		when(nodeMapper.selectOne(any())).thenReturn(deposit);
+		when(refundExecutor.execute(anyLong(), anyLong(), any(), anyString(), anyString(), anyLong()))
+				.thenReturn(888L);
+
+		Map<String, Object> result = service.refundDeposit(10L, 20L, "supplier", 246L);
+
+		assertThat(result.get("aftersales_bn")).isEqualTo(888L);
+		assertThat(result.get("refund_point")).isEqualTo(13);
+		verify(refundExecutor).execute(eq(10L), eq(20L), any(), eq("后管补退定金"), eq("supplier"), eq(246L));
+	}
+
+	private NormalOrders order(String holder) {
+		NormalOrders order = new NormalOrders();
+		order.setCompanyId(10L);
+		order.setOrderId(20L);
+		order.setOrderHolder(holder);
+		order.setSupplierId(0);
+		order.setIsPresale(true);
+		order.setOrderStatus("CANCEL");
+		return order;
 	}
 
 	@Test
