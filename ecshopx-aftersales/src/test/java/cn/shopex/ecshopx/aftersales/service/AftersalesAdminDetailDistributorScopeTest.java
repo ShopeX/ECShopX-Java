@@ -48,6 +48,9 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
@@ -100,7 +103,7 @@ class AftersalesAdminDetailDistributorScopeTest {
 		when(request.getAttribute(OperatorJwtRequestAttributes.OPERATOR_JWT_USER_DATA)).thenReturn(jwt);
 	}
 
-	private void stubAftersales(long distributorId) {
+	private Aftersales stubAftersales(long distributorId) {
 		Aftersales row = new Aftersales();
 		row.setAftersalesBn(555001L);
 		row.setCompanyId(100L);
@@ -108,6 +111,7 @@ class AftersalesAdminDetailDistributorScopeTest {
 		when(aftersalesMapper.selectOne(any())).thenReturn(row);
 		when(aftersalesDetailMapper.selectList(any())).thenReturn(List.of());
 		when(jushuitanSettingReadPort.readJushuitanSetting(100L)).thenReturn(Map.of());
+		return row;
 	}
 
 	@Test
@@ -145,6 +149,32 @@ class AftersalesAdminDetailDistributorScopeTest {
 		Map<String, Object> result = service.getAftersalesDetail(100L, "555001", request);
 
 		assertThat(result.get("distributor_id")).isEqualTo("20");
+	}
+
+	@Test
+	void supplier_viewingOwnAftersales_returnsDetail() {
+		stubJwt(Map.of("company_id", 100L, "operator_type", "supplier", "operator_id", 42L));
+		Aftersales row = stubAftersales(10L);
+		row.setSupplierId(42);
+
+		Map<String, Object> result = service.getAftersalesDetail(100L, "555001", request);
+
+		assertThat(result.get("supplier_id")).isEqualTo(42);
+	}
+
+	@ParameterizedTest
+	@NullSource
+	@ValueSource(ints = {0, 9})
+	void supplier_viewingOtherOrPlatformAftersales_isRejectedBeforeLoadingDetails(Integer supplierId) {
+		stubJwt(Map.of("company_id", 100L, "operator_type", "supplier", "operator_id", 42L));
+		Aftersales row = stubAftersales(10L);
+		row.setSupplierId(supplierId);
+
+		assertThatThrownBy(() -> service.getAftersalesDetail(100L, "555001", request))
+				.isInstanceOf(ForbiddenException.class)
+				.hasMessage("无权操作该售后单");
+
+		verify(aftersalesDetailMapper, never()).selectList(any());
 	}
 
 	@Test

@@ -134,8 +134,8 @@ public class AftersalesAdminDetailService {
 		if (a == null) {
 			throw new ResourceException("没有售后信息");
 		}
-		AftersalesDistributorScopeGuard.assertAftersalesDistributorAllowed(
-				a.getDistributorId(), DualJwtSupport.claims(request));
+		AftersalesDistributorScopeGuard.assertAftersalesOperatorAllowed(
+				a.getDistributorId(), a.getSupplierId(), DualJwtSupport.claims(request));
 		return buildFullDetailFromMainRow(a);
 	}
 
