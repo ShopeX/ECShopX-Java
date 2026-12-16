@@ -21,6 +21,7 @@ import cn.shopex.ecshopx.common.exception.UnauthorizedException;
 import cn.shopex.ecshopx.common.web.H5FrontAuthAttributes;
 import cn.shopex.ecshopx.members.service.h5.H5LoginOrchestrator;
 import cn.shopex.ecshopx.members.service.h5.dto.H5LoginAttemptResult;
+import cn.shopex.ecshopx.members.service.h5.register.MemberRegistrationAttributionExtras;
 import cn.shopex.ecshopx.members.service.h5.prelogin.H5AliappPreLoginService;
 import cn.shopex.ecshopx.members.service.h5.prelogin.H5WxappPreLoginService;
 import jakarta.servlet.http.HttpServletRequest;
@@ -88,6 +89,7 @@ public class FrontWxappNewLoginService {
 				credentials.put("auth_type", "local");
 				credentials.put("auto_register", readSilentFromValue(merged.get("auto_register")));
 				credentials.put("silent", silent);
+				credentials.putAll(MemberRegistrationAttributionExtras.from(merged));
 				preLoginDataForResponse = Map.of("mobile", username);
 			}
 			case "wx_offiaccount" -> {
