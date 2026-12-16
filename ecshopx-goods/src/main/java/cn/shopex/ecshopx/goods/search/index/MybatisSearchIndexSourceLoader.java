@@ -52,6 +52,7 @@ public class MybatisSearchIndexSourceLoader implements SearchIndexSourceLoader {
 	private final ItemsTagsRepository itemsTagsRepository;
 	private final ItemsRelCatsRepository itemsRelCatsRepository;
 	private final GoodsPresaleConfigRepository goodsPresaleConfigRepository;
+	private final SearchIndexSkuDisplayStoreResolver searchIndexSkuDisplayStoreResolver;
 
 	public MybatisSearchIndexSourceLoader(
 			SearchIndexSourceMapper searchIndexSourceMapper,
@@ -61,7 +62,8 @@ public class MybatisSearchIndexSourceLoader implements SearchIndexSourceLoader {
 			ItemsRelTagsRepository itemsRelTagsRepository,
 			ItemsTagsRepository itemsTagsRepository,
 			ItemsRelCatsRepository itemsRelCatsRepository,
-			GoodsPresaleConfigRepository goodsPresaleConfigRepository) {
+			GoodsPresaleConfigRepository goodsPresaleConfigRepository,
+			SearchIndexSkuDisplayStoreResolver searchIndexSkuDisplayStoreResolver) {
 		this.searchIndexSourceMapper = searchIndexSourceMapper;
 		this.itemsMapper = itemsMapper;
 		this.distributorItemsMapper = distributorItemsMapper;
@@ -70,6 +72,7 @@ public class MybatisSearchIndexSourceLoader implements SearchIndexSourceLoader {
 		this.itemsTagsRepository = itemsTagsRepository;
 		this.itemsRelCatsRepository = itemsRelCatsRepository;
 		this.goodsPresaleConfigRepository = goodsPresaleConfigRepository;
+		this.searchIndexSkuDisplayStoreResolver = searchIndexSkuDisplayStoreResolver;
 	}
 
 	@Override
@@ -144,10 +147,10 @@ public class MybatisSearchIndexSourceLoader implements SearchIndexSourceLoader {
 		long sort = anchor.getSort() != null ? anchor.getSort().longValue() : 0L;
 		long sales = resolveSales(distributorId, defaultItemId, anchor, distByItemId);
 		long listedAt = resolveListedAt(distributorId, defaultItemId, anchor, distByItemId);
-		List<SearchIndexSource.Sku> skus = buildSkus(skuRows, distByItemId, distributorId);
-		if (skus.isEmpty()) {
-			return Optional.empty();
-		}
+			List<SearchIndexSource.Sku> skus = buildSkus(companyId, skuRows, distByItemId, distributorId);
+			if (skus.isEmpty()) {
+				return Optional.empty();
+			}
 		List<Long> skuItemIds = skuRows.stream().map(Items::getItemId).filter(id -> id != null && id > 0).toList();
 		SearchIndexMemberPriceMaterializer.Buckets memberPrices =
 				memberActivityRepository.loadMemberPrices(companyId, defaultItemId, skuItemIds);
@@ -275,28 +278,46 @@ public class MybatisSearchIndexSourceLoader implements SearchIndexSourceLoader {
 				&& anchor.getDistributorId().longValue() == distributorId;
 	}
 
-	private static List<SearchIndexSource.Sku> buildSkus(
-			List<Items> skuRows, Map<Long, DistributorItems> distByItemId, long distributorId) {
-		List<SearchIndexSource.Sku> skus = new ArrayList<>(skuRows.size());
+	private List<SearchIndexSource.Sku> buildSkus(
+			long companyId,
+			List<Items> skuRows,
+			Map<Long, DistributorItems> distByItemId,
+			long distributorId) {
+		Map<Long, Long> localByItemId = new HashMap<>();
+		List<Items> indexedRows = new ArrayList<>(skuRows.size());
 		for (Items item : skuRows) {
 			if (item.getItemId() == null) {
 				continue;
 			}
-			long store;
-			String approveStatus = item.getApproveStatus() != null ? item.getApproveStatus() : "instock";
+			long localStore;
 			if (distributorId > 0) {
 				DistributorItems dist = distByItemId.get(item.getItemId());
 				if (dist != null) {
-					store = dist.getStore() != null ? dist.getStore() : 0L;
+					localStore = dist.getStore() != null ? dist.getStore() : 0L;
 				} else if (item.getDistributorId() != null
 						&& item.getDistributorId().longValue() == distributorId) {
-					store = item.getStore() != null ? item.getStore().longValue() : 0L;
+					localStore = item.getStore() != null ? item.getStore().longValue() : 0L;
 				} else {
 					continue;
 				}
 			} else {
-				store = item.getStore() != null ? item.getStore().longValue() : 0L;
+				localStore = item.getStore() != null ? item.getStore().longValue() : 0L;
 			}
+			localByItemId.put(item.getItemId(), localStore);
+			indexedRows.add(item);
+		}
+		Map<Long, Long> displayByItemId =
+				searchIndexSkuDisplayStoreResolver != null
+						? searchIndexSkuDisplayStoreResolver.resolveAll(
+								companyId, distributorId, indexedRows, localByItemId)
+						: Map.of();
+		if (displayByItemId == null) {
+			displayByItemId = Map.of();
+		}
+		List<SearchIndexSource.Sku> skus = new ArrayList<>(indexedRows.size());
+		for (Items item : indexedRows) {
+			String approveStatus = item.getApproveStatus() != null ? item.getApproveStatus() : "instock";
+			long store = displayByItemId.getOrDefault(item.getItemId(), localByItemId.getOrDefault(item.getItemId(), 0L));
 			skus.add(new SearchIndexSource.Sku(item.getItemId(), store, approveStatus));
 		}
 		return List.copyOf(skus);

@@ -39,6 +39,7 @@ class ItemsBatchUpdateStoreOrchestratorScopeTest {
 	@Mock ItemsRepository itemsRepository;
 	@Mock ItemStoreService itemStoreService;
 	@Mock SupplierItemStoreService supplierItemStoreService;
+	@Mock SupplierStoreSearchIndexFanout supplierStoreSearchIndexFanout;
 
 	ItemsBatchUpdateStoreOrchestrator orchestrator;
 
@@ -49,7 +50,8 @@ class ItemsBatchUpdateStoreOrchestratorScopeTest {
 						supplierItemsRepository,
 						itemsRepository,
 						itemStoreService,
-						supplierItemStoreService);
+						supplierItemStoreService,
+						supplierStoreSearchIndexFanout);
 	}
 
 	@Test

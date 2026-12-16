@@ -305,6 +305,37 @@ class ItemLogisticsStoreEnricherDeliveryDisplayTest {
 	}
 
 	@Test
+	void enrichDetailForWxapp_supplierShop_fillsLogisticsAndCombinesIntoStore() {
+		Items sku = new Items();
+		sku.setItemId(8222L);
+		sku.setSupplierItemId(357);
+		sku.setCompanyId(38L);
+		when(itemsRepository.listByCompanyAndItemIdsPreservingOrder(eq(38L), org.mockito.ArgumentMatchers.anyList()))
+				.thenReturn(List.of(sku));
+		cn.shopex.ecshopx.supplier.domain.SupplierItems si = new cn.shopex.ecshopx.supplier.domain.SupplierItems();
+		si.setItemId(357L);
+		si.setStore(100);
+		si.setIsMarket(0);
+		when(supplierItemsRepository.listByCompanyAndItemIds(eq(38L), org.mockito.ArgumentMatchers.anyCollection()))
+				.thenReturn(List.of(si));
+		when(distributorDeliveryCapabilityService.resolveForFront(38L, 129L))
+				.thenReturn(DistributorDeliveryCapability.of(true, false, false));
+
+		Map<String, Object> detail = new HashMap<>();
+		detail.put("item_id", 8222L);
+		detail.put("distributor_id", 129L);
+		detail.put("supplier_id", 246);
+		detail.put("supplier_item_id", 357);
+		detail.put("store", 0);
+		detail.put("item_total_store", 0);
+		enricher.enrichDetailForWxapp(38L, 129L, detail, false);
+
+		assertEquals(100, detail.get("logistics_store"));
+		assertEquals(100, detail.get("store"));
+		assertEquals(100, detail.get("item_total_store"));
+	}
+
+	@Test
 	void enrichDetailForWxapp_shopScreen_addsLogisticsLikePhp() {
 		Map<String, Object> detail = distributorDetailAfterMerge();
 		enricher.enrichDetailForWxapp(141L, 310L, detail, true);

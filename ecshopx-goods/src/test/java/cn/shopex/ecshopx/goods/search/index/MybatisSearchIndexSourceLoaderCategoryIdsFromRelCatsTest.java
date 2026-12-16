@@ -46,6 +46,7 @@ class MybatisSearchIndexSourceLoaderCategoryIdsFromRelCatsTest {
 	@Mock private ItemsTagsRepository itemsTagsRepository;
 	@Mock private ItemsRelCatsRepository itemsRelCatsRepository;
 	@Mock private cn.shopex.ecshopx.goods.repository.GoodsPresaleConfigRepository goodsPresaleConfigRepository;
+	@Mock private SearchIndexSkuDisplayStoreResolver searchIndexSkuDisplayStoreResolver;
 
 	@Test
 	void fetchOne_prefersSalesCategoryIdsFromRelCatsOverItemCategory() {
@@ -58,7 +59,8 @@ class MybatisSearchIndexSourceLoaderCategoryIdsFromRelCatsTest {
 						itemsRelTagsRepository,
 						itemsTagsRepository,
 						itemsRelCatsRepository,
-						goodsPresaleConfigRepository);
+						goodsPresaleConfigRepository,
+						searchIndexSkuDisplayStoreResolver);
 
 		Items anchor = new Items();
 		anchor.setItemId(8218L);

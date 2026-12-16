@@ -35,10 +35,15 @@ public class ItemsTemplateWriteService {
 
 	private final ItemsRepository itemsRepository;
 	private final SupplierItemsRepository supplierItemsRepository;
+	private final SupplierLinkedItemsAuditSoftResetService softResetService;
 
-	public ItemsTemplateWriteService(ItemsRepository itemsRepository, SupplierItemsRepository supplierItemsRepository) {
+	public ItemsTemplateWriteService(
+			ItemsRepository itemsRepository,
+			SupplierItemsRepository supplierItemsRepository,
+			SupplierLinkedItemsAuditSoftResetService softResetService) {
 		this.itemsRepository = itemsRepository;
 		this.supplierItemsRepository = supplierItemsRepository;
+		this.softResetService = softResetService;
 	}
 
 	@Transactional(rollbackFor = Exception.class)
@@ -69,7 +74,7 @@ public class ItemsTemplateWriteService {
 					}
 					supplierItemsRepository.updateTemplatesIdByDefaultItemIdAndCompany(v, companyId, templatesId);
 					supplierItemsRepository.updateAuditStatusByDefaultItemIdAndCompany(
-							v, companyId, "processing");
+							v, companyId, "submitting");
 					List<Long> supplierSkuIds = rsItems.stream()
 							.map(SupplierItems::getItemId)
 							.filter(Objects::nonNull)
@@ -77,10 +82,15 @@ public class ItemsTemplateWriteService {
 					if (supplierSkuIds.isEmpty()) {
 						continue;
 					}
+					Long goodsId = rsItems.get(0).getGoodsId();
+					if (goodsId != null && goodsId > 0L) {
+						supplierItemsRepository.updateIsSyncPlatformByGoodsId(companyId, goodsId, 0);
+					}
 					long cnt = itemsRepository.countBySupplierItemIds(supplierSkuIds);
 					if (cnt > 0) {
 						itemsRepository.updateTemplatesIdBySupplierItemIds(supplierSkuIds, templatesId);
 					}
+					softResetService.softResetBySupplierRows(companyId, rsItems);
 				}
 			}
 		} catch (DataAccessException | PersistenceException e) {

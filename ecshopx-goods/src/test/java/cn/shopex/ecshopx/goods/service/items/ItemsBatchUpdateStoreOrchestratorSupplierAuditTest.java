@@ -16,7 +16,10 @@
 
 package cn.shopex.ecshopx.goods.service.items;
 
-import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -45,11 +48,14 @@ class ItemsBatchUpdateStoreOrchestratorSupplierAuditTest {
 	@Mock
 	private SupplierItemStoreService supplierItemStoreService;
 
+	@Mock
+	private SupplierStoreSearchIndexFanout supplierStoreSearchIndexFanout;
+
 	@InjectMocks
 	private ItemsBatchUpdateStoreOrchestrator orchestrator;
 
 	@Test
-	void supplierStoreBatchMarksAuditProcessing() {
+	void supplierStoreBatchDoesNotTouchAuditStatus() {
 		SupplierItems si = new SupplierItems();
 		si.setItemId(9001L);
 		when(supplierItemsRepository.listByCompanyAndProductKey(38L, 337L, true)).thenReturn(List.of(si));
@@ -57,8 +63,9 @@ class ItemsBatchUpdateStoreOrchestratorSupplierAuditTest {
 		orchestrator.batchUpdate(38L, "supplier", List.of(new ItemStoreBatchRow(337L, 12, true)));
 
 		verify(supplierItemsRepository).updateStoreByCompanyAndProductKey(38L, 337L, true, 12);
-		verify(supplierItemsRepository)
-				.updateAuditStatusByCompanyAndProductKey(eq(38L), eq(337L), eq(true), eq("processing"));
+		verify(supplierItemsRepository, never())
+				.updateAuditStatusByCompanyAndProductKey(anyLong(), anyLong(), anyBoolean(), anyString());
 		verify(supplierItemStoreService).saveSupplierItemStore(9001L, 12);
+		verify(supplierStoreSearchIndexFanout).scheduleForSupplierItemIds(38L, List.of(9001L));
 	}
 }

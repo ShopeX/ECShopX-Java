@@ -26,7 +26,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
  * sort 经 parseRequiredSort（null/非数字/负数/超 int/非整数值小数 → 包装 422「请填写排序编号」；范围 0–Integer.MAX_VALUE）；
  * operate_source 可选（trim 后精确 "supplier" → 供应商分支）。
  * {@code ItemsSortUpdateService.setItemsSort}：行不存在/他公司 → 包装 422「请确认您的商品信息后再提交。」；
- * 平台更新 items.sort；supplier 更新 supplier_items.sort + updated，goods_id>0 时置 is_sync_platform=0。
+ * 平台更新 items.sort；supplier 更新 supplier_items.sort + updated（不置 is_sync_platform=0）。
  */
 @Schema(
 		name = "GoodsItemsSortSetBody",
@@ -46,7 +46,7 @@ public class GoodsItemsSortSetBodyDoc {
 	public Object sort;
 
 	@Schema(
-			description = "操作来源（可选；trim 后精确 \"supplier\" → 供应商分支（更新 supplier_items 并置 is_sync_platform=0）；其余值走平台 items）",
+			description = "操作来源（可选；trim 后精确 \"supplier\" → 供应商分支（更新 supplier_items.sort，不置 is_sync_platform=0）；其余值走平台 items）",
 			example = "supplier")
 	public String operate_source;
 }

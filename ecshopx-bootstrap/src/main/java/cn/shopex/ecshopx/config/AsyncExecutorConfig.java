@@ -190,5 +190,17 @@ public class AsyncExecutorConfig {
 		ex.initialize();
 		return ex;
 	}
+
+	/** 商品搜索索引增量 upsert/delete：不阻塞写接口 HTTP 线程。 */
+	@Bean(name = "goodsSearchIndexSyncExecutor")
+	public Executor goodsSearchIndexSyncExecutor() {
+		ThreadPoolTaskExecutor ex = new ThreadPoolTaskExecutor();
+		ex.setCorePoolSize(2);
+		ex.setMaxPoolSize(8);
+		ex.setQueueCapacity(2000);
+		ex.setThreadNamePrefix("goods-search-index-sync-");
+		ex.initialize();
+		return ex;
+	}
 }
 

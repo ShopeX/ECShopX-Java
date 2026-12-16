@@ -1,17 +1,19 @@
 package cn.shopex.ecshopx.goods.service.items;
 
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.ArgumentMatchers.anyCollection;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-import cn.shopex.ecshopx.goods.domain.Items;
-import cn.shopex.ecshopx.goods.mapper.ItemsMapper;
-import cn.shopex.ecshopx.goods.repository.ItemsRepository;
+import cn.shopex.ecshopx.supplier.domain.SupplierItems;
+import cn.shopex.ecshopx.supplier.mapper.SupplierItemsMapper;
+import cn.shopex.ecshopx.supplier.repository.SupplierItemsRepository;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
-import java.util.List;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -20,6 +22,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.ValueOperations;
 
 @ExtendWith(MockitoExtension.class)
 class SupplierItemStoreServiceMirrorTest {
@@ -28,13 +31,14 @@ class SupplierItemStoreServiceMirrorTest {
 	static void initMybatisPlusTableMetadata() {
 		MybatisConfiguration cfg = new MybatisConfiguration();
 		MapperBuilderAssistant assistant = new MapperBuilderAssistant(cfg, "");
-		TableInfoHelper.initTableInfo(assistant, Items.class);
+		TableInfoHelper.initTableInfo(assistant, SupplierItems.class);
 	}
 
 	@Mock StringRedisTemplate redisTemplate;
-	@Mock ItemsRepository itemsRepository;
-	@Mock ItemsMapper itemsMapper;
-	@Mock ItemStoreService itemStoreService;
+	@Mock ValueOperations<String, String> valueOperations;
+	@Mock SupplierItemsRepository supplierItemsRepository;
+	@Mock SupplierItemsMapper supplierItemsMapper;
+	@Mock SupplierStoreSearchIndexFanout supplierStoreSearchIndexFanout;
 
 	SupplierItemStoreService service;
 
@@ -42,20 +46,35 @@ class SupplierItemStoreServiceMirrorTest {
 	void setUp() {
 		service =
 				new SupplierItemStoreService(
-						redisTemplate, null, null, itemsRepository, itemsMapper, itemStoreService);
+						redisTemplate,
+						supplierItemsRepository,
+						supplierItemsMapper,
+						supplierStoreSearchIndexFanout);
 	}
 
 	@Test
-	void mirrorPlatformItemsStore_updatesItemsAndRedisCache() {
-		Items platform = new Items();
-		platform.setItemId(6930L);
-		platform.setCompanyId(38L);
-		when(itemsRepository.listByCompanyIdAndSupplierItemIds(38L, List.of(282L))).thenReturn(List.of(platform));
-		when(itemsMapper.update(isNull(), any(LambdaUpdateWrapper.class))).thenReturn(1);
+	void minusSupplierItemStore_doesNotMirrorPlatformItems_andFansOutSearchIndex() {
+		when(redisTemplate.opsForValue()).thenReturn(valueOperations);
+		when(valueOperations.increment("supplier_item_store:282", -1L)).thenReturn(995L);
+		when(supplierItemsMapper.update(any(), any(LambdaUpdateWrapper.class))).thenReturn(1);
 
-		service.mirrorPlatformItemsStore(38L, 282L, 996);
+		service.minusSupplierItemStore(282L, 1, 38L);
 
-		verify(itemsMapper).update(isNull(), any(LambdaUpdateWrapper.class));
-		verify(itemStoreService).overwriteItemStore(6930L, 996, 0L);
+		verify(supplierStoreSearchIndexFanout).scheduleForSupplierItemIds(eq(38L), eq(java.util.List.of(282L)));
+		verify(supplierItemsMapper).update(any(), any(LambdaUpdateWrapper.class));
+	}
+
+	@Test
+	void resolveSupplierItemStore_ignoresIsMarketOff() {
+		SupplierItems row = new SupplierItems();
+		row.setItemId(282L);
+		row.setStore(42);
+		row.setIsMarket(0);
+		when(redisTemplate.opsForValue()).thenReturn(valueOperations);
+		when(valueOperations.get("supplier_item_store:282")).thenReturn(null);
+		when(supplierItemsRepository.getByItemIdAndCompany(282L, 38L)).thenReturn(row);
+
+		org.assertj.core.api.Assertions.assertThat(service.resolveSupplierItemStore(38L, 282L)).isEqualTo(42);
+		verify(supplierStoreSearchIndexFanout, never()).scheduleForSupplierItemIds(anyLong(), anyCollection());
 	}
 }

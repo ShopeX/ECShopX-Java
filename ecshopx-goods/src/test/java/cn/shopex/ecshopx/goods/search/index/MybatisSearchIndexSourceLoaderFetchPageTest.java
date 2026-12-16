@@ -46,6 +46,7 @@ class MybatisSearchIndexSourceLoaderFetchPageTest {
 	@Mock private ItemsTagsRepository itemsTagsRepository;
 	@Mock private ItemsRelCatsRepository itemsRelCatsRepository;
 	@Mock private cn.shopex.ecshopx.goods.repository.GoodsPresaleConfigRepository goodsPresaleConfigRepository;
+	@Mock private SearchIndexSkuDisplayStoreResolver searchIndexSkuDisplayStoreResolver;
 
 	@Test
 	void fetchPageAdvancesPastFullyOrphanKeyPage() {
@@ -58,7 +59,8 @@ class MybatisSearchIndexSourceLoaderFetchPageTest {
 						itemsRelTagsRepository,
 						itemsTagsRepository,
 						itemsRelCatsRepository,
-						goodsPresaleConfigRepository);
+						goodsPresaleConfigRepository,
+						searchIndexSkuDisplayStoreResolver);
 
 		SearchIndexStoreItemKey orphanA = new SearchIndexStoreItemKey(20L, 16L);
 		SearchIndexStoreItemKey orphanB = new SearchIndexStoreItemKey(21L, 16L);

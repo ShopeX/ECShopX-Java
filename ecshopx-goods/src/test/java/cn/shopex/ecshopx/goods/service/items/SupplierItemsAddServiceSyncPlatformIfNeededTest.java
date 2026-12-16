@@ -90,7 +90,6 @@ class SupplierItemsAddServiceSyncPlatformIfNeededTest {
 		supplierRow.setGoodsId(100L);
 		supplierRow.setIsSyncPlatform(1);
 		when(supplierItemsRepository.getByItemIdAndCompany(88L, 7001L)).thenReturn(supplierRow);
-		when(supplierItemsRepository.isSyncPlatformEnabledForGoods(7001L, 100L)).thenReturn(true);
 
 		ItemsCreateContext ctx = new ItemsCreateContext(7001L, "supplier", "normal", false, true);
 		Map<String, Object> sku = Map.of(
@@ -132,7 +131,6 @@ class SupplierItemsAddServiceSyncPlatformIfNeededTest {
 		supplierRow.setGoodsId(100L);
 		supplierRow.setIsSyncPlatform(1);
 		when(supplierItemsRepository.getByItemIdAndCompany(88L, 7001L)).thenReturn(supplierRow);
-		when(supplierItemsRepository.isSyncPlatformEnabledForGoods(7001L, 100L)).thenReturn(true);
 
 		ItemsCreateContext ctx = new ItemsCreateContext(7001L, "supplier", "normal", false, true);
 		Map<String, Object> sku = Map.of(
@@ -160,7 +158,6 @@ class SupplierItemsAddServiceSyncPlatformIfNeededTest {
 		supplierRow.setGoodsId(100L);
 		supplierRow.setIsSyncPlatform(1);
 		when(supplierItemsRepository.getByItemIdAndCompany(88L, 7001L)).thenReturn(supplierRow);
-		when(supplierItemsRepository.isSyncPlatformEnabledForGoods(7001L, 100L)).thenReturn(true);
 
 		ItemsCreateContext ctx = new ItemsCreateContext(7001L, "supplier", "normal", false, true);
 		Map<String, Object> sku = Map.of(
@@ -177,20 +174,49 @@ class SupplierItemsAddServiceSyncPlatformIfNeededTest {
 	}
 
 	@Test
-	void syncPlatformIfNeeded_skipsWhenNotSyncedToPlatform() {
+	void syncPlatformIfNeeded_skipsWhenNoLinkedItems() {
 		SupplierItems supplierRow = new SupplierItems();
 		supplierRow.setGoodsId(100L);
 		supplierRow.setIsSyncPlatform(0);
 		when(supplierItemsRepository.getByItemIdAndCompany(88L, 7001L)).thenReturn(supplierRow);
-		when(supplierItemsRepository.isSyncPlatformEnabledForGoods(7001L, 100L)).thenReturn(false);
+		when(itemsRepository.listByCompanyIdAndSupplierItemIds(7001L, List.of(88L))).thenReturn(List.of());
 
 		ItemsCreateContext ctx = new ItemsCreateContext(7001L, "supplier", "normal", false, true);
 		Map<String, Object> sku = Map.of("store", 10, "pics", "[]", "approve_status", "onsale", "item_name", "A");
 		ReflectionTestUtils.invokeMethod(sut, "syncPlatformIfNeeded", 88L, sku, ctx);
 
-		verify(itemsRepository, never()).listByCompanyIdAndSupplierItemIds(anyLong(), any());
 		verify(itemsRepository, never()).updateLinkedItemsOnSupplierEdit(anyLong(), any(), any());
 		verify(goodsSearchIndexDirtyFanout, never()).scheduleUpsertForDefaultItem(anyLong(), anyLong());
+	}
+
+	@Test
+	void syncPlatformIfNeeded_stillSoftResetsWhenSyncFlagAlreadyDirty() {
+		Items shop = new Items();
+		shop.setItemId(6001L);
+		shop.setDistributorId(88);
+		Items pool = new Items();
+		pool.setItemId(5001L);
+		pool.setDistributorId(0);
+		when(itemsRepository.listByCompanyIdAndSupplierItemIds(7001L, List.of(88L))).thenReturn(List.of(shop, pool));
+		SupplierItems supplierRow = new SupplierItems();
+		supplierRow.setGoodsId(100L);
+		supplierRow.setIsSyncPlatform(0);
+		when(supplierItemsRepository.getByItemIdAndCompany(88L, 7001L)).thenReturn(supplierRow);
+
+		ItemsCreateContext ctx = new ItemsCreateContext(7001L, "supplier", "normal", false, true);
+		Map<String, Object> sku = Map.of(
+				"store", 10,
+				"pics", "[]",
+				"approve_status", "onsale",
+				"item_name", "编辑后商品",
+				"audit_status", "submitting");
+		ReflectionTestUtils.invokeMethod(sut, "syncPlatformIfNeeded", 88L, sku, ctx);
+
+		ArgumentCaptor<SupplierLinkedItemsSyncPatch> patchCaptor = ArgumentCaptor.forClass(SupplierLinkedItemsSyncPatch.class);
+		verify(itemsRepository).updateLinkedItemsOnSupplierEdit(eq(7001L), eq(List.of(6001L, 5001L)), patchCaptor.capture());
+		org.junit.jupiter.api.Assertions.assertEquals("submitting", patchCaptor.getValue().auditStatus());
+		org.junit.jupiter.api.Assertions.assertEquals("", patchCaptor.getValue().auditReason());
+		org.junit.jupiter.api.Assertions.assertNull(patchCaptor.getValue().auditDate());
 	}
 
 	@Test
@@ -208,7 +234,6 @@ class SupplierItemsAddServiceSyncPlatformIfNeededTest {
 		supplierRow.setGoodsId(100L);
 		supplierRow.setIsSyncPlatform(1);
 		when(supplierItemsRepository.getByItemIdAndCompany(88L, 7001L)).thenReturn(supplierRow);
-		when(supplierItemsRepository.isSyncPlatformEnabledForGoods(7001L, 100L)).thenReturn(true);
 
 		ItemsCreateContext ctx = new ItemsCreateContext(7001L, "supplier", "normal", false, true);
 		Map<String, Object> sku =

@@ -39,14 +39,18 @@ class ItemsTemplateWriteServiceSupplierAuditTest {
 	@Mock
 	private SupplierItemsRepository supplierItemsRepository;
 
+	@Mock
+	private SupplierLinkedItemsAuditSoftResetService softResetService;
+
 	@InjectMocks
 	private ItemsTemplateWriteService service;
 
 	@Test
-	void supplierTemplateChangeMarksAuditProcessing() {
+	void supplierTemplateChangeMarksSubmittingDirtyAndSoftResets() {
 		SupplierItems row = new SupplierItems();
 		row.setItemId(9001L);
 		row.setCompanyId(38L);
+		row.setGoodsId(337L);
 		when(supplierItemsRepository.listByDefaultItemIdAndCompany(337L, 38L)).thenReturn(List.of(row));
 		when(itemsRepository.countBySupplierItemIds(List.of(9001L))).thenReturn(0L);
 
@@ -54,6 +58,8 @@ class ItemsTemplateWriteServiceSupplierAuditTest {
 
 		verify(supplierItemsRepository).updateTemplatesIdByDefaultItemIdAndCompany(337L, 38L, 55);
 		verify(supplierItemsRepository)
-				.updateAuditStatusByDefaultItemIdAndCompany(eq(337L), eq(38L), eq("processing"));
+				.updateAuditStatusByDefaultItemIdAndCompany(eq(337L), eq(38L), eq("submitting"));
+		verify(supplierItemsRepository).updateIsSyncPlatformByGoodsId(38L, 337L, 0);
+		verify(softResetService).softResetBySupplierRows(38L, List.of(row));
 	}
 }

@@ -20,6 +20,7 @@ import cn.shopex.ecshopx.goods.domain.Items;
 import cn.shopex.ecshopx.goods.repository.ItemsRepository;
 import cn.shopex.ecshopx.supplier.domain.SupplierItems;
 import cn.shopex.ecshopx.supplier.repository.SupplierItemsRepository;
+import java.util.ArrayList;
 import java.util.List;
 import org.springframework.stereotype.Service;
 
@@ -30,16 +31,19 @@ public class ItemsBatchUpdateStoreOrchestrator {
 	private final ItemsRepository itemsRepository;
 	private final ItemStoreService itemStoreService;
 	private final SupplierItemStoreService supplierItemStoreService;
+	private final SupplierStoreSearchIndexFanout supplierStoreSearchIndexFanout;
 
 	public ItemsBatchUpdateStoreOrchestrator(
 			SupplierItemsRepository supplierItemsRepository,
 			ItemsRepository itemsRepository,
 			ItemStoreService itemStoreService,
-			SupplierItemStoreService supplierItemStoreService) {
+			SupplierItemStoreService supplierItemStoreService,
+			SupplierStoreSearchIndexFanout supplierStoreSearchIndexFanout) {
 		this.supplierItemsRepository = supplierItemsRepository;
 		this.itemsRepository = itemsRepository;
 		this.itemStoreService = itemStoreService;
 		this.supplierItemStoreService = supplierItemStoreService;
+		this.supplierStoreSearchIndexFanout = supplierStoreSearchIndexFanout;
 	}
 
 	public void batchUpdate(long companyId, String operatorType, List<ItemStoreBatchRow> rows) {
@@ -47,18 +51,20 @@ public class ItemsBatchUpdateStoreOrchestrator {
 		boolean supplier = "supplier".equals(ot);
 		for (ItemStoreBatchRow row : rows) {
 			if (supplier) {
+				// store 为豁免字段：只改库存，不进审、不打脏；刷 ES 重算 has_stock（全店 fanout）
 				supplierItemsRepository.updateStoreByCompanyAndProductKey(
 						companyId, row.itemId(), row.treatItemIdAsDefaultItemId(), row.store());
-				supplierItemsRepository.updateAuditStatusByCompanyAndProductKey(
-						companyId, row.itemId(), row.treatItemIdAsDefaultItemId(), "processing");
 				List<SupplierItems> supplierRows =
 						supplierItemsRepository.listByCompanyAndProductKey(
 								companyId, row.itemId(), row.treatItemIdAsDefaultItemId());
+				List<Long> supplierItemIds = new ArrayList<>();
 				for (SupplierItems si : supplierRows) {
 					if (si.getItemId() != null) {
 						supplierItemStoreService.saveSupplierItemStore(si.getItemId(), row.store());
+						supplierItemIds.add(si.getItemId());
 					}
 				}
+				supplierStoreSearchIndexFanout.scheduleForSupplierItemIds(companyId, supplierItemIds);
 			} else {
 				if (row.treatItemIdAsDefaultItemId()) {
 					itemsRepository.updateStoreByCompanyAndDefaultItemId(companyId, row.itemId(), row.store());

@@ -1389,13 +1389,13 @@ public class ItemsController {
 							+ "item_id 必填（数字/数字串/数组；null/空白/空数组/非法元素 → 包装 422「请选择商品」）。"
 							+ "平台：逐 ID 校验本公司行（不存在/他公司 → 包装 422「请确认您的商品信息后再提交」），按 default_item_id 更新同 SPU 全部 SKU 的 templates_id；"
 							+ "supplier：按 default_item_id 查 supplier_items（空 → 请确认您的商品信息后再提交；他公司 → 包装 422「没有权限修改该商品」），"
-							+ "更新 templates_id + audit_status=processing，关联平台商品存在时同步 templates_id；持久化异常 → 包装 422「运费模板更新失败，请稍后重试」。"
+							+ "更新 templates_id + audit_status=submitting + is_sync_platform=0，关联平台商品存在时同步 templates_id 并软回写关联池/店审核态；持久化异常 → 包装 422「运费模板更新失败，请稍后重试」。"
 							+ "**业务失败统一经 GoodsAdminV1ExceptionAdvice（HIGHEST_PRECEDENCE）包装为 HTTP 200 {data:{message,status_code[,code]}}，无真实 400/422**"
 							+ "（方法级 Dingo resource=DINGO/badRequest=DINGO_422 的 GlobalExceptionHandler 分支同形态，但 Advice 优先）；"
 							+ "@Activated(goods.items.templates_change) 失败 → 500 + 业务码"
 							+ "（400002 激活/店铺越权/权限信息 / 42014 未绑定角色 / 400500 菜单权限，需 common.check-superadmin-permission=true）。"
 							+ "**成功为标准 ApiResult {code:200,msg:success,data:{status:true}}**。"
-							+ "副作用（事务）：items/supplier_items.templates_id 更新（supplier 另置 audit_status=processing 并同步关联平台行）；类级 @ShopLog 于非 GET 完成后写操作员日志。",
+							+ "副作用（事务）：items/supplier_items.templates_id 更新（supplier 另置 audit_status=submitting、打脏并软回写关联池/店审核态）；类级 @ShopLog 于非 GET 完成后写操作员日志。",
 			operationId = "goods.items.templates_change",
 			requestBody =
 					@io.swagger.v3.oas.annotations.parameters.RequestBody(
@@ -2695,7 +2695,7 @@ public class ItemsController {
 							+ "@Activated(goods.items.sort) 失败 → 500 + 业务码"
 							+ "（400002 激活/店铺越权/权限信息 / 42014 未绑定角色 / 400500 菜单权限，需 common.check-superadmin-permission=true）。"
 							+ "**成功为标准 ApiResult {code:200,msg:success,data:{status:true}}**。"
-							+ "副作用：平台 UPDATE items.sort（按 item_id）；supplier 分支 UPDATE supplier_items.sort + updated，goods_id>0 时置 is_sync_platform=0；"
+							+ "副作用：平台 UPDATE items.sort（按 item_id）；supplier 分支 UPDATE supplier_items.sort + updated（不置 is_sync_platform=0）；"
 							+ "类级 @ShopLog 于非 GET 完成后写操作员日志。",
 			operationId = "goods.items.sort",
 			requestBody =
@@ -3258,14 +3258,14 @@ public class ItemsController {
 							+ "拼团活动价高于售价 → 包装 422「拼团名称【{name}】的活动价格大于商品价格，请检查后再提交！」；会员价高于售价 → 包装 422「商品会员价大于销售价，请检查后再提交！」）；"
 							+ "cost_price/market_price 元转分（0 忽略；溢出 → 价格格式错误；非数字 → 真实 500）；store/rebate 整数（非数字/超 int → params 错误）；"
 							+ "status → approve_status、audit_status → audit_status 原样写入（无枚举校验；audit_status=processing 附加过滤仅更新 submiting/submitting/rejected 行）；"
-							+ "is_market 归一 0/1（supplier 分支：真值 → 仅更新 is_market=0 行并置 onsale+processing；假值 → 仅更新 is_market=1 行并置 instock+processing，覆盖 status/audit_status）。"
+							+ "is_market 归一 0/1（supplier 分支：真值 → 仅更新 is_market=0 行并置 onsale；假值 → 仅更新 is_market=1 行并置 instock，覆盖 status；不改 audit_status）。"
 							+ "平台且 item_id 定位时 item_name/brief/intro 触发多语言 upsert（country_code 解析，缺省回落 Accept-Language/zh-CN）。"
 							+ "**业务失败统一经 GoodsAdminV1ExceptionAdvice（HIGHEST_PRECEDENCE）包装为 HTTP 200 {data:{message,status_code[,code]}}，无真实 400/422**"
 							+ "（方法级 Dingo resource=DINGO/badRequest=DINGO_422 的 GlobalExceptionHandler 分支同形态，但 Advice 优先）；"
 							+ "@Activated(goods.itemsupdate) 失败 → 500 + 业务码"
 							+ "（400002 激活/店铺越权/权限信息 / 42014 未绑定角色 / 400500 菜单权限，需 common.check-superadmin-permission=true）。"
 							+ "**成功为标准 ApiResult {code:200,msg:success,data:{status:true}}**（supplier 无匹配行 no-op 亦 true）。"
-							+ "副作用：平台 UPDATE items（首个 ID，上述列）+ 多语言 upsert + 搜索索引 upsert 扇出；supplier UPDATE supplier_items（全部匹配行）+ is_sync_platform=0；"
+							+ "副作用：平台 UPDATE items（首个 ID，上述列）+ 多语言 upsert + 搜索索引 upsert 扇出；supplier UPDATE supplier_items（全部匹配行）；仅 is_market/store（及 is_market 联动 approve_status）时不置 is_sync_platform=0；"
 							+ "类级 @ShopLog 于非 GET 完成后写操作员日志。",
 			operationId = "goods.itemsupdate",
 			requestBody =

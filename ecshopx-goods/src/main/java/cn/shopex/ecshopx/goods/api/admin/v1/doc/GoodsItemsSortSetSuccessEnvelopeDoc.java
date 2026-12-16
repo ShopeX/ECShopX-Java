@@ -22,7 +22,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
  * 仅 OpenAPI 文档；商品排序成功信封（标准 ApiResult，ItemsController.setItemsSort）。
  * data 固定 {status:true}。
  * 副作用：平台 UPDATE items.sort（按 item_id）；supplier 分支 UPDATE supplier_items.sort + updated，
- * goods_id>0 时置 is_sync_platform=0；类级 @ShopLog 于非 GET 完成后写操作员日志。
+ * 不置 is_sync_platform=0；类级 @ShopLog 于非 GET 完成后写操作员日志。
  */
 @Schema(name = "GoodsItemsSortSetSuccessEnvelope")
 public class GoodsItemsSortSetSuccessEnvelopeDoc {

@@ -19,6 +19,7 @@ package cn.shopex.ecshopx.goods.search.sync;
 import cn.shopex.ecshopx.goods.service.items.GoodsItemsUpdateTiming;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.event.TransactionPhase;
 import org.springframework.transaction.event.TransactionalEventListener;
@@ -34,6 +35,7 @@ public class SearchIndexSyncListeners {
 		this.searchIndexUpdater = searchIndexUpdater;
 	}
 
+	@Async("goodsSearchIndexSyncExecutor")
 	@TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT, fallbackExecution = true)
 	public void onGoodsSearchDirty(GoodsSearchDirtyEvent event) {
 		log.info(

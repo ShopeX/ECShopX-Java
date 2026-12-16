@@ -16,9 +16,6 @@
 
 package cn.shopex.ecshopx.goods.service.items;
 
-import cn.shopex.ecshopx.goods.domain.Items;
-import cn.shopex.ecshopx.goods.mapper.ItemsMapper;
-import cn.shopex.ecshopx.goods.repository.ItemsRepository;
 import cn.shopex.ecshopx.supplier.domain.SupplierItems;
 import cn.shopex.ecshopx.supplier.mapper.SupplierItemsMapper;
 import cn.shopex.ecshopx.supplier.repository.SupplierItemsRepository;
@@ -34,23 +31,17 @@ public class SupplierItemStoreService {
 	private final StringRedisTemplate redisTemplate;
 	private final SupplierItemsRepository supplierItemsRepository;
 	private final SupplierItemsMapper supplierItemsMapper;
-	private final ItemsRepository itemsRepository;
-	private final ItemsMapper itemsMapper;
-	private final ItemStoreService itemStoreService;
+	private final SupplierStoreSearchIndexFanout supplierStoreSearchIndexFanout;
 
 	public SupplierItemStoreService(
 			@Qualifier("companysRedisTemplate") StringRedisTemplate redisTemplate,
 			SupplierItemsRepository supplierItemsRepository,
 			SupplierItemsMapper supplierItemsMapper,
-			ItemsRepository itemsRepository,
-			ItemsMapper itemsMapper,
-			ItemStoreService itemStoreService) {
+			SupplierStoreSearchIndexFanout supplierStoreSearchIndexFanout) {
 		this.redisTemplate = redisTemplate;
 		this.supplierItemsRepository = supplierItemsRepository;
 		this.supplierItemsMapper = supplierItemsMapper;
-		this.itemsRepository = itemsRepository;
-		this.itemsMapper = itemsMapper;
-		this.itemStoreService = itemStoreService;
+		this.supplierStoreSearchIndexFanout = supplierStoreSearchIndexFanout;
 	}
 
 	public void saveSupplierItemStore(long supplierItemId, int store) {
@@ -70,6 +61,7 @@ public class SupplierItemStoreService {
 	/**
 	 * Decrements (or increments when {@code num} is negative) Redis {@code supplier_item_store:*}
 	 * and writes the resulting store to {@code supplier_items}.
+	 * Does not mirror platform {@code items.store}; ES {@code has_stock} is recomputed on index upsert.
 	 */
 	public boolean minusSupplierItemStore(long supplierItemId, int num, long companyId) {
 		if (supplierItemId <= 0L || companyId <= 0L) {
@@ -89,36 +81,8 @@ public class SupplierItemStoreService {
 						.eq(SupplierItems::getCompanyId, companyId)
 						.eq(SupplierItems::getItemId, supplierItemId)
 						.set(SupplierItems::getStore, storeInt));
-		mirrorPlatformItemsStore(companyId, supplierItemId, storeInt);
+		supplierStoreSearchIndexFanout.scheduleForSupplierItemIds(companyId, List.of(supplierItemId));
 		return true;
-	}
-
-	/**
-	 * 供应商池扣/还后，把平台 SKU {@code items.store} 与 Redis {@code item_store:{itemId}} 镜像为剩余量，
-	 * 与 C 端/平台商品池/门店 {@code platform_store} 展示口径对齐（真扣仍仅在供应商池）。
-	 */
-	void mirrorPlatformItemsStore(long companyId, long supplierItemId, int storeInt) {
-		if (companyId <= 0L || supplierItemId <= 0L) {
-			return;
-		}
-		List<Items> platformRows =
-				itemsRepository.listByCompanyIdAndSupplierItemIds(companyId, List.of(supplierItemId));
-		if (platformRows.isEmpty()) {
-			return;
-		}
-		for (Items row : platformRows) {
-			if (row.getItemId() == null || row.getItemId() <= 0L) {
-				continue;
-			}
-			long platformItemId = row.getItemId();
-			itemsMapper.update(
-					null,
-					new LambdaUpdateWrapper<Items>()
-							.eq(Items::getCompanyId, companyId)
-							.eq(Items::getItemId, platformItemId)
-							.set(Items::getStore, storeInt));
-			itemStoreService.overwriteItemStore(platformItemId, storeInt, 0L);
-		}
 	}
 
 	public int getStoreFromDb(long companyId, long supplierItemId) {
@@ -132,12 +96,11 @@ public class SupplierItemStoreService {
 		return row.getStore();
 	}
 
+	/**
+	 * 读供应商共享库存（Redis 优先，忽略 {@code is_market}）。停售由上架态控制，不把市场开关叠进库存数字。
+	 */
 	public int resolveSupplierItemStore(long companyId, long supplierItemId) {
 		if (supplierItemId <= 0L) {
-			return 0;
-		}
-		SupplierItems row = companyId > 0L ? supplierItemsRepository.getByItemIdAndCompany(supplierItemId, companyId) : null;
-		if (row != null && (row.getIsMarket() == null || row.getIsMarket() != 1)) {
 			return 0;
 		}
 		String redisKey = redisKey(supplierItemId);
@@ -148,9 +111,6 @@ public class SupplierItemStoreService {
 			} catch (NumberFormatException ignored) {
 				// fall through to DB
 			}
-		}
-		if (row != null) {
-			return row.getStore() != null ? row.getStore() : 0;
 		}
 		return getStoreFromDb(companyId, supplierItemId);
 	}

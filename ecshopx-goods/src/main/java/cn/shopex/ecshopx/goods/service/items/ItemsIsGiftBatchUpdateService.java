@@ -39,18 +39,21 @@ public class ItemsIsGiftBatchUpdateService {
 	private final ItemCreatePromotionGuardService itemCreatePromotionGuardService;
 	private final GoodsPresaleGiftMutexService presaleGiftMutexService;
 	private final GoodsSearchIndexDirtyFanout goodsSearchIndexDirtyFanout;
+	private final SupplierLinkedItemsAuditSoftResetService softResetService;
 
 	public ItemsIsGiftBatchUpdateService(
 			ItemsRepository itemsRepository,
 			SupplierItemsRepository supplierItemsRepository,
 			ItemCreatePromotionGuardService itemCreatePromotionGuardService,
 			GoodsPresaleGiftMutexService presaleGiftMutexService,
-			GoodsSearchIndexDirtyFanout goodsSearchIndexDirtyFanout) {
+			GoodsSearchIndexDirtyFanout goodsSearchIndexDirtyFanout,
+			SupplierLinkedItemsAuditSoftResetService softResetService) {
 		this.itemsRepository = itemsRepository;
 		this.supplierItemsRepository = supplierItemsRepository;
 		this.itemCreatePromotionGuardService = itemCreatePromotionGuardService;
 		this.presaleGiftMutexService = presaleGiftMutexService;
 		this.goodsSearchIndexDirtyFanout = goodsSearchIndexDirtyFanout;
+		this.softResetService = softResetService;
 	}
 
 	public void batchUpdateItemGift(long companyId, String operatorType, List<Long> goodsIds, String statusRaw) {
@@ -84,7 +87,9 @@ public class ItemsIsGiftBatchUpdateService {
 			}
 			supplierItemsRepository.updateIsGiftByCompanyAndGoodsId(companyId, goodsId, false);
 			dualWriteLinkedPlatformIsGift(companyId, listAll, false);
-			supplierItemsRepository.updateAuditStatusByGoodsId(companyId, goodsId, "processing");
+			supplierItemsRepository.updateAuditStatusByGoodsId(companyId, goodsId, "submitting");
+			supplierItemsRepository.updateIsSyncPlatformByGoodsId(companyId, goodsId, 0);
+			softResetService.softResetBySupplierRows(companyId, listAll);
 			return;
 		}
 		if ("true".equals(statusRaw)) {
@@ -100,7 +105,9 @@ public class ItemsIsGiftBatchUpdateService {
 			itemCreatePromotionGuardService.checkNotFinishedActivityValid(companyId, true, itemIds, List.of(goodsId));
 			supplierItemsRepository.updateIsGiftByCompanyAndGoodsId(companyId, goodsId, true);
 			dualWriteLinkedPlatformIsGift(companyId, listAll, true);
-			supplierItemsRepository.updateAuditStatusByGoodsId(companyId, goodsId, "processing");
+			supplierItemsRepository.updateAuditStatusByGoodsId(companyId, goodsId, "submitting");
+			supplierItemsRepository.updateIsSyncPlatformByGoodsId(companyId, goodsId, 0);
+			softResetService.softResetBySupplierRows(companyId, listAll);
 		}
 	}
 
@@ -123,7 +130,7 @@ public class ItemsIsGiftBatchUpdateService {
 				.distinct()
 				.toList();
 		itemsRepository.updateIsGiftByCompanyAndItemIds(companyId, platformItemIds, isGift);
-		scheduleSearchIndexUpserts(companyId, linked);
+		// 供应商路径随后 softReset 会扇出一次；此处不调度，避免同一 default_item 双倍同步 ES。
 	}
 
 	private void updateOneGoodsGift(long companyId, long goodsId, String statusRaw) {

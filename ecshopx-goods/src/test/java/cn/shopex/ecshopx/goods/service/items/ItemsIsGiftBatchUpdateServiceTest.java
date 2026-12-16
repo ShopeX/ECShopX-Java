@@ -58,11 +58,14 @@ class ItemsIsGiftBatchUpdateServiceTest {
 	@Mock
 	private GoodsSearchIndexDirtyFanout goodsSearchIndexDirtyFanout;
 
+	@Mock
+	private SupplierLinkedItemsAuditSoftResetService softResetService;
+
 	@InjectMocks
 	private ItemsIsGiftBatchUpdateService service;
 
 	@Test
-	void supplierSetsGiftWritesSupplierAndLinkedPlatformAndProcessing() {
+	void supplierSetsGiftWritesSupplierAndLinkedPlatformAndSubmitting() {
 		SupplierItems sku = new SupplierItems();
 		sku.setItemId(9001L);
 		sku.setPrice(100);
@@ -79,9 +82,12 @@ class ItemsIsGiftBatchUpdateServiceTest {
 				.checkNotFinishedActivityValid(eq(38L), eq(true), eq(List.of(9001L)), eq(List.of(337L)));
 		verify(supplierItemsRepository).updateIsGiftByCompanyAndGoodsId(38L, 337L, true);
 		verify(itemsRepository).updateIsGiftByCompanyAndItemIds(38L, List.of(5001L), true);
-		verify(supplierItemsRepository).updateAuditStatusByGoodsId(38L, 337L, "processing");
+		verify(supplierItemsRepository).updateAuditStatusByGoodsId(38L, 337L, "submitting");
+		verify(supplierItemsRepository).updateIsSyncPlatformByGoodsId(38L, 337L, 0);
+		verify(softResetService).softResetBySupplierRows(38L, List.of(sku));
 		verify(itemsRepository, never()).updateIsGiftByCompanyAndGoodsId(anyLong(), anyLong(), anyBoolean());
-		verify(goodsSearchIndexDirtyFanout).scheduleUpsertForDefaultItem(38L, 5001L);
+		// ES 仅由 softReset 扇出一次，dualWrite 不再重复 schedule
+		verify(goodsSearchIndexDirtyFanout, never()).scheduleUpsertForDefaultItem(anyLong(), anyLong());
 	}
 
 	@Test

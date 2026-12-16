@@ -663,6 +663,22 @@ public class ItemsRepository {
 		return mapper.update(null, u);
 	}
 
+	/** 供应商开售/停售：回写关联池/店商品的可售标记与上架状态（不改审核态）。 */
+	public int updateIsMarketAndApproveStatusByCompanyAndItemIds(
+			long companyId, Collection<Long> itemIds, int isMarket, String approveStatus) {
+		if (itemIds == null || itemIds.isEmpty()) {
+			return 0;
+		}
+		int now = (int) (System.currentTimeMillis() / 1000L);
+		LambdaUpdateWrapper<Items> u = new LambdaUpdateWrapper<>();
+		u.eq(Items::getCompanyId, companyId)
+				.in(Items::getItemId, itemIds)
+				.set(Items::getIsMarket, isMarket)
+				.set(Items::getApproveStatus, approveStatus)
+				.set(Items::getUpdated, now);
+		return mapper.update(null, u);
+	}
+
 	public void updateIsGiftByCompanyAndGoodsId(long companyId, long goodsId, boolean isGift) {
 		int now = (int) (System.currentTimeMillis() / 1000L);
 		LambdaUpdateWrapper<Items> u = new LambdaUpdateWrapper<>();

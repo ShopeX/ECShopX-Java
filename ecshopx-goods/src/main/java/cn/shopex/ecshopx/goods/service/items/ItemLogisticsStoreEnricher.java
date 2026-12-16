@@ -265,22 +265,29 @@ public class ItemLogisticsStoreEnricher {
 		}
 	}
 
-	/**
-	 * C 端商品详情：对齐 PHP V2 getItemsDetail — 门店 merge 后默认不改 {@code store}；大屏 {@code isShopScreen=1} 再累加 logistics。
-	 *
-	 * @param distributorId &gt; 0 时 logistics 已在 {@link DistributorItemsDetailMergeService} 写入，不再用 supplier 覆盖
-	 */
-	public void enrichDetailForWxapp(long companyId, long distributorId, Map<String, Object> detail, boolean shopScreen) {
-		if (detail == null || detail.isEmpty() || isActivitySkipDisplay(detail)) {
-			return;
+		/**
+		 * C 端商品详情库存展示。
+		 *
+		 * <p>供应商货：门店 merge 不会写入供应商 {@code logistics_store}（仅非供应商独立店存会把总部池子记到
+		 * logistics），因此无论总店/门店都从供应商池补齐 logistics；非大屏再按门店配送能力合成进
+		 * {@code store}（与列表有货口径一致）。大屏仍走累加。
+		 *
+		 * <p>非供应商：总店补 logistics（通常为 0）；门店默认保持 merge 结果；大屏累加 logistics。
+		 */
+		public void enrichDetailForWxapp(long companyId, long distributorId, Map<String, Object> detail, boolean shopScreen) {
+			if (detail == null || detail.isEmpty() || isActivitySkipDisplay(detail)) {
+				return;
+			}
+			boolean supplier = isSupplierGoods(detail);
+			if (supplier || distributorId <= 0) {
+				enrichDetailWithLogisticsStore(companyId, detail);
+			}
+			if (shopScreen) {
+				applyShopScreenStoreAdditive(detail);
+			} else if (supplier) {
+				applyFrontDisplayStoreTotal(companyId, distributorId, detail);
+			}
 		}
-		if (distributorId <= 0) {
-			enrichDetailWithLogisticsStore(companyId, detail);
-		}
-		if (shopScreen) {
-			applyShopScreenStoreAdditive(detail);
-		}
-	}
 
 	/**
 	 * 对齐 PHP {@code isShopScreen} 分支（V2 Items.php）：主 SKU 与 spec_items 的 store 分别 += logistics_store。
@@ -447,32 +454,31 @@ public class ItemLogisticsStoreEnricher {
 		return item.getSupplierId() != null && item.getSupplierId() > 0;
 	}
 
-	private Map<Long, Integer> loadSupplierStoreMap(long companyId, Collection<Long> supplierItemIds) {
-		List<SupplierItems> supplierRows = supplierItemsRepository.listByCompanyAndItemIds(companyId, supplierItemIds);
-		Map<Long, Integer> out = new HashMap<>();
-		for (SupplierItems si : supplierRows) {
-			if (si.getItemId() != null) {
-				out.put(si.getItemId(), supplierMarketableStore(si));
+		private Map<Long, Integer> loadSupplierStoreMap(long companyId, Collection<Long> supplierItemIds) {
+			List<SupplierItems> supplierRows = supplierItemsRepository.listByCompanyAndItemIds(companyId, supplierItemIds);
+			Map<Long, Integer> out = new HashMap<>();
+			for (SupplierItems si : supplierRows) {
+				if (si.getItemId() != null) {
+					out.put(si.getItemId(), supplierRawStore(si));
+				}
 			}
+			return out;
 		}
-		return out;
-	}
 
-	private int loadSupplierStore(long companyId, long supplierItemId) {
-		SupplierItems row = supplierItemsRepository.getByItemIdAndCompany(supplierItemId, companyId);
-		return supplierMarketableStore(row);
-	}
+		private int loadSupplierStore(long companyId, long supplierItemId) {
+			SupplierItems row = supplierItemsRepository.getByItemIdAndCompany(supplierItemId, companyId);
+			return supplierRawStore(row);
+		}
 
-	/** 停售（is_market != 1）不对外暴露共享库存。 */
-	private static int supplierMarketableStore(SupplierItems row) {
-		if (row == null || row.getStore() == null) {
-			return 0;
+		/**
+		 * 供应商共享库存数字（忽略 {@code is_market}）。停售由上架态控制可售，不把市场开关叠进库存展示/有货判断。
+		 */
+		private static int supplierRawStore(SupplierItems row) {
+			if (row == null || row.getStore() == null) {
+				return 0;
+			}
+			return row.getStore();
 		}
-		if (row.getIsMarket() == null || row.getIsMarket() != 1) {
-			return 0;
-		}
-		return row.getStore();
-	}
 
 	@SuppressWarnings("unchecked")
 	private static List<Map<String, Object>> extractSpecItems(Object raw) {

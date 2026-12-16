@@ -75,12 +75,13 @@ public class GoodsItemsPriceStoreUpdateBodyDoc {
 
 	@Schema(
 			description = "供应商可售控制（可选；归一 0/1：bool/非 0 数字/\"1\"/\"true\"/\"yes\" → 1，其余 → 0；"
-					+ "supplier 分支：真值 → 仅更新当前 is_market=0 的行并置 onsale+processing；假值 → 仅更新 is_market=1 的行并置 instock+processing）",
+					+ "supplier 分支：真值 → 仅更新当前 is_market=0 的行并置 onsale；假值 → 仅更新 is_market=1 的行并置 instock；"
+					+ "不改 audit_status；仅 is_market 和/或 store 时不置 is_sync_platform=0）",
 			example = "1")
 	public Object is_market;
 
 	@Schema(
-			description = "审核状态（可选；原样写入 audit_status 列；\"processing\"（提交审核）→ 附加过滤仅更新 audit_status ∈ {submiting,submitting,rejected} 的行；supplier 分支 is_market 存在时被改写为 processing）",
+			description = "审核状态（可选；原样写入 audit_status 列；\"processing\"（提交审核）→ 附加过滤仅更新 audit_status ∈ {submiting,submitting,rejected} 的行；仅更新 is_market 时不改写本字段）",
 			example = "processing")
 	public String audit_status;
 

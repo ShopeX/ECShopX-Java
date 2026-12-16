@@ -302,10 +302,7 @@ public class SupplierItemsAddService {
 		if (supplierRow == null) {
 			return;
 		}
-		long goodsId = supplierRow.getGoodsId() != null ? supplierRow.getGoodsId() : 0L;
-		if (goodsId <= 0L || !supplierItemsRepository.isSyncPlatformEnabledForGoods(companyId, goodsId)) {
-			return;
-		}
+		// 以「是否已有关联池/店副本」为准，不依赖 is_sync_platform：编辑事务会先打脏，门闩会导致软回写跳过。
 		List<Items> linked = itemsRepository.listByCompanyIdAndSupplierItemIds(companyId, List.of(supplierItemId));
 		if (linked.isEmpty()) {
 			return;
