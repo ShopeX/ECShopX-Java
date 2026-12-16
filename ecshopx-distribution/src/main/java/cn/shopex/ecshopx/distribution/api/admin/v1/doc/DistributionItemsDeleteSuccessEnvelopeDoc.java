@@ -21,8 +21,9 @@ import io.swagger.v3.oas.annotations.media.Schema;
 /**
  * 仅 OpenAPI 文档；删除经销商商品成功信封（**标准 ApiResult**，{@code ApiResult.ok({status:true})}，
  * DistributorController:1951）。data 恒 1 键 status=true。
- * 副作用（{@code DistributorItemsDeleteService.deleteByFilter}）：按 company_id + distributor_id + goodsIds 删除
- * distributor_items 关联（goodsIds 空则直接返回，删除 0 行仍 status:true）；成功后写操作日志（log_type=operator，operator_name=删除经销商商品）。
+ * 副作用（{@code DistributorItemsDeleteService.deleteByFilter}）：先按待删行 default_item_id 调度该店搜索索引 DELETE，
+ * 再按 company_id + distributor_id + goodsIds 删除 distributor_items 关联（goodsIds 空则直接返回，删除 0 行仍 status:true）；
+ * 成功后写操作日志（log_type=operator，operator_name=删除经销商商品）。
  */
 @Schema(name = "DistributionItemsDeleteSuccessEnvelope")
 public class DistributionItemsDeleteSuccessEnvelopeDoc {

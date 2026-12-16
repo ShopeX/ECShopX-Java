@@ -52,6 +52,26 @@ public class DistributorItemsRepository {
 		return mapper.selectCount(w) > 0;
 	}
 
+	public List<DistributorItems> listByCompanyDistributorAndGoodsIds(
+			long companyId, long distributorId, List<Long> goodsIds) {
+		if (goodsIds == null || goodsIds.isEmpty()) {
+			return List.of();
+		}
+		LambdaQueryWrapper<DistributorItems> w = new LambdaQueryWrapper<>();
+		w.eq(DistributorItems::getCompanyId, companyId).eq(DistributorItems::getDistributorId, distributorId);
+		if (goodsIds.size() == 1) {
+			w.eq(DistributorItems::getGoodsId, goodsIds.get(0));
+		} else {
+			w.in(DistributorItems::getGoodsId, goodsIds);
+		}
+		w.select(
+				DistributorItems::getGoodsId,
+				DistributorItems::getDistributorId,
+				DistributorItems::getDefaultItemId,
+				DistributorItems::getItemId);
+		return mapper.selectList(w);
+	}
+
 	public int deleteByCompanyDistributorAndGoodsIds(long companyId, long distributorId, List<Long> goodsIds) {
 		if (goodsIds == null || goodsIds.isEmpty()) {
 			return 0;
@@ -63,15 +83,7 @@ public class DistributorItemsRepository {
 		} else {
 			w.in(DistributorItems::getGoodsId, goodsIds);
 		}
-		LambdaQueryWrapper<DistributorItems> forSelect = new LambdaQueryWrapper<>();
-		forSelect.eq(DistributorItems::getCompanyId, companyId).eq(DistributorItems::getDistributorId, distributorId);
-		if (goodsIds.size() == 1) {
-			forSelect.eq(DistributorItems::getGoodsId, goodsIds.get(0));
-		} else {
-			forSelect.in(DistributorItems::getGoodsId, goodsIds);
-		}
-		forSelect.select(DistributorItems::getGoodsId, DistributorItems::getDistributorId);
-		List<DistributorItems> rows = mapper.selectList(forSelect);
+		List<DistributorItems> rows = listByCompanyDistributorAndGoodsIds(companyId, distributorId, goodsIds);
 		Set<String> seenKeys = new LinkedHashSet<>();
 		List<long[]> distinctPairs = new ArrayList<>();
 		for (DistributorItems r : rows) {
