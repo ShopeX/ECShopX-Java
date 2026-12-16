@@ -78,8 +78,7 @@ public class StandardPromotionShopMutexService {
 		if (!isStandardCompany(companyId)) {
 			return;
 		}
-		String seckillType = Objects.toString(params.get("seckill_type"), "").trim();
-		if (StringUtils.hasText(seckillType) && !"limited_time_sale".equals(seckillType)) {
+		if (!supportsLimitedTimeSale(params.get("seckill_type"))) {
 			return;
 		}
 		String marketingType = Objects.toString(params.get("marketing_type"), "").trim();
@@ -285,6 +284,19 @@ public class StandardPromotionShopMutexService {
 		}
 		Companys c = companysMapper.selectById(companyId);
 		return c != null && c.getMenuType() != null && c.getMenuType() == STANDARD_MENU_TYPE;
+	}
+
+	private static boolean supportsLimitedTimeSale(Object rawType) {
+		if (rawType instanceof Iterable<?> types) {
+			for (Object type : types) {
+				if ("limited_time_sale".equals(Objects.toString(type, "").trim())) {
+					return true;
+				}
+			}
+			return false;
+		}
+		String type = Objects.toString(rawType, "").trim();
+		return !StringUtils.hasText(type) || "limited_time_sale".equals(type);
 	}
 
 	private enum ActivityKind {

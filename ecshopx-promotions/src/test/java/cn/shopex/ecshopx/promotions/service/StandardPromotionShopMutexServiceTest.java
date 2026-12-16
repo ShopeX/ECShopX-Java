@@ -95,6 +95,27 @@ class StandardPromotionShopMutexServiceTest {
 	}
 
 	@Test
+	void platformFullDiscount_rejectsWhenShopMarketingUsesListSeckillType() {
+		stubStandardCompany();
+		MarketingActivity shopActivity = new MarketingActivity();
+		shopActivity.setMarketingId(23L);
+		shopActivity.setMarketingName("店铺满折");
+		shopActivity.setMarketingType("full_discount");
+		shopActivity.setSourceId(SHOP_B);
+		shopActivity.setStartTime(1);
+		shopActivity.setEndTime(9_999_999);
+		when(marketingActivityMapper.selectList(any())).thenReturn(List.of(shopActivity));
+		when(limitPromotionsMapper.selectList(any())).thenReturn(List.of());
+		when(seckillActivityMapper.selectList(any())).thenReturn(List.of());
+		when(packagePromotionsMapper.selectList(any())).thenReturn(List.of());
+
+		Map<String, Object> params = platformMarketingParams();
+		params.put("marketing_type", "full_discount");
+		params.put("seckill_type", List.of("normal", "limited_time_sale"));
+		assertThrows(ResourceException.class, () -> service.assertStandardShopMutexIfApplicable(params));
+	}
+
+	@Test
 	void shopBAndShopC_doNotMutex() {
 		stubStandardCompany();
 		LimitPromotions shopB = new LimitPromotions();
