@@ -23,6 +23,7 @@ import cn.shopex.ecshopx.members.mapper.MembersMapper;
 import cn.shopex.ecshopx.members.service.account.MemberAccountService;
 import cn.shopex.ecshopx.members.service.email.MemberEmailVerificationService;
 import cn.shopex.ecshopx.members.service.h5.H5GenericUser;
+import cn.shopex.ecshopx.members.service.h5.register.MemberRegistrationAttributionExtras;
 import cn.shopex.ecshopx.members.service.reg.MemberRegSettingService;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import org.springframework.stereotype.Component;
@@ -126,7 +127,9 @@ public class LocalH5AuthStrategy implements H5AuthStrategy {
 		Map<String, Object> userInfo;
 		if (userEntity == null) {
 			if (autoRegister) {
-				userInfo = memberAccountService.createMemberLocalAutoRegister(companyId, mobile, password);
+				Map<String, Object> extras = MemberRegistrationAttributionExtras.from(credentials);
+				userInfo = memberAccountService.createMemberLocalAutoRegister(
+						companyId, mobile, password, extras);
 			} else {
 				if (!silent) {
 					throw new ResourceException("手机号码未注册，请注册后登陆");
