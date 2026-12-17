@@ -868,6 +868,9 @@ public class MarketingActivityCrossPromotionGuardService {
 			w.ne(SeckillActivity::getSeckillId, excludeSeckillId);
 		}
 		List<SeckillActivity> rs = seckillActivityMapper.selectList(w);
+		rs = rs == null ? List.of() : rs.stream()
+				.filter(activity -> standardPromotionShopMutexService.shouldCheckLimitedTimeSale(params, activity))
+				.toList();
 		if (rs == null || rs.isEmpty()) {
 			return;
 		}

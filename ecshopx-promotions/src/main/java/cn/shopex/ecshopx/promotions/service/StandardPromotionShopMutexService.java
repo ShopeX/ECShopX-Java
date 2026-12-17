@@ -17,7 +17,8 @@
 package cn.shopex.ecshopx.promotions.service;
 
 import cn.shopex.ecshopx.common.exception.ResourceException;
-import cn.shopex.ecshopx.common.goods.MarketingActivityCatalogAccess;
+import cn.shopex.ecshopx.promotions.service.PromotionProductScopeService.ProductScope;
+import java.util.function.Supplier;
 import cn.shopex.ecshopx.companys.domain.Companys;
 import cn.shopex.ecshopx.companys.mapper.CompanysMapper;
 import cn.shopex.ecshopx.promotions.domain.LimitPromotions;
@@ -40,8 +41,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
 /**
- * ECX-11450 云店（standard / menu_type=4）：平台活动与店铺活动同店互斥；不同店铺互不排斥；
- * 同一店铺仅允许一个店铺来源活动（source_id=店铺）。
+ * ECX-11450 云店（standard / menu_type=4）：平台与店铺活动在时间、店铺、商品范围均相交时互斥。
+ * 不同店铺互不排斥，同店铺来源的活动沿用原有商品及活动类型校验。
  */
 @Service
 public class StandardPromotionShopMutexService {
@@ -56,7 +57,7 @@ public class StandardPromotionShopMutexService {
 	private final SeckillActivityMapper seckillActivityMapper;
 	private final LimitPromotionsMapper limitPromotionsMapper;
 	private final PackagePromotionsMapper packagePromotionsMapper;
-	private final MarketingActivityCatalogAccess marketingActivityCatalogAccess;
+	private final PromotionProductScopeService productScopeService;
 
 	public StandardPromotionShopMutexService(
 			CompanysMapper companysMapper,
@@ -64,13 +65,13 @@ public class StandardPromotionShopMutexService {
 			SeckillActivityMapper seckillActivityMapper,
 			LimitPromotionsMapper limitPromotionsMapper,
 			PackagePromotionsMapper packagePromotionsMapper,
-			MarketingActivityCatalogAccess marketingActivityCatalogAccess) {
+			PromotionProductScopeService productScopeService) {
 		this.companysMapper = companysMapper;
 		this.marketingActivityMapper = marketingActivityMapper;
 		this.seckillActivityMapper = seckillActivityMapper;
 		this.limitPromotionsMapper = limitPromotionsMapper;
 		this.packagePromotionsMapper = packagePromotionsMapper;
-		this.marketingActivityCatalogAccess = marketingActivityCatalogAccess;
+		this.productScopeService = productScopeService;
 	}
 
 	public void assertStandardShopMutexIfApplicable(Map<String, Object> params) {
@@ -111,14 +112,16 @@ public class StandardPromotionShopMutexService {
 						excludeLimitId,
 						excludePackageId);
 
+		ProductScope incomingProducts = productScopeService.incoming(companyId, params);
 		if (incomingPlatform) {
 			for (ActivityHit hit : existing) {
 				if (hit.sourceId <= 0L) {
 					continue;
 				}
 				long shopId = hit.sourceId;
-				if (incomingScope.coversAllShops() || incomingScope.explicitShopIds().contains(shopId)) {
-					throw conflict(companyId, shopId, hit, params);
+				if ((incomingScope.coversAllShops() || incomingScope.explicitShopIds().contains(shopId))
+						&& incomingProducts.intersects(hit.products.get())) {
+					throw conflict(shopId, hit);
 				}
 			}
 			return;
@@ -127,43 +130,16 @@ public class StandardPromotionShopMutexService {
 		long shopId = incomingSourceId;
 		for (ActivityHit hit : existing) {
 			if (hit.sourceId <= 0L) {
-				if (platformActivityCoversShop(hit, shopId)) {
-					throw conflict(companyId, shopId, hit, params);
+				if (platformActivityCoversShop(hit, shopId) && incomingProducts.intersects(hit.products.get())) {
+					throw conflict(shopId, hit);
 				}
-			} else if (hit.sourceId == shopId) {
-				throw conflict(companyId, shopId, hit, params);
 			}
 		}
 	}
 
-	private ResourceException conflict(
-			long companyId, long shopId, ActivityHit hit, Map<String, Object> params) {
-		String itemPart = resolveItemHint(companyId, params);
+	private ResourceException conflict(long shopId, ActivityHit hit) {
 		String label = hit.kindLabel + (StringUtils.hasText(hit.name) ? "：" + hit.name : "");
-		if (StringUtils.hasText(itemPart)) {
-			return new ResourceException(itemPart + "店铺[" + shopId + "]已有活动：" + label);
-		}
 		return new ResourceException("店铺[" + shopId + "]已有活动：" + label);
-	}
-
-	private String resolveItemHint(long companyId, Map<String, Object> params) {
-		List<Long> itemIds = readLongList(params.get("item_ids"));
-		if (itemIds.isEmpty()) {
-			return "";
-		}
-		try {
-			Map<String, Object> sku = marketingActivityCatalogAccess.loadSkuItemsList(companyId, List.of(itemIds.get(0)));
-			@SuppressWarnings("unchecked")
-			List<Map<String, Object>> list = (List<Map<String, Object>>) sku.get("list");
-			if (list != null && !list.isEmpty()) {
-				Object name = list.get(0).get("item_name");
-				if (name != null && StringUtils.hasText(name.toString())) {
-					return "商品[" + name.toString().trim() + "]所在";
-				}
-			}
-		} catch (RuntimeException ignored) {
-		}
-		return "";
 	}
 
 	private List<ActivityHit> loadOverlappingActivities(
@@ -187,7 +163,7 @@ public class StandardPromotionShopMutexService {
 			mw.ne(MarketingActivity::getMarketingId, excludeMarketingId);
 		}
 		for (MarketingActivity row : marketingActivityMapper.selectList(mw)) {
-			out.add(ActivityHit.fromMarketing(row));
+			out.add(ActivityHit.fromMarketing(row, () -> productScopeService.marketing(companyId, row)));
 		}
 
 		LambdaQueryWrapper<SeckillActivity> sw = new LambdaQueryWrapper<>();
@@ -200,7 +176,7 @@ public class StandardPromotionShopMutexService {
 			sw.ne(SeckillActivity::getSeckillId, excludeSeckillId);
 		}
 		for (SeckillActivity row : seckillActivityMapper.selectList(sw)) {
-			out.add(ActivityHit.fromSeckill(row));
+			out.add(ActivityHit.fromSeckill(row, () -> productScopeService.seckill(companyId, row)));
 		}
 
 		LambdaQueryWrapper<LimitPromotions> lw = new LambdaQueryWrapper<>();
@@ -211,7 +187,7 @@ public class StandardPromotionShopMutexService {
 			lw.ne(LimitPromotions::getLimitId, excludeLimitId);
 		}
 		for (LimitPromotions row : limitPromotionsMapper.selectList(lw)) {
-			out.add(ActivityHit.fromLimit(row));
+			out.add(ActivityHit.fromLimit(row, () -> productScopeService.limit(companyId, row)));
 		}
 
 		LambdaQueryWrapper<PackagePromotions> pw = new LambdaQueryWrapper<>();
@@ -222,7 +198,7 @@ public class StandardPromotionShopMutexService {
 			pw.ne(PackagePromotions::getPackageId, excludePackageId);
 		}
 		for (PackagePromotions row : packagePromotionsMapper.selectList(pw)) {
-			out.add(ActivityHit.fromPackage(row));
+			out.add(ActivityHit.fromPackage(row, () -> productScopeService.packageScope(companyId, row)));
 		}
 		return out;
 	}
@@ -232,10 +208,7 @@ public class StandardPromotionShopMutexService {
 			return PlatformScope.shopOnly();
 		}
 		Object useShopObj = params.get("use_shop");
-		int useShop = useShopObj instanceof Number n ? n.intValue() : 0;
-		if (useShop == 0 && params.containsKey("use_shop")) {
-			useShop = 0;
-		}
+		int useShop = (int) readLongOrZero(useShopObj);
 		if (params.containsKey("marketing_type") || params.containsKey("use_shop")) {
 			if (useShop == 0) {
 				return PlatformScope.allShops();
@@ -276,6 +249,26 @@ public class StandardPromotionShopMutexService {
 			case SECKILL -> hit.parsedDistributorIds.isEmpty() || hit.parsedDistributorIds.contains(shopId);
 			case LIMIT, PACKAGE -> true;
 		};
+	}
+
+	public boolean shouldCheckLimitedTimeSale(Map<String, Object> params, SeckillActivity activity) {
+		long companyId = readLong(params.get("company_id"));
+		if (!"limited_time_sale".equals(activity.getSeckillType()) || !isStandardCompany(companyId)) {
+			return true;
+		}
+		long incomingSource = readLong(params.get("source_id"));
+		long existingSource = activity.getSourceId() == null ? 0L : activity.getSourceId();
+		if (incomingSource > 0 && existingSource > 0) {
+			return incomingSource == existingSource;
+		}
+		if (incomingSource <= 0 && existingSource > 0) {
+			PlatformScope scope = resolveIncomingPlatformScope(params, true);
+			return scope.coversAllShops() || scope.explicitShopIds().contains(existingSource);
+		}
+		if (incomingSource > 0) {
+			return platformActivityCoversShop(ActivityHit.fromSeckill(activity, null), incomingSource);
+		}
+		return true;
 	}
 
 	private boolean isStandardCompany(long companyId) {
@@ -321,6 +314,7 @@ public class StandardPromotionShopMutexService {
 	}
 
 	private static final class ActivityHit {
+		final Supplier<ProductScope> products;
 		final ActivityKind kind;
 		final String kindLabel;
 		final String name;
@@ -336,7 +330,8 @@ public class StandardPromotionShopMutexService {
 				long sourceId,
 				Integer useShop,
 				Set<Long> parsedShopIds,
-				Set<Long> parsedDistributorIds) {
+				Set<Long> parsedDistributorIds, Supplier<ProductScope> products) {
+			this.products = products;
 			this.kind = kind;
 			this.kindLabel = kindLabel;
 			this.name = name != null ? name : "";
@@ -346,7 +341,7 @@ public class StandardPromotionShopMutexService {
 			this.parsedDistributorIds = parsedDistributorIds != null ? parsedDistributorIds : Set.of();
 		}
 
-		static ActivityHit fromMarketing(MarketingActivity e) {
+		static ActivityHit fromMarketing(MarketingActivity e, Supplier<ProductScope> products) {
 			long sid = e.getSourceId() != null ? e.getSourceId() : 0L;
 			return new ActivityHit(
 					ActivityKind.MARKETING,
@@ -355,10 +350,10 @@ public class StandardPromotionShopMutexService {
 					sid,
 					e.getUseShop(),
 					parseShopIdsColumn(e.getShopIds()),
-					Set.of());
+					Set.of(), products);
 		}
 
-		static ActivityHit fromSeckill(SeckillActivity e) {
+		static ActivityHit fromSeckill(SeckillActivity e, Supplier<ProductScope> products) {
 			long sid = e.getSourceId() != null ? e.getSourceId() : 0L;
 			return new ActivityHit(
 					ActivityKind.SECKILL,
@@ -369,18 +364,18 @@ public class StandardPromotionShopMutexService {
 					Set.of(),
 					new LinkedHashSet<>(
 							SeckillShopIdCsvParser.parsePositiveShopIdsFromCsv(
-									Objects.toString(e.getDistributorId(), ""))));
+									Objects.toString(e.getDistributorId(), ""))), products);
 		}
 
-		static ActivityHit fromLimit(LimitPromotions e) {
+		static ActivityHit fromLimit(LimitPromotions e, Supplier<ProductScope> products) {
 			long sid = e.getSourceId() != null ? e.getSourceId() : 0L;
-			return new ActivityHit(ActivityKind.LIMIT, "商品限购", e.getLimitName(), sid, null, Set.of(), Set.of());
+			return new ActivityHit(ActivityKind.LIMIT, "商品限购", e.getLimitName(), sid, null, Set.of(), Set.of(), products);
 		}
 
-		static ActivityHit fromPackage(PackagePromotions e) {
+		static ActivityHit fromPackage(PackagePromotions e, Supplier<ProductScope> products) {
 			long sid = e.getSourceId() != null ? e.getSourceId() : 0L;
 			return new ActivityHit(
-					ActivityKind.PACKAGE, "组合购", e.getPackageName(), sid, null, Set.of(), Set.of());
+					ActivityKind.PACKAGE, "组合购", e.getPackageName(), sid, null, Set.of(), Set.of(), products);
 		}
 	}
 
