@@ -123,6 +123,12 @@ class MemberAccountServiceCreateMemberLocalAutoRegisterDispatchTest {
 				.createForNewMember(38L, 901L, "13900139001", 1L);
 		verify(adminMemberCreateDistributorUserSideEffectPort).createData(38L, 901L, 310L, 0L, 88L);
 		verify(shopRelMemberMapper).insert(any(ShopRelMember.class));
+
+		ArgumentCaptor<Members> membersCaptor = ArgumentCaptor.forClass(Members.class);
+		verify(membersMapper).insert(membersCaptor.capture());
+		Members inserted = membersCaptor.getValue();
+		assertEquals(310, inserted.getRegDistributor());
+		assertEquals(310, inserted.getOpDistributor());
 	}
 
 	@Test

@@ -586,6 +586,19 @@ public class MemberAccountService {
 		if (latestMonitorId > 0L) {
 			m.setLatestMonitorId(latestMonitorId);
 		}
+		long distributorIdForEvent = 0L;
+		Object distRaw = ext.get("distributor_id");
+		if (distRaw != null && stringVal(distRaw).trim().length() > 0) {
+			long d = longParam(distRaw);
+			if (d > 0L) {
+				distributorIdForEvent = d;
+			}
+		}
+		if (distributorIdForEvent > 0L) {
+			int distInt = (int) distributorIdForEvent;
+			m.setRegDistributor(distInt);
+			m.setOpDistributor(distInt);
+		}
 		membersMapper.insert(m);
 		long userId = m.getUserId();
 
@@ -600,14 +613,6 @@ public class MemberAccountService {
 
 		String openIdForEvent = stringVal(ext.getOrDefault("open_id", "")).trim();
 		boolean ifRegisterPromotion = resolveIfRegisterPromotionForNewMember(companyId, mobilePlain);
-		long distributorIdForEvent = 0L;
-		Object distRaw = ext.get("distributor_id");
-		if (distRaw != null && stringVal(distRaw).trim().length() > 0) {
-			long d = longParam(distRaw);
-			if (d > 0L) {
-				distributorIdForEvent = d;
-			}
-		}
 		long salespersonIdForEvent = longParam(ext.get("salesperson_id"));
 
 		adminMemberCreatePromoterSideEffectPort.createForNewMember(companyId, userId, mobilePlain, gradeId);
@@ -2252,10 +2257,7 @@ public class MemberAccountService {
 		if (StringUtils.hasText(ali)) {
 			m.setAlipayAppid(ali);
 		}
-		int rd = numberOrZero(postData.get("reg_distributor"));
-		if (rd > 0) {
-			m.setRegDistributor(rd);
-		}
+		applyRegAndOpDistributorFromPostData(m, postData);
 		String rs = stringVal(postData.get("reg_salesperson")).trim();
 		if (StringUtils.hasText(rs)) {
 			m.setRegSalesperson(rs);
@@ -2267,6 +2269,27 @@ public class MemberAccountService {
 		String third = stringVal(postData.get("third_data")).trim();
 		if (StringUtils.hasText(third)) {
 			m.setThirdData(third);
+		}
+	}
+
+	/**
+	 * 新建会员主表门店归因：优先显式 {@code reg_distributor}/{@code op_distributor}；
+	 * 否则用请求里的 {@code distributor_id} 同时写入注册门店与维护门店（对齐后台「注册门店」展示）。
+	 */
+	private void applyRegAndOpDistributorFromPostData(Members m, Map<String, Object> postData) {
+		int rd = numberOrZero(postData.get("reg_distributor"));
+		if (rd <= 0) {
+			rd = numberOrZero(postData.get("distributor_id"));
+		}
+		if (rd > 0) {
+			m.setRegDistributor(rd);
+		}
+		int od = numberOrZero(postData.get("op_distributor"));
+		if (od <= 0) {
+			od = rd;
+		}
+		if (od > 0) {
+			m.setOpDistributor(od);
 		}
 	}
 

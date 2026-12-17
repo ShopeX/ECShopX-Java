@@ -16,9 +16,11 @@ import cn.shopex.ecshopx.members.dispatch.BindSalsepersonJobDispatchPublisher;
 import cn.shopex.ecshopx.companys.service.protocol.ShopProtocolSetService;
 import cn.shopex.ecshopx.members.domain.Members;
 import cn.shopex.ecshopx.members.domain.MembersInfo;
+import cn.shopex.ecshopx.members.domain.ShopRelMember;
 import cn.shopex.ecshopx.members.mapper.MembersDeleteRecordMapper;
 import cn.shopex.ecshopx.members.mapper.MembersInfoMapper;
 import cn.shopex.ecshopx.members.mapper.MembersMapper;
+import cn.shopex.ecshopx.members.mapper.ShopRelMemberMapper;
 import cn.shopex.ecshopx.thirdparty.service.dmcrm.DmCrmSettingReadPort;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -63,6 +65,9 @@ class MemberAccountServiceCreatMemberForH5PostDispatchTest {
 	@Autowired
 	private DmCrmSettingReadPort dmCrmSettingReadPort;
 
+	@Autowired
+	private ShopRelMemberMapper shopRelMemberMapper;
+
 	@BeforeEach
 	void stubPersistenceAndPromotion() {
 		reset(
@@ -72,7 +77,8 @@ class MemberAccountServiceCreatMemberForH5PostDispatchTest {
 				bindSalsepersonJobDispatchPublisher,
 				shopProtocolSetService,
 				membersDeleteRecordMapper,
-				dmCrmSettingReadPort);
+				dmCrmSettingReadPort,
+				shopRelMemberMapper);
 		when(dmCrmSettingReadPort.isPointIntegrationOpen(anyLong())).thenReturn(false);
 		when(membersMapper.selectDefaultGradeId(anyString())).thenReturn(1L);
 		when(membersMapper.insert(any(Members.class)))
@@ -85,6 +91,58 @@ class MemberAccountServiceCreatMemberForH5PostDispatchTest {
 		when(membersInfoMapper.insert(any(MembersInfo.class))).thenReturn(1);
 		when(shopProtocolSetService.get(anyLong(), anyString(), anyString())).thenReturn(Map.of());
 		when(membersDeleteRecordMapper.selectOne(any())).thenReturn(null);
+		when(shopRelMemberMapper.selectOne(any())).thenReturn(null);
+		when(shopRelMemberMapper.insert(any(ShopRelMember.class))).thenReturn(1);
+	}
+
+	@Test
+	void creatMemberForH5Post_newMember_withDistributorId_shouldSetRegAndOpDistributorOnInsert() {
+		AtomicInteger membersSelectOneCalls = new AtomicInteger();
+		when(membersMapper.selectOne(any()))
+				.thenAnswer(
+						inv -> {
+							int n = membersSelectOneCalls.incrementAndGet();
+							if (n == 1) {
+								return null;
+							}
+							Members m = new Members();
+							m.setUserId(902L);
+							m.setCompanyId(38L);
+							m.setGradeId(1L);
+							m.setMobile("");
+							m.setRegionMobile("15601636093");
+							m.setMobileCountryCode("86");
+							m.setUserCardCode("card");
+							m.setCreated(1L);
+							m.setUpdated(1L);
+							m.setDisabled(false);
+							m.setSourceFrom("default");
+							m.setRegDistributor(311);
+							m.setOpDistributor(311);
+							return m;
+						});
+
+		TransactionTemplate tt = new TransactionTemplate(transactionManager);
+		Map<String, Object> postData = new LinkedHashMap<>();
+		postData.put("company_id", 38L);
+		postData.put("mobile", "15601636093");
+		postData.put("api_from", "wxapp");
+		postData.put("auth_type", "local");
+		postData.put("force_password", 0);
+		postData.put("distributor_id", 311);
+
+		tt.execute(
+				status -> {
+					memberAccountService.creatMemberForH5Post(postData, true);
+					return null;
+				});
+
+		ArgumentCaptor<Members> membersCaptor = ArgumentCaptor.forClass(Members.class);
+		verify(membersMapper).insert(membersCaptor.capture());
+		Members inserted = membersCaptor.getValue();
+		assertEquals(311, inserted.getRegDistributor());
+		assertEquals(311, inserted.getOpDistributor());
+		verify(shopRelMemberMapper).insert(any(ShopRelMember.class));
 	}
 
 	@Test
