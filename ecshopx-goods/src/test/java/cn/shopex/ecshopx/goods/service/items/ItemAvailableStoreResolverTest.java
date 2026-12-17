@@ -20,6 +20,9 @@ class ItemAvailableStoreResolverTest {
 	@Mock
 	private ItemsCategoryDistributorIdResolver itemsCategoryDistributorIdResolver;
 
+	@Mock
+	private OnlineRuleInventoryService onlineRuleInventoryService;
+
 	private ItemAvailableStoreResolver resolver;
 
 	@BeforeEach
@@ -27,7 +30,7 @@ class ItemAvailableStoreResolverTest {
 		org.mockito.Mockito.lenient()
 				.when(itemsCategoryDistributorIdResolver.isOnlineInventoryRuleConsumerEnabled(org.mockito.ArgumentMatchers.anyLong()))
 				.thenReturn(false);
-		resolver = new ItemAvailableStoreResolver(supplierItemStoreService, itemsCategoryDistributorIdResolver);
+		resolver = new ItemAvailableStoreResolver(supplierItemStoreService, itemsCategoryDistributorIdResolver, onlineRuleInventoryService);
 	}
 
 	@Test
@@ -107,4 +110,30 @@ class ItemAvailableStoreResolverTest {
 		m.put("is_total_store", totalStore);
 		return m;
 	}
+	@Test
+	void standardSupplierLogisticsUsesMergedRuleStock() {
+		when(itemsCategoryDistributorIdResolver.isOnlineInventoryRuleConsumerEnabled(4L)).thenReturn(true);
+		Map<String, Object> ctx = ctx(9L, 88L, 99, 50, true);
+		ctx.put("item_id", 100L);
+		ctx.put("shop_id", 11L);
+		var source = new cn.shopex.ecshopx.goods.service.inventoryrule.EffectiveSource(true, true, true, "global");
+		when(onlineRuleInventoryService.effectiveSource(4L, 11L, 100L)).thenReturn(source);
+		when(onlineRuleInventoryService.mergedSellable(source, 4L, 11L, 100L)).thenReturn(8);
+		assertEquals(8, resolver.resolveAvailable(4L, "logistics", ctx));
+		org.mockito.Mockito.verifyNoInteractions(supplierItemStoreService);
+	}
+
+	@Test
+	void standardSupplierPickupAndMerchantUseShopRegardlessOfOnlineRule() {
+		when(itemsCategoryDistributorIdResolver.isOnlineInventoryRuleConsumerEnabled(4L)).thenReturn(true);
+		Map<String, Object> ctx = ctx(9L, 88L, 99, 50, true);
+		ctx.put("item_id", 100L);
+		ctx.put("distributor_id", 11L);
+		when(onlineRuleInventoryService.storePoolSellable(4L, 11L, 100L)).thenReturn(3);
+		assertEquals(3, resolver.resolveAvailable(4L, "ziti", ctx));
+		assertEquals(3, resolver.resolveAvailable(4L, "merchant", ctx));
+		org.mockito.Mockito.verify(onlineRuleInventoryService, org.mockito.Mockito.never())
+				.effectiveSource(org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.anyLong());
+	}
+
 }

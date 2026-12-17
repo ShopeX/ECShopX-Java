@@ -19,6 +19,7 @@ package cn.shopex.ecshopx.goods.service.cart.salesperson;
 import cn.shopex.ecshopx.distribution.domain.DistributorItems;
 import cn.shopex.ecshopx.distribution.repository.DistributorItemsRepository;
 import cn.shopex.ecshopx.goods.service.distributor.DistributorSupplierPlatformCommercialPolicy;
+import cn.shopex.ecshopx.goods.service.ItemsCategoryDistributorIdResolver;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
@@ -28,9 +29,12 @@ import org.springframework.stereotype.Service;
 public class SalespersonCartDistributorSkuReplaceService {
 
 	private final DistributorItemsRepository distributorItemsRepository;
+	private final ItemsCategoryDistributorIdResolver productModelResolver;
 
-	public SalespersonCartDistributorSkuReplaceService(DistributorItemsRepository distributorItemsRepository) {
+	public SalespersonCartDistributorSkuReplaceService(DistributorItemsRepository distributorItemsRepository,
+			ItemsCategoryDistributorIdResolver productModelResolver) {
 		this.distributorItemsRepository = distributorItemsRepository;
+		this.productModelResolver = productModelResolver;
 	}
 
 	/**
@@ -45,6 +49,7 @@ public class SalespersonCartDistributorSkuReplaceService {
 		List<DistributorItems> rels = distributorItemsRepository.listByDistributorAndItemIds(companyId, distributorId, itemIds);
 		Map<Long, DistributorItems> byItem = rels.stream().collect(Collectors.toMap(DistributorItems::getItemId, x -> x, (a, b) -> a));
 
+		boolean standard = productModelResolver.isOnlineInventoryRuleConsumerEnabled(companyId);
 		for (Map<String, Object> row : rows) {
 			long itemId = longVal(row.get("item_id"));
 			DistributorItems di = byItem.get(itemId);
@@ -53,10 +58,10 @@ public class SalespersonCartDistributorSkuReplaceService {
 				row.put("distributor_store", di.getStore() != null ? di.getStore().intValue() : -1);
 				boolean supplierSku = DistributorSupplierPlatformCommercialPolicy.isSupplierPlatformSku(row);
 				boolean totalStore = Boolean.TRUE.equals(di.getIsTotalStore());
-				if (!supplierSku && di.getPrice() != null) {
+				if (di.getPrice() != null && (!supplierSku || (standard && di.getPrice() > 0L))) {
 					row.put("price", di.getPrice().intValue());
 				}
-				if (!supplierSku && !totalStore) {
+				if ((!supplierSku || standard) && !totalStore) {
 					if (di.getStore() != null) {
 						row.put("store", di.getStore());
 					}

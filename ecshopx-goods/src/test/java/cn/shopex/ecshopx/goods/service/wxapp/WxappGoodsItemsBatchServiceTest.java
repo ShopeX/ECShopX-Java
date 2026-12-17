@@ -44,7 +44,7 @@ class WxappGoodsItemsBatchServiceTest {
 
 	@BeforeEach
 	void setUp() {
-		var skuReplace = new SalespersonCartDistributorSkuReplaceService(distributorItemsRepository);
+		var skuReplace = new SalespersonCartDistributorSkuReplaceService(distributorItemsRepository, org.mockito.Mockito.mock(cn.shopex.ecshopx.goods.service.ItemsCategoryDistributorIdResolver.class));
 		sut =
 				new WxappGoodsItemsBatchService(
 						itemsRepository,

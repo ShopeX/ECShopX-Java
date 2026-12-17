@@ -60,7 +60,7 @@ class MybatisSearchIndexSourceLoaderFetchPageTest {
 						itemsTagsRepository,
 						itemsRelCatsRepository,
 						goodsPresaleConfigRepository,
-						searchIndexSkuDisplayStoreResolver);
+						searchIndexSkuDisplayStoreResolver, org.mockito.Mockito.mock(cn.shopex.ecshopx.goods.service.ItemsCategoryDistributorIdResolver.class));
 
 		SearchIndexStoreItemKey orphanA = new SearchIndexStoreItemKey(20L, 16L);
 		SearchIndexStoreItemKey orphanB = new SearchIndexStoreItemKey(21L, 16L);

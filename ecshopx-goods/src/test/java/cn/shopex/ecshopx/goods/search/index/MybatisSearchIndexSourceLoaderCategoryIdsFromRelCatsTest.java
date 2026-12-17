@@ -60,7 +60,7 @@ class MybatisSearchIndexSourceLoaderCategoryIdsFromRelCatsTest {
 						itemsTagsRepository,
 						itemsRelCatsRepository,
 						goodsPresaleConfigRepository,
-						searchIndexSkuDisplayStoreResolver);
+						searchIndexSkuDisplayStoreResolver, org.mockito.Mockito.mock(cn.shopex.ecshopx.goods.service.ItemsCategoryDistributorIdResolver.class));
 
 		Items anchor = new Items();
 		anchor.setItemId(8218L);

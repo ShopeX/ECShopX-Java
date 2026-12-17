@@ -152,8 +152,8 @@ class WxappGoodsItemsDetailOrchestratorMergedStoreTest {
 	}
 
 	@Test
-	@DisplayName("供应商商品：跳过规则合并")
-	void execute_supplier_skipsMerge() {
+	@DisplayName("云店供应商商品按规则合并库存")
+	void execute_supplier_appliesRuleMerge() {
 		Map<String, Object> detail = baseDetail();
 		detail.put("supplier_id", 9L);
 		when(distributorItemsDetailMergeService.merge(
@@ -162,8 +162,8 @@ class WxappGoodsItemsDetailOrchestratorMergedStoreTest {
 
 		service.execute(request, ITEM, COMPANY, 0L, "app", null, null, DISTRIBUTOR, false);
 
-		verify(onlineRuleInventoryService, never())
-				.applyMergedSellableToDetail(any(), anyLong(), anyLong(), anyLong());
+		verify(onlineRuleInventoryService)
+				.applyMergedSellableToDetail(detail, COMPANY, DISTRIBUTOR, ITEM);
 	}
 
 	private static Map<String, Object> baseDetail() {

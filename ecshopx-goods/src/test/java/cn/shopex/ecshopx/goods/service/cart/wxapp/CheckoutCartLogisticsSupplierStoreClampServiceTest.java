@@ -45,7 +45,7 @@ class CheckoutCartLogisticsSupplierStoreClampServiceTest {
 						org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.any()))
 				.thenReturn(Map.of());
 		service = new CheckoutCartLogisticsSupplierStoreClampService(
-				new ItemAvailableStoreResolver(supplierItemStoreService, itemsCategoryDistributorIdResolver),
+				new ItemAvailableStoreResolver(supplierItemStoreService, itemsCategoryDistributorIdResolver, onlineRuleInventoryService),
 				onlineRuleInventoryService,
 				itemsCategoryDistributorIdResolver,
 				presaleCartSellableSupport);
@@ -129,6 +129,7 @@ class CheckoutCartLogisticsSupplierStoreClampServiceTest {
 		valid.add(line);
 		Map<String, Object> sku = new HashMap<>(line);
 		Map<Long, Map<String, Object>> skuByItem = Map.of(100L, sku);
+		when(itemsCategoryDistributorIdResolver.isOnlineInventoryRuleConsumerEnabled(141L)).thenReturn(false);
 		when(supplierItemStoreService.resolveSupplierItemStore(141L, 88L)).thenReturn(2);
 
 		List<Map<String, Object>> tips = service.clampIfNeeded(
@@ -224,6 +225,7 @@ class CheckoutCartLogisticsSupplierStoreClampServiceTest {
 		valid.add(line);
 		List<Map<String, Object>> invalid = new ArrayList<>();
 		Map<String, Object> sku = new HashMap<>(line);
+		when(itemsCategoryDistributorIdResolver.isOnlineInventoryRuleConsumerEnabled(141L)).thenReturn(false);
 		when(supplierItemStoreService.resolveSupplierItemStore(141L, 88L)).thenReturn(0);
 
 		List<Map<String, Object>> tips = service.clampIfNeeded(
@@ -251,6 +253,7 @@ class CheckoutCartLogisticsSupplierStoreClampServiceTest {
 		valid.add(line);
 		List<Map<String, Object>> invalid = new ArrayList<>();
 		Map<String, Object> sku = new HashMap<>(line);
+		when(itemsCategoryDistributorIdResolver.isOnlineInventoryRuleConsumerEnabled(141L)).thenReturn(false);
 		when(supplierItemStoreService.resolveSupplierItemStore(141L, 344L)).thenReturn(0);
 
 		List<Map<String, Object>> tips = service.clampIfNeeded(
@@ -260,4 +263,23 @@ class CheckoutCartLogisticsSupplierStoreClampServiceTest {
 		assertEquals(1, invalid.size());
 		assertTrue(tips.isEmpty());
 	}
+	@Test
+	void standardSupplierLogisticsUsesRuleAndPickupUsesShopPool() {
+		Map<String, Object> line = new HashMap<>(Map.of(
+				"item_id", 100L, "supplier_id", 9L, "supplier_item_id", 88L,
+				"shop_id", 11L, "num", 5, "store", 99));
+		EffectiveSource source = new EffectiveSource(true, true, false, EffectiveSource.SOURCE_GLOBAL);
+		when(onlineRuleInventoryService.effectiveSource(141L, 11L, 100L)).thenReturn(source);
+		when(onlineRuleInventoryService.mergedSellable(source, 141L, 11L, 100L)).thenReturn(4);
+		service.clampIfNeeded(141L, true, Map.of("receipt_type", "logistics"),
+				new ArrayList<>(List.of(line)), new ArrayList<>(), Map.of());
+		assertEquals(4, line.get("num"));
+		line.put("num", 4);
+		when(onlineRuleInventoryService.storePoolSellable(141L, 11L, 100L)).thenReturn(2);
+		service.clampIfNeeded(141L, true, Map.of("receipt_type", "ziti"),
+				new ArrayList<>(List.of(line)), new ArrayList<>(), Map.of());
+		assertEquals(2, line.get("num"));
+		org.mockito.Mockito.verifyNoInteractions(supplierItemStoreService);
+	}
+
 }

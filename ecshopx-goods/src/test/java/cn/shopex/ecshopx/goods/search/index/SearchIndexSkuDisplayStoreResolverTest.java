@@ -68,15 +68,16 @@ class SearchIndexSkuDisplayStoreResolverTest {
 	}
 
 	@Test
-	void supplierIgnoresIsMarket_viaLogisticsResolverPath() {
+	void standardSupplier_usesInventoryRuleIncludingSupplierWarehouse() {
 		when(itemsCategoryDistributorIdResolver.isOnlineInventoryRuleConsumerEnabled(38L)).thenReturn(true);
 		Items item = new Items();
 		item.setItemId(100L);
 		item.setSupplierItemId(282);
-		when(itemLogisticsStoreEnricher.resolveLogisticsStore(38L, item)).thenReturn(12);
-		when(itemLogisticsStoreEnricher.combineEffectiveStore(38L, 0L, 0, 12)).thenReturn(12);
+		EffectiveSource source = new EffectiveSource(false, true, true, EffectiveSource.SOURCE_GLOBAL);
+		when(onlineRuleInventoryService.effectiveSource(38L, 0L, 100L)).thenReturn(source);
+		when(onlineRuleInventoryService.mergedSellable(source, 38L, 0L, 100L)).thenReturn(12);
 
 		assertThat(resolver.resolve(38L, 0L, item, 0L)).isEqualTo(12L);
-		verify(onlineRuleInventoryService, never()).effectiveSource(anyLong(), anyLong(), anyLong());
+		verify(onlineRuleInventoryService).effectiveSource(38L, 0L, 100L);
 	}
 }

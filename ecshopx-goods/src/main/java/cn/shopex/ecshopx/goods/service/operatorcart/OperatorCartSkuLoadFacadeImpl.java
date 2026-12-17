@@ -142,7 +142,9 @@ public class OperatorCartSkuLoadFacadeImpl implements OperatorCartSkuLoadFacade 
 		for (OperatorCartSkuRowDto r : rows) {
 			Items it = itemsById.get(r.getItemId());
 			if (it != null) {
-				int wh = it.getStore() != null ? Math.max(0, it.getStore().intValue()) : 0;
+				int wh = DistributorSupplierPlatformCommercialPolicy.isSupplierPlatformSku(it)
+						? Math.max(0, itemLogisticsStoreEnricher.resolveLogisticsStore(companyId, it))
+						: it.getStore() != null ? Math.max(0, it.getStore()) : 0;
 				r.setWarehouseStore(wh);
 				r.setLogisticsStore(Math.max(0, itemLogisticsStoreEnricher.resolveLogisticsStore(companyId, it)));
 			}
@@ -150,8 +152,7 @@ public class OperatorCartSkuLoadFacadeImpl implements OperatorCartSkuLoadFacade 
 			if (di != null && Boolean.FALSE.equals(di.getIsCanSale())) {
 				r.setSaleDisabled(true);
 			}
-			boolean supplierSku = DistributorSupplierPlatformCommercialPolicy.isSupplierPlatformSku(it);
-			if (di != null && !supplierSku && di.getPrice() != null && di.getPrice() > 0) {
+			if (di != null && di.getPrice() != null && di.getPrice() > 0) {
 				r.setUnitPriceFen(di.getPrice().intValue());
 			}
 			if (di == null) {
@@ -165,11 +166,7 @@ public class OperatorCartSkuLoadFacadeImpl implements OperatorCartSkuLoadFacade 
 				r.setStore(0);
 				continue;
 			}
-			if (supplierSku && it != null) {
-				r.setStore(it.getStore() != null ? Math.max(0, it.getStore()) : 0);
-			} else {
-				r.setStore(shopStore);
-			}
+			r.setStore(shopStore);
 		}
 		return rows;
 	}
@@ -357,7 +354,9 @@ public class OperatorCartSkuLoadFacadeImpl implements OperatorCartSkuLoadFacade 
 
 		if (productModel != null && "standard".equalsIgnoreCase(productModel)) {
 			dto.setIsTotalStore(null);
-			dto.setWarehouseStore(Math.max(0, localStore));
+			dto.setWarehouseStore(DistributorSupplierPlatformCommercialPolicy.isSupplierPlatformSku(it)
+					? Math.max(0, itemLogisticsStoreEnricher.resolveLogisticsStore(companyId, it))
+					: Math.max(0, localStore));
 			LambdaQueryWrapper<DistributorItems> dw = new LambdaQueryWrapper<>();
 			dw.eq(DistributorItems::getCompanyId, companyId).eq(DistributorItems::getDistributorId, distributorId)
 					.eq(DistributorItems::getItemId, itemId);

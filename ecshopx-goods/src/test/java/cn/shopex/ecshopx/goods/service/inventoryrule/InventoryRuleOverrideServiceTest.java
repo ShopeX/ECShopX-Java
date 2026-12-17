@@ -200,6 +200,23 @@ class InventoryRuleOverrideServiceTest {
 	}
 
 	@Test
+	void save_supplierGoodsCanHavePerProductInventoryRule() {
+		Items supplier = sku(1001L, 501L);
+		supplier.setSupplierItemId(723);
+		when(overrideMapper.selectList(any())).thenReturn(List.of());
+		when(overrideMapper.selectCount(any())).thenReturn(0L);
+		when(itemsMapper.selectList(any())).thenReturn(List.of(supplier));
+		when(distributorItemsMapper.selectCount(any())).thenReturn(1L);
+		when(overrideMapper.insert(any(InventoryRuleOverride.class))).thenAnswer(invocation -> {
+			invocation.getArgument(0, InventoryRuleOverride.class).setId(9L);
+			return 1;
+		});
+		Map<String, Object> result = service.saveRule(100L, baseInput());
+		assertEquals(false, result.get("deleted"));
+		verify(overrideGoodsMapper, atLeastOnce()).insert(any(InventoryRuleOverrideGoods.class));
+	}
+
+	@Test
 	@DisplayName("全商品：与其它规则门店不重叠 → 允许保存")
 	void save_allItems_disjointDistributors_ok() {
 		when(overrideMapper.selectList(any())).thenReturn(List.of(rule(8L, 1L, false)));

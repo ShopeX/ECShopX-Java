@@ -116,4 +116,57 @@ class WxappH5CartAddSupportPlatformStoreTest {
 
 		assertDoesNotThrow(() -> support.formatAddCartData(params, null));
 	}
+	@Test
+	void standardSupplierAddCartUsesShopPriceAndRuleStock() {
+		when(itemsCategoryDistributorIdResolver.isOnlineInventoryRuleConsumerEnabled(COMPANY)).thenReturn(true);
+		Items supplier = new Items();
+		supplier.setSupplierId(9);
+		supplier.setSupplierItemId(723);
+		supplier.setItemName("supplier");
+		supplier.setPrice(5000);
+		supplier.setStore(99);
+		supplier.setApproveStatus("onsale");
+		when(itemsRepository.getByItemIdAndCompany(ITEM, COMPANY)).thenReturn(supplier);
+		DistributorItems shop = new DistributorItems();
+		shop.setPrice(6500L);
+		shop.setStore(2L);
+		shop.setIsCanSale(true);
+		shop.setIsTotalStore(true);
+		when(distributorItemSkuInfoForStoreService.findRow(COMPANY, ITEM, SHOP)).thenReturn(shop);
+		var source = new cn.shopex.ecshopx.goods.service.inventoryrule.EffectiveSource(true, true, true, "global");
+		when(onlineRuleInventoryService.effectiveSource(COMPANY, SHOP, ITEM)).thenReturn(source);
+		when(onlineRuleInventoryService.mergedSellable(source, COMPANY, SHOP, ITEM)).thenReturn(7);
+		Map<String, Object> params = new HashMap<>(Map.of(
+				"company_id", COMPANY, "item_id", ITEM, "shop_id", SHOP,
+				"shop_type", "distributor", "num", 6, "user_id", 0L));
+		Map<String, Object> result = support.formatAddCartData(params, null);
+		org.junit.jupiter.api.Assertions.assertEquals(6500, result.get("price"));
+		org.mockito.Mockito.verify(onlineRuleInventoryService).mergedSellable(source, COMPANY, SHOP, ITEM);
+	}
+
+	@Test
+	void bbcSupplierAddCartRetainsLegacyPoolPriceAndStock() {
+		when(itemsCategoryDistributorIdResolver.isBbcPlatformMenuType(COMPANY)).thenReturn(true);
+		Items supplier = new Items();
+		supplier.setSupplierId(9);
+		supplier.setSupplierItemId(723);
+		supplier.setItemName("supplier");
+		supplier.setPrice(5000);
+		supplier.setStore(9);
+		supplier.setApproveStatus("onsale");
+		when(itemsRepository.getByItemIdAndCompany(ITEM, COMPANY)).thenReturn(supplier);
+		DistributorItems shop = new DistributorItems();
+		shop.setPrice(6500L);
+		shop.setStore(0L);
+		shop.setIsCanSale(true);
+		shop.setIsTotalStore(false);
+		when(distributorItemSkuInfoForStoreService.findRow(COMPANY, ITEM, SHOP)).thenReturn(shop);
+		when(itemLogisticsStoreEnricher.combineEffectiveStore(COMPANY, SHOP, 9, supplier)).thenReturn(9);
+		Map<String, Object> result = support.formatAddCartData(new HashMap<>(Map.of(
+				"company_id", COMPANY, "item_id", ITEM, "shop_id", SHOP,
+				"shop_type", "distributor", "num", 6, "user_id", 0L)), null);
+		org.junit.jupiter.api.Assertions.assertEquals(5000, result.get("price"));
+		org.mockito.Mockito.verifyNoInteractions(onlineRuleInventoryService);
+	}
+
 }

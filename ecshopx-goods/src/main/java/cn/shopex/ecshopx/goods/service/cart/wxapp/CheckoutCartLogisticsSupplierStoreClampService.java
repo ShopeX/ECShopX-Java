@@ -140,9 +140,6 @@ public class CheckoutCartLogisticsSupplierStoreClampService {
 		if (ctx != null && Boolean.TRUE.equals(ctx.get("is_presale"))) {
 			return Math.max(0, intVal(ctx.get("presale_stock"), intVal(ctx.get("store"), 0)));
 		}
-		if (isSupplierCtx(ctx)) {
-			return itemAvailableStoreResolver.resolveAvailable(companyId, receiptType, ctx);
-		}
 		if (!itemsCategoryDistributorIdResolver.isOnlineInventoryRuleConsumerEnabled(companyId)) {
 			return itemAvailableStoreResolver.resolveAvailable(companyId, receiptType, ctx);
 		}
@@ -163,6 +160,11 @@ public class CheckoutCartLogisticsSupplierStoreClampService {
 			ctx.putAll(sku);
 		}
 		if (line != null) {
+			for (String key : List.of("is_presale", "presale_stock")) {
+				if (line.containsKey(key)) {
+					ctx.put(key, line.get(key));
+				}
+			}
 			if (line.containsKey("store")) {
 				ctx.put("store", line.get("store"));
 			}
@@ -291,12 +293,6 @@ public class CheckoutCartLogisticsSupplierStoreClampService {
 			return "ziti".equals(t) || "merchant".equals(t);
 		}
 
-		private static boolean isSupplierCtx(Map<String, Object> ctx) {
-			if (ctx == null) {
-				return false;
-			}
-			return longVal(ctx.get("supplier_id"), 0L) > 0L || longVal(ctx.get("supplier_item_id"), 0L) > 0L;
-		}
 
 	private static String stringVal(Object v) {
 		return v == null ? "" : v.toString().trim();

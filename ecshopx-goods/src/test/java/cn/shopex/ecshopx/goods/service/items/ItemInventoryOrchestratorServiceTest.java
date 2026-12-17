@@ -32,6 +32,9 @@ class ItemInventoryOrchestratorServiceTest {
 	@Mock
 	private ItemsMapper itemsMapper;
 
+	@Mock
+	private cn.shopex.ecshopx.goods.service.ItemsCategoryDistributorIdResolver productModelResolver;
+
 	private ItemInventoryOrchestratorService service;
 
 	@BeforeEach
@@ -41,7 +44,7 @@ class ItemInventoryOrchestratorServiceTest {
 				supplierItemStoreService,
 				new InventoryDeductTargetResolver(),
 				itemsMapper,
-				onlineRuleInventoryService);
+				onlineRuleInventoryService, productModelResolver);
 	}
 
 	@Test
@@ -103,4 +106,30 @@ class ItemInventoryOrchestratorServiceTest {
 		verify(onlineRuleInventoryService).restoreBySplit(1L, 16L, 3008L, 0, 2);
 		verify(itemStoreService, never()).minusItemStore(anyLong(), anyInt(), anyLong(), anyBoolean(), anyLong());
 	}
+	@Test
+	void standardSupplierSplitRestoreUsesRecordedPoolQuantities() {
+		when(productModelResolver.isOnlineInventoryRuleConsumerEnabled(1L)).thenReturn(true);
+		service.restoreItemStore(ItemInventoryLineContext.of(1L, 16L, 9L, 3008L, true, "logistics", 0L, 3), 5);
+		verify(onlineRuleInventoryService).restoreBySplit(1L, 16L, 3008L, 3, 5);
+		verify(supplierItemStoreService, never()).minusSupplierItemStore(anyLong(), anyInt(), anyLong());
+	}
+
+	@Test
+	void standardSupplierWarehouseRestoreWithoutShopUsesWarehousePool() {
+		when(productModelResolver.isOnlineInventoryRuleConsumerEnabled(1L)).thenReturn(true);
+		service.restoreItemStore(ItemInventoryLineContext.of(1L, 16L, 9L, 0L, true, "logistics", 0L, 0), 2);
+		verify(onlineRuleInventoryService).restoreBySplit(1L, 16L, 0L, 0, 2);
+	}
+
+	@Test
+	void bbcSupplierRestoreKeepsLegacySupplierRouting() {
+		Items item = new Items();
+		item.setSupplierItemId(723);
+		when(itemsMapper.selectOne(org.mockito.ArgumentMatchers.<LambdaQueryWrapper<Items>>any())).thenReturn(item);
+		when(supplierItemStoreService.minusSupplierItemStore(723L, -2, 1L)).thenReturn(true);
+		service.restoreItemStore(ItemInventoryLineContext.of(1L, 16L, 9L, 3008L, true, "logistics", 0L, 0), 2);
+		verify(supplierItemStoreService).minusSupplierItemStore(723L, -2, 1L);
+		verify(onlineRuleInventoryService, never()).restoreBySplit(anyLong(), anyLong(), anyLong(), anyInt(), anyInt());
+	}
+
 }

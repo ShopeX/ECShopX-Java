@@ -71,4 +71,33 @@ class OperatorCartSkuLoadFacadeImplApplyDistributorSkuReplaceTest {
 		assertThat(out.get(0).getLogisticsStore()).isEqualTo(30);
 		verify(itemLogisticsStoreEnricher, never()).combineEffectiveStore(any(Long.class), any(Long.class), anyInt(), anyInt());
 	}
+	@Test
+	void standardSupplierCartAndFastBuyUseShopPriceShopStockAndSupplierWarehouse() {
+		Items item = new Items();
+		item.setItemId(10L);
+		item.setSupplierItemId(723);
+		item.setStore(99);
+		item.setPrice(5000);
+		DistributorItems shop = new DistributorItems();
+		shop.setItemId(10L);
+		shop.setStore(0L);
+		shop.setPrice(6500L);
+		shop.setIsCanSale(true);
+		when(itemsMapper.selectList(any(LambdaQueryWrapper.class))).thenReturn(List.of(item));
+		when(itemsMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(item);
+		when(distributorItemsMapper.selectList(any(LambdaQueryWrapper.class))).thenReturn(List.of(shop));
+		when(distributorItemsMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(shop);
+		when(itemLogisticsStoreEnricher.resolveLogisticsStore(1L, item)).thenReturn(7);
+		OperatorCartSkuRowDto row = new OperatorCartSkuRowDto();
+		row.setItemId(10L);
+		sut.applyDistributorSkuReplace(1L, 10004L, "standard", List.of(row));
+		assertThat(row.getUnitPriceFen()).isEqualTo(6500);
+		assertThat(row.getStore()).isZero();
+		assertThat(row.getWarehouseStore()).isEqualTo(7);
+		OperatorCartSkuRowDto fastBuy = sut.resolveSkuForOperatorCartAdd(1L, 10004L, 10L, "standard");
+		assertThat(fastBuy.getUnitPriceFen()).isEqualTo(6500);
+		assertThat(fastBuy.getStore()).isZero();
+		assertThat(fastBuy.getWarehouseStore()).isEqualTo(7);
+	}
+
 }

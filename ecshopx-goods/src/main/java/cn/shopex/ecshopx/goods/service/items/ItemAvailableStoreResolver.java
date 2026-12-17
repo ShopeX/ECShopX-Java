@@ -33,12 +33,15 @@ public class ItemAvailableStoreResolver {
 
 	private final SupplierItemStoreService supplierItemStoreService;
 	private final ItemsCategoryDistributorIdResolver itemsCategoryDistributorIdResolver;
+	private final OnlineRuleInventoryService onlineRuleInventoryService;
 
 	public ItemAvailableStoreResolver(
 			SupplierItemStoreService supplierItemStoreService,
-			ItemsCategoryDistributorIdResolver itemsCategoryDistributorIdResolver) {
+			ItemsCategoryDistributorIdResolver itemsCategoryDistributorIdResolver,
+			OnlineRuleInventoryService onlineRuleInventoryService) {
 		this.supplierItemStoreService = supplierItemStoreService;
 		this.itemsCategoryDistributorIdResolver = itemsCategoryDistributorIdResolver;
+		this.onlineRuleInventoryService = onlineRuleInventoryService;
 	}
 
 	/**
@@ -50,16 +53,18 @@ public class ItemAvailableStoreResolver {
 			return 0;
 		}
 		if (itemsCategoryDistributorIdResolver.isOnlineInventoryRuleConsumerEnabled(companyId)) {
-			if (isLogistics(receiptType)) {
-				long supplierId = longVal(ctx.get("supplier_id"), 0L);
-				if (supplierId > 0L) {
-					long supplierItemId = longVal(ctx.get("supplier_item_id"), 0L);
-					if (supplierItemId > 0L) {
-						return Math.max(
-								0, supplierItemStoreService.resolveSupplierItemStore(companyId, supplierItemId));
-					}
-					return Math.max(0, intVal(ctx.get("logistics_store"), 0));
+			long itemId = longVal(ctx.get("item_id"), 0L);
+			long distributorId = longVal(ctx.get("shop_id"), 0L);
+			if (distributorId <= 0L) {
+				distributorId = longVal(ctx.get("distributor_id"), 0L);
+			}
+			if (itemId > 0L) {
+				if ("ziti".equalsIgnoreCase(receiptType) || "merchant".equalsIgnoreCase(receiptType)) {
+					return onlineRuleInventoryService.storePoolSellable(companyId, distributorId, itemId);
 				}
+				return onlineRuleInventoryService.mergedSellable(
+						onlineRuleInventoryService.effectiveSource(companyId, distributorId, itemId),
+						companyId, distributorId, itemId);
 			}
 			return Math.max(0, intVal(ctx.get("store"), 0));
 		}

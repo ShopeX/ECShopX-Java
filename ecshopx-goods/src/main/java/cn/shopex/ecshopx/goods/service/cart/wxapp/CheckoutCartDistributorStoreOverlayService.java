@@ -161,10 +161,7 @@ public class CheckoutCartDistributorStoreOverlayService {
 			Map<String, Object> skuFallback,
 			DistributorItems di,
 			boolean writeLogisticsWhenApproveMissing) {
-		boolean supplierSku =
-				DistributorSupplierPlatformCommercialPolicy.isSupplierPlatformSku(target)
-						|| DistributorSupplierPlatformCommercialPolicy.isSupplierPlatformSku(skuFallback);
-		if (!supplierSku && di.getPrice() != null && di.getPrice() > 0L) {
+		if (di.getPrice() != null && di.getPrice() > 0L) {
 			target.put("price", di.getPrice().intValue());
 		}
 		if (Boolean.TRUE.equals(target.get("is_presale"))) {
@@ -183,10 +180,6 @@ public class CheckoutCartDistributorStoreOverlayService {
 						|| (writeLogisticsWhenApproveMissing && !StringUtils.hasText(approve));
 		if (writeLogistics) {
 			target.put("logistics_store", platformStore);
-		}
-		if (supplierSku) {
-			target.put("store", platformStore);
-			return;
 		}
 		int merged =
 				onlineRuleInventoryService.mergedSellable(

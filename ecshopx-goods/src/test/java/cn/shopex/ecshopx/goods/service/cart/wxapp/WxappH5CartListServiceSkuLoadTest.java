@@ -66,6 +66,7 @@ class WxappH5CartListServiceSkuLoadTest {
 	@Mock private ItemSpecImageLookupService itemSpecImageLookupService;
 	@Mock private GoodsPresaleConfigRepository goodsPresaleConfigRepository;
 	@Mock private PresaleCartSellableSupport presaleCartSellableSupport;
+	@Mock private cn.shopex.ecshopx.goods.service.ItemsCategoryDistributorIdResolver productModelResolver;
 
 	private WxappH5CartListService service;
 
@@ -98,8 +99,8 @@ class WxappH5CartListServiceSkuLoadTest {
 						itemAvailableStoreResolver,
 						itemSpecImageLookupService,
 						goodsPresaleConfigRepository,
-						presaleCartSellableSupport);
-		when(wxappGoodsItemsListQueryOrchestrator.querySkuItemsList(anyLong(), any(), anyList()))
+						presaleCartSellableSupport, productModelResolver);
+		org.mockito.Mockito.lenient().when(wxappGoodsItemsListQueryOrchestrator.querySkuItemsList(anyLong(), any(), anyList()))
 				.thenReturn(Map.of("list", List.of(), "total_count", 0L));
 	}
 
@@ -126,4 +127,26 @@ class WxappH5CartListServiceSkuLoadTest {
 		assertEquals(311L, ((Number) query.get("distributor_id")).longValue());
 		assertTrue(!query.containsKey("is_can_sale"));
 	}
+	@Test
+	void supplierCartLineUsesShopPriceOnlyForStandardMode() throws Exception {
+		var cart = new cn.shopex.ecshopx.orders.domain.Cart();
+		cart.setItemId(100L);
+		cart.setShopId(311L);
+		cart.setPrice(5000);
+		var shop = new cn.shopex.ecshopx.distribution.domain.DistributorItems();
+		shop.setPrice(6500L);
+		when(distributorItemSkuInfoForStoreService.findRow(38L, 100L, 311L)).thenReturn(shop);
+		Map<String, Object> sku = Map.of("price", 5000, "supplier_id", 9L, "store", 7);
+		var method = WxappH5CartListService.class.getDeclaredMethod("cartToLineMap",
+				cn.shopex.ecshopx.orders.domain.Cart.class, Map.class, long.class,
+				String.class, java.util.Set.class, int.class);
+		method.setAccessible(true);
+		when(productModelResolver.isOnlineInventoryRuleConsumerEnabled(38L)).thenReturn(true);
+		Map<?, ?> standard = (Map<?, ?>) method.invoke(service, cart, sku, 38L, "distributor", java.util.Set.of(311L), 0);
+		assertEquals(6500, standard.get("price"));
+		when(productModelResolver.isOnlineInventoryRuleConsumerEnabled(38L)).thenReturn(false);
+		Map<?, ?> bbc = (Map<?, ?>) method.invoke(service, cart, sku, 38L, "distributor", java.util.Set.of(311L), 0);
+		assertEquals(5000, bbc.get("price"));
+	}
+
 }

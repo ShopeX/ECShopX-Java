@@ -285,6 +285,15 @@ public class GoodsItemsListFacadeService {
 		boolean ruleConsumer = itemsCategoryDistributorIdResolver.isOnlineInventoryRuleConsumerEnabled(companyId);
 		boolean exposePlatformStore = false;
 		if (ruleConsumer && onsaleDistributorId > 0L) {
+			Map<Long, Integer> supplierStores = itemLogisticsStoreEnricher.mapLogisticsStoreByPlatformItemIds(
+					companyId, rows.stream().map(row -> toLong(row.get("item_id"))).toList());
+			for (Map<String, Object> row : rows) {
+				Integer supplierStore = supplierStores.get(toLong(row.get("item_id")));
+				if (supplierStore != null) {
+					row.put("platform_store", supplierStore);
+					row.put("logistics_store", supplierStore);
+				}
+			}
 			OfflineOnsaleStoreSupport.applyOfflineWarehouseStoreForOnsaleSkuList(
 					companyId, onsaleDistributorId, rows, inventoryRuleOverrideService);
 		} else if (onsaleDistributorId > 0L) {

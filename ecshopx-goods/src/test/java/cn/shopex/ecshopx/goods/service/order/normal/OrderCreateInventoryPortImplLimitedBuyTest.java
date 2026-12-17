@@ -110,7 +110,7 @@ class OrderCreateInventoryPortImplLimitedBuyTest {
 	}
 
 	@Test
-	void minusStores_standardIgnoresLineIsTotalStoreForNonRulePaths() {
+	void minusStores_standardSupplierUsesRuleInventory() {
 		when(itemsCategoryDistributorIdResolver.isOnlineInventoryRuleConsumerEnabled(141L)).thenReturn(true);
 		Map<String, Object> item = new LinkedHashMap<>();
 		item.put("item_id", 7670L);
@@ -128,13 +128,10 @@ class OrderCreateInventoryPortImplLimitedBuyTest {
 
 		NormalOrderCreateParams p = new NormalOrderCreateParams();
 		p.setOrderData(od);
-		when(itemInventoryOrchestratorService.minusItemStore(any(), anyInt())).thenReturn(true);
 		port.minusStores(p);
 
-		org.mockito.ArgumentCaptor<cn.shopex.ecshopx.common.inventory.ItemInventoryLineContext> captor =
-				org.mockito.ArgumentCaptor.forClass(cn.shopex.ecshopx.common.inventory.ItemInventoryLineContext.class);
-		verify(itemInventoryOrchestratorService).minusItemStore(captor.capture(), eq(1));
-		org.assertj.core.api.Assertions.assertThat(captor.getValue().isTotalStore()).isFalse();
+		verify(onlineRuleInventoryService).deductByRule(141L, 7670L, 0L, 1);
+		org.assertj.core.api.Assertions.assertThat(item.get("store_pool_num")).isEqualTo(1);
 	}
 
 	@Test
@@ -276,4 +273,41 @@ class OrderCreateInventoryPortImplLimitedBuyTest {
 
 		verify(seckillUserBuysStoreService).setUserBuysStore(6L, 1L, 45100L, 24385L, 2, 200L);
 	}
+	@Test
+	void supplierPickupAndMerchantPersistShopOnlySplit() {
+		for (String receipt : List.of("ziti", "merchant")) {
+			Map<String, Object> line = new LinkedHashMap<>(Map.of(
+					"item_id", 7670L, "num", 2, "distributor_id", 129L,
+					"supplier_id", 9L, "is_total_store", true));
+			Map<String, Object> data = new LinkedHashMap<>(Map.of(
+					"company_id", 141L, "receipt_type", receipt, "items", List.of(line)));
+			when(onlineRuleInventoryService.deductByStorePoolOnly(141L, 7670L, 129L, 2))
+					.thenReturn(new OnlineRuleInventoryService.DeductResult(true, 2, 0));
+			NormalOrderCreateParams params = new NormalOrderCreateParams();
+			params.setOrderData(data);
+			port.minusStores(params);
+			org.assertj.core.api.Assertions.assertThat(line.get("store_pool_num")).isEqualTo(2);
+			org.assertj.core.api.Assertions.assertThat(line.get("rule_deduct_is_total_store")).isEqualTo(false);
+		}
+		verify(onlineRuleInventoryService, never()).deductByRule(anyLong(), anyLong(), anyLong(), anyInt());
+		verify(itemInventoryOrchestratorService, never()).minusItemStore(any(), anyInt());
+	}
+
+	@Test
+	void supplierShopadminCashierAndImmediateBuyUseOfflinePools() {
+		for (String cartType : List.of("cart", "fastbuy")) {
+			Map<String, Object> line = new LinkedHashMap<>(Map.of(
+					"item_id", 7670L, "num", 2, "distributor_id", 129L, "supplier_id", 9L));
+			NormalOrderCreateParams params = new NormalOrderCreateParams();
+			params.getParams().put("order_type", "normal_shopadmin");
+			params.getParams().put("cart_type", cartType);
+			params.setOrderData(new LinkedHashMap<>(Map.of(
+					"company_id", 141L, "receipt_type", "logistics", "order_class", "shopadmin", "items", List.of(line))));
+			port.minusStores(params);
+		}
+		verify(onlineRuleInventoryService).deductByOfflineStoreOnly(141L, 7670L, 129L, 2);
+		verify(onlineRuleInventoryService).deductByOfflineWarehouseOnly(141L, 7670L, 129L, 2);
+		verify(onlineRuleInventoryService, never()).deductByRule(anyLong(), anyLong(), anyLong(), anyInt());
+	}
+
 }

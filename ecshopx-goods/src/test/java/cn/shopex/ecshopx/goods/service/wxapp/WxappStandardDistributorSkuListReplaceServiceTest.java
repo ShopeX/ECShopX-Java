@@ -35,7 +35,7 @@ class WxappStandardDistributorSkuListReplaceServiceTest {
 		service =
 				new WxappStandardDistributorSkuListReplaceService(
 						itemsCategoryDistributorIdResolver, salespersonCartDistributorSkuReplaceService,
-						onlineRuleInventoryService, itemsRepository);
+						onlineRuleInventoryService);
 	}
 
 	@Test
@@ -68,7 +68,7 @@ class WxappStandardDistributorSkuListReplaceServiceTest {
 	}
 
 	@Test
-	void applyIfNeeded_supplierRow_usesPlatformPoolPriceNotEsSnapshot() {
+	void applyIfNeeded_supplierRow_usesShopPriceAndMergedStock() {
 		when(itemsCategoryDistributorIdResolver.resolveProductModel(38L)).thenReturn("standard");
 		LinkedHashMap<String, Object> params = new LinkedHashMap<>();
 		params.put("is_can_sale", Boolean.TRUE);
@@ -79,14 +79,17 @@ class WxappStandardDistributorSkuListReplaceServiceTest {
 		row.put("price", 199);
 		List<Map<String, Object>> list = new java.util.ArrayList<>();
 		list.add(row);
-		Items platform = new Items();
-		platform.setItemId(10711L);
-		platform.setPrice(299);
-		when(itemsRepository.listByCompanyAndItemIds(38L, List.of(10711L))).thenReturn(List.of(platform));
+		org.mockito.Mockito.doAnswer(invocation -> {
+			row.put("price", 350);
+			return null;
+		}).when(salespersonCartDistributorSkuReplaceService).apply(38L, 129L, list);
+		when(onlineRuleInventoryService.mergedSellableBatch(38L, 129L, List.of(10711L)))
+				.thenReturn(Map.of(10711L, 8));
 
 		service.applyIfNeeded(38L, params, list);
 
-		assertThat(row.get("price")).isEqualTo(299);
+		assertThat(row.get("price")).isEqualTo(350);
+		assertThat(row.get("store")).isEqualTo(8);
 	}
 
 	@Test
@@ -100,4 +103,28 @@ class WxappStandardDistributorSkuListReplaceServiceTest {
 		verify(salespersonCartDistributorSkuReplaceService, org.mockito.Mockito.never()).apply(org.mockito.ArgumentMatchers.anyLong(),
 				org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.anyList());
 	}
+	@Test
+	void refreshSupplierShopPricePreservesMergedStockAndActivityPrice() {
+		when(itemsCategoryDistributorIdResolver.resolveProductModel(38L)).thenReturn("standard");
+		Map<String, Object> row = new LinkedHashMap<>(Map.of(
+				"item_id", 100L, "supplier_id", 9L, "price", 5000, "store", 8));
+		Map<String, Object> activity = new LinkedHashMap<>(Map.of(
+				"item_id", 101L, "supplier_id", 9L, "price", 3000, "activity_price", 3000, "store", 7));
+		org.mockito.Mockito.doAnswer(invocation -> {
+			List<Map<String, Object>> rows = invocation.getArgument(2);
+			for (Map<String, Object> copy : rows) {
+				copy.put("price", 6500);
+				copy.put("store", 0);
+				copy.put("is_total_store", true);
+			}
+			return null;
+		}).when(salespersonCartDistributorSkuReplaceService).apply(eq(38L), eq(129L), org.mockito.ArgumentMatchers.anyList());
+		service.refreshSupplierPlatformListPriceIfNeeded(38L, Map.of("is_can_sale", true, "distributor_id", 129L), List.of(row, activity));
+		assertThat(row.get("price")).isEqualTo(6500);
+		assertThat(row.get("store")).isEqualTo(8);
+		assertThat(row).doesNotContainKey("is_total_store");
+		assertThat(activity.get("price")).isEqualTo(3000);
+		assertThat(activity.get("store")).isEqualTo(7);
+	}
+
 }

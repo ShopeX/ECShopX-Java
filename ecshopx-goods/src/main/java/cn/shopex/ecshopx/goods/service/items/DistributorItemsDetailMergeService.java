@@ -142,14 +142,12 @@ public class DistributorItemsDetailMergeService {
 			return;
 		}
 		boolean supplierSku = DistributorSupplierPlatformCommercialPolicy.isSupplierPlatformSku(target);
+		boolean skipSupplier = supplierSku && !"standard".equals(productModel);
 		boolean totalStore = truthy(di.getIsTotalStore());
-		if (!supplierSku) {
-			// 平台自建：门店销售价；库存仅在独立门店库存时覆盖
-			if (di.getPrice() != null) {
-				target.put("price", di.getPrice().intValue());
-			}
+		if (!skipSupplier && di.getPrice() != null && (!supplierSku || di.getPrice() > 0L)) {
+			target.put("price", di.getPrice().intValue());
 		}
-		if (!supplierSku && !totalStore) {
+		if (!skipSupplier && !totalStore) {
 			// 对齐 PHP DistributorItemsService::replaceItemInfo：替换店存前保留总部/池子可补货量到 logistics_store
 			if ("onsale".equals(str(target.get("approve_status")))) {
 				target.put("logistics_store", toInt(target.get("store")));

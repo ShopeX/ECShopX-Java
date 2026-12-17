@@ -77,4 +77,25 @@ class SupplierItemStoreServiceMirrorTest {
 		org.assertj.core.api.Assertions.assertThat(service.resolveSupplierItemStore(38L, 282L)).isEqualTo(42);
 		verify(supplierStoreSearchIndexFanout, never()).scheduleForSupplierItemIds(anyLong(), anyCollection());
 	}
+	@Test
+	void deductionDatabaseFailureCompensatesSupplierRedis() {
+		when(redisTemplate.opsForValue()).thenReturn(valueOperations);
+		when(valueOperations.increment("supplier_item_store:282", -2L)).thenReturn(3L);
+		when(supplierItemsMapper.update(any(), any(LambdaUpdateWrapper.class)))
+				.thenThrow(new IllegalStateException("database unavailable"));
+		org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,
+				() -> service.minusSupplierItemStore(282L, 2, 38L));
+		verify(valueOperations).increment("supplier_item_store:282", 2L);
+		verify(supplierStoreSearchIndexFanout, never()).scheduleForSupplierItemIds(anyLong(), anyCollection());
+	}
+
+	@Test
+	void missingSupplierRowCompensatesRedis() {
+		when(redisTemplate.opsForValue()).thenReturn(valueOperations);
+		when(valueOperations.increment("supplier_item_store:282", -2L)).thenReturn(3L);
+		org.junit.jupiter.api.Assertions.assertThrows(cn.shopex.ecshopx.common.exception.ResourceException.class,
+				() -> service.minusSupplierItemStore(282L, 2, 38L));
+		verify(valueOperations).increment("supplier_item_store:282", 2L);
+	}
+
 }

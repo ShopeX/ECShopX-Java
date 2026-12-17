@@ -96,8 +96,8 @@ public class OrderCreateInventoryPortImpl implements OrderCreateInventoryPort {
 			boolean ok;
 			if (pointsmallOrder) {
 				ok = pointsmallPartialCancelItemStorePort.minusItemStore(companyId, itemId, num, isTotalStore);
-			} else if ("logistics".equalsIgnoreCase(receiptType) && supplierId > 0L) {
-				// 供应商商品走供应商池，库存规则不适用（F-234 排除口径）
+			} else if (!ruleConsumer && "logistics".equalsIgnoreCase(receiptType) && supplierId > 0L) {
+				// 旧渠道供应商快递单沿用供应商池扣减。
 				ok = itemInventoryOrchestratorService.minusItemStore(
 						ItemInventoryLineContext.of(
 								companyId, itemId, supplierId, distributorId, isTotalStore, receiptType, 0L),
@@ -122,7 +122,7 @@ public class OrderCreateInventoryPortImpl implements OrderCreateInventoryPort {
 					line.put("rule_deduct_is_total_store", split.storePool() < num);
 				}
 			} else if ("ziti".equalsIgnoreCase(receiptType) || "merchant".equalsIgnoreCase(receiptType)) {
-				// 自提/同城：只能扣门店库存（规则未开店仓或不足 → 拒单）
+				// 云店自提/同城使用门店库存，独立于线上渠道库存开关。
 				OnlineRuleInventoryService.DeductResult split =
 						onlineRuleInventoryService.deductByStorePoolOnly(companyId, itemId, distributorId, num);
 				if (split == null || !split.ok()) {

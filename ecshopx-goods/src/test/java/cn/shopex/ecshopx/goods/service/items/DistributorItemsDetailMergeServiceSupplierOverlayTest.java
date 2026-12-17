@@ -110,4 +110,26 @@ class DistributorItemsDetailMergeServiceSupplierOverlayTest {
 		assertThat(specs.get(0).get("price")).isEqualTo(3200);
 		assertThat(specs.get(0).get("supplier_id")).isEqualTo(9L);
 	}
+	@Test
+	void standardSupplierUsesShopPriceAndIndependentStock() {
+		Map<String, Object> detail = new HashMap<>(Map.of(
+				"item_id", ITEM, "default_item_id", ITEM, "supplier_id", 9L,
+				"price", 5000, "store", 77, "approve_status", "onsale", "spec_items", List.of()));
+		when(platformItemsDetailCoreService.build(eq(COMPANY), eq(ITEM), any(), anyList())).thenReturn(detail);
+		DistributorItems shop = new DistributorItems();
+		shop.setItemId(ITEM);
+		shop.setDistributorId(SHOP);
+		shop.setPrice(6500L);
+		shop.setStore(8L);
+		shop.setIsTotalStore(false);
+		shop.setIsCanSale(true);
+		shop.setGoodsCanSale(true);
+		when(distributorItemsRepository.listByCompanyDistributorAndSkuScope(eq(COMPANY), eq(SHOP), eq(ITEM), any()))
+				.thenReturn(List.of(shop));
+
+		Map<String, Object> result = service.merge(COMPANY, ITEM, SHOP, "wxapp", "standard", List.of());
+		assertThat(result.get("price")).isEqualTo(6500);
+		assertThat(result.get("store")).isEqualTo(8);
+	}
+
 }

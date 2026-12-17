@@ -57,13 +57,12 @@ class WxappH5CartListServicePresaleZeroStorePartitionTest {
 						itemAvailableStoreResolver,
 						null,
 						goodsPresaleConfigRepository,
-						presaleCartSellableSupport);
+						presaleCartSellableSupport, org.mockito.Mockito.mock(cn.shopex.ecshopx.goods.service.ItemsCategoryDistributorIdResolver.class));
 	}
 
 	@Test
 	void partitionZeroStore_presaleStockPositive_keepsLineInValid() throws Exception {
 		when(presaleCartSellableSupport.activePresaleSellableByItemId(anyLong(), any())).thenReturn(Map.of(10625L, 2));
-		when(itemAvailableStoreResolver.resolveAvailableForCartDisplay(anyLong(), any())).thenReturn(0);
 
 		Map<String, Object> line = new HashMap<>();
 		line.put("item_id", 10625L);

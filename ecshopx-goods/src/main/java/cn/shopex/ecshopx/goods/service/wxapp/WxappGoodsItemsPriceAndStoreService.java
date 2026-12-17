@@ -123,8 +123,7 @@ public class WxappGoodsItemsPriceAndStoreService {
 		// ECX-11188/F-235：standard 云店库存按生效规则合并可售；platform 保持 items 展示
 		if ("standard".equals(productModel)
 				&& !shopScreen
-				&& !isActivitySkipType(activityType)
-				&& !isSupplierDetail(data)) {
+				&& !isActivitySkipType(activityType)) {
 			onlineRuleInventoryService.applyMergedSellableToDetail(
 					data, companyId, distributorId, effectiveItemId);
 		}
@@ -245,26 +244,6 @@ public class WxappGoodsItemsPriceAndStoreService {
 		return "group".equals(activityType) || "single_group".equals(activityType) || "seckill".equals(activityType);
 	}
 
-	private static boolean isSupplierDetail(Map<String, Object> data) {
-		if (data == null) {
-			return false;
-		}
-		return longValOf(data.get("supplier_id")) > 0L || longValOf(data.get("supplier_item_id")) > 0L;
-	}
-
-	private static long longValOf(Object v) {
-		if (v == null) {
-			return 0L;
-		}
-		if (v instanceof Number n) {
-			return n.longValue();
-		}
-		try {
-			return Long.parseLong(v.toString().trim());
-		} catch (NumberFormatException e) {
-			return 0L;
-		}
-	}
 
 	private static Map<String, Object> projectPriceAndStoreWhitelist(Map<String, Object> data) {
 		Map<String, Object> result = new LinkedHashMap<>();

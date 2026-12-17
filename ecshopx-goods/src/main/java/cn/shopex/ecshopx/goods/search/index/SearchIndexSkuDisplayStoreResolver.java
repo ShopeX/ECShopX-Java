@@ -59,7 +59,7 @@ public class SearchIndexSkuDisplayStoreResolver {
 		}
 		boolean supplier = isSupplier(item);
 		boolean standard = itemsCategoryDistributorIdResolver.isOnlineInventoryRuleConsumerEnabled(companyId);
-		if (standard && !supplier) {
+		if (standard) {
 			long itemId = item.getItemId() != null ? item.getItemId() : 0L;
 			if (itemId <= 0L) {
 				return Math.max(localStore, 0L);
@@ -90,14 +90,14 @@ public class SearchIndexSkuDisplayStoreResolver {
 			return out;
 		}
 		boolean standard = itemsCategoryDistributorIdResolver.isOnlineInventoryRuleConsumerEnabled(companyId);
-		List<Long> nonSupplierIds =
+		List<Long> itemIds =
 				skuRows.stream()
-						.filter(i -> i.getItemId() != null && i.getItemId() > 0 && !isSupplier(i))
+						.filter(i -> i.getItemId() != null && i.getItemId() > 0)
 						.map(Items::getItemId)
 						.toList();
 		Map<Long, Integer> merged = Map.of();
-		if (standard && !nonSupplierIds.isEmpty()) {
-			merged = onlineRuleInventoryService.mergedSellableBatch(companyId, documentDistributorId, nonSupplierIds);
+		if (standard && !itemIds.isEmpty()) {
+			merged = onlineRuleInventoryService.mergedSellableBatch(companyId, documentDistributorId, itemIds);
 		}
 		for (Items item : skuRows) {
 			if (item.getItemId() == null) {
@@ -105,7 +105,7 @@ public class SearchIndexSkuDisplayStoreResolver {
 			}
 			long itemId = item.getItemId();
 			long local = localStoreByItemId.getOrDefault(itemId, 0L);
-			if (standard && !isSupplier(item) && merged.containsKey(itemId)) {
+			if (standard && merged.containsKey(itemId)) {
 				out.put(itemId, merged.get(itemId).longValue());
 			} else {
 				out.put(itemId, resolve(companyId, documentDistributorId, item, local));

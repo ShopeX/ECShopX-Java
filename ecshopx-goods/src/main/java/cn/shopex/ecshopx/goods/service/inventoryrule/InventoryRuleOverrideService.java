@@ -167,7 +167,7 @@ public class InventoryRuleOverrideService {
 	/** 生效规则解析：商品关联优先于全部商品规则；命中后还须门店在规则内。供扣减消费端复用。 */
 	/**
 	 * 生效库存来源读取（ECX-11188/F-235 消费端口）：门店+商品覆盖规则优先，未命中读全局规则
-	 * （全局行不存在时返回 PRD 默认值：门店开/仓库关/门店优先）。供应商商品由调用方先行排除。
+	 * （全局行不存在时返回 PRD 默认值：门店开/仓库关/门店优先）。供应商商品使用相同的规则解析。
 	 */
 	public EffectiveSource getEffectiveSource(long companyId, long distributorId, long itemId) {
 		InventoryRuleOverride rule = resolveRule(companyId, distributorId, itemId);
@@ -491,7 +491,6 @@ public class InventoryRuleOverrideService {
 			if (goodsIds.isEmpty()) {
 				throw badRequest(locale, InventoryRuleErrorCodes.GOODS_EMPTY);
 			}
-			validateGoods(companyId, goodsIds);
 			validateGoodsSynced(companyId, distributorIds, goodsIds);
 			validateScopeConflict(companyId, ruleId, distributorIds, goodsIds, false, locale);
 		}
@@ -786,20 +785,6 @@ public class InventoryRuleOverrideService {
 						.eq(Items::getGoodsId, goodsId)
 						.orderByAsc(Items::getItemId)
 						.last("LIMIT 1"));
-	}
-
-	/** SPU 校验：存在且非供应商产品（任一下游 SKU supplier_item_id>0 即拒绝）。 */
-	private void validateGoods(long companyId, Set<Long> goodsIds) {
-		for (Long goodsId : goodsIds) {
-			Long supplier = itemsMapper.selectCount(
-					new LambdaQueryWrapper<Items>()
-							.eq(Items::getCompanyId, companyId)
-							.eq(Items::getGoodsId, goodsId)
-							.gt(Items::getSupplierItemId, 0));
-			if (supplier != null && supplier > 0L) {
-				throw badRequest(LocaleContextHolder.getLocale(), InventoryRuleErrorCodes.ITEM_SUPPLIER_FORBIDDEN);
-			}
-		}
 	}
 
 	/** 同步校验：每个 (门店, SPU) 至少有一个 SKU 在 distribution_distributor_items。 */

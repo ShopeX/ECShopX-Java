@@ -19,6 +19,7 @@ package cn.shopex.ecshopx.goods.service.items;
 import cn.shopex.ecshopx.common.inventory.ItemInventoryLineContext;
 import cn.shopex.ecshopx.goods.domain.Items;
 import cn.shopex.ecshopx.goods.mapper.ItemsMapper;
+import cn.shopex.ecshopx.goods.service.ItemsCategoryDistributorIdResolver;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import org.springframework.stereotype.Service;
 
@@ -30,18 +31,21 @@ public class ItemInventoryOrchestratorService {
 	private final InventoryDeductTargetResolver inventoryDeductTargetResolver;
 	private final ItemsMapper itemsMapper;
 	private final OnlineRuleInventoryService onlineRuleInventoryService;
+	private final ItemsCategoryDistributorIdResolver productModelResolver;
 
 	public ItemInventoryOrchestratorService(
 			ItemStoreService itemStoreService,
 			SupplierItemStoreService supplierItemStoreService,
 			InventoryDeductTargetResolver inventoryDeductTargetResolver,
 			ItemsMapper itemsMapper,
-			OnlineRuleInventoryService onlineRuleInventoryService) {
+			OnlineRuleInventoryService onlineRuleInventoryService,
+			ItemsCategoryDistributorIdResolver productModelResolver) {
 		this.itemStoreService = itemStoreService;
 		this.supplierItemStoreService = supplierItemStoreService;
 		this.inventoryDeductTargetResolver = inventoryDeductTargetResolver;
 		this.itemsMapper = itemsMapper;
 		this.onlineRuleInventoryService = onlineRuleInventoryService;
+		this.productModelResolver = productModelResolver;
 	}
 
 	/**
@@ -76,11 +80,15 @@ public class ItemInventoryOrchestratorService {
 		minusItemStore(ctx, -restoreQty);
 	}
 
-	private static boolean shouldRestoreBySplit(ItemInventoryLineContext ctx) {
+	private boolean shouldRestoreBySplit(ItemInventoryLineContext ctx) {
+		boolean standard = productModelResolver.isOnlineInventoryRuleConsumerEnabled(ctx.companyId());
+		if (!standard && ctx.supplierId() > 0L) {
+			return false;
+		}
 		if (ctx.storePoolNum() > 0) {
 			return true;
 		}
-		return ctx.storePoolNum() == 0 && ctx.isTotalStore() && ctx.distributorId() > 0L;
+		return ctx.storePoolNum() == 0 && ctx.isTotalStore() && (standard || ctx.distributorId() > 0L);
 	}
 
 	private boolean minusSupplier(ItemInventoryLineContext ctx, int num) {

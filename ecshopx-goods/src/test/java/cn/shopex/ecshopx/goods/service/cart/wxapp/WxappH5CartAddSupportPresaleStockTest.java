@@ -83,7 +83,6 @@ class WxappH5CartAddSupportPresaleStockTest {
 
 	@Test
 	void addCart_activePresale_usesPresaleStock_notDistributorStore() {
-		when(itemsCategoryDistributorIdResolver.isBbcPlatformMenuType(COMPANY)).thenReturn(false);
 		when(itemsCategoryDistributorIdResolver.isOnlineInventoryRuleConsumerEnabled(COMPANY)).thenReturn(true);
 
 		Items base = new Items();
@@ -122,7 +121,6 @@ class WxappH5CartAddSupportPresaleStockTest {
 
 	@Test
 	void addCart_activePresale_presaleStockInsufficient() {
-		when(itemsCategoryDistributorIdResolver.isBbcPlatformMenuType(COMPANY)).thenReturn(false);
 		when(itemsCategoryDistributorIdResolver.isOnlineInventoryRuleConsumerEnabled(COMPANY)).thenReturn(false);
 
 		Items base = new Items();
@@ -131,6 +129,7 @@ class WxappH5CartAddSupportPresaleStockTest {
 		base.setPrice(300);
 		base.setStore(0);
 		base.setPresaleStock(1);
+		base.setDistributorId((int) SHOP);
 		base.setApproveStatus("onsale");
 		when(itemsRepository.getByItemIdAndCompany(ITEM, COMPANY)).thenReturn(base);
 		when(itemSpecImageLookupService.resolveDisplayPic(eq(COMPANY), eq(ITEM), any())).thenReturn("pic.jpg");

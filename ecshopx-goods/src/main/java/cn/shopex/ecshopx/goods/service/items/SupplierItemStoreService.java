@@ -16,6 +16,7 @@
 
 package cn.shopex.ecshopx.goods.service.items;
 
+import cn.shopex.ecshopx.common.exception.ResourceException;
 import cn.shopex.ecshopx.supplier.domain.SupplierItems;
 import cn.shopex.ecshopx.supplier.mapper.SupplierItemsMapper;
 import cn.shopex.ecshopx.supplier.repository.SupplierItemsRepository;
@@ -24,6 +25,7 @@ import java.util.List;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class SupplierItemStoreService {
@@ -63,6 +65,7 @@ public class SupplierItemStoreService {
 	 * and writes the resulting store to {@code supplier_items}.
 	 * Does not mirror platform {@code items.store}; ES {@code has_stock} is recomputed on index upsert.
 	 */
+	@Transactional
 	public boolean minusSupplierItemStore(long supplierItemId, int num, long companyId) {
 		if (supplierItemId <= 0L || companyId <= 0L) {
 			return false;
@@ -75,14 +78,26 @@ public class SupplierItemStoreService {
 		}
 		long store = newVal != null ? newVal : 0L;
 		int storeInt = (int) Math.min(store, Integer.MAX_VALUE);
-		supplierItemsMapper.update(
+		try {
+			writeStoreToDb(companyId, supplierItemId, storeInt);
+		} catch (RuntimeException ex) {
+			redisTemplate.opsForValue().increment(redisKey, num);
+			throw ex;
+		}
+		return true;
+	}
+
+	public void writeStoreToDb(long companyId, long supplierItemId, int storeInt) {
+		int rows = supplierItemsMapper.update(
 				null,
 				new LambdaUpdateWrapper<SupplierItems>()
 						.eq(SupplierItems::getCompanyId, companyId)
 						.eq(SupplierItems::getItemId, supplierItemId)
 						.set(SupplierItems::getStore, storeInt));
+		if (rows < 1) {
+			throw new ResourceException("供应商商品库存记录不存在");
+		}
 		supplierStoreSearchIndexFanout.scheduleForSupplierItemIds(companyId, List.of(supplierItemId));
-		return true;
 	}
 
 	public int getStoreFromDb(long companyId, long supplierItemId) {

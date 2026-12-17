@@ -176,11 +176,10 @@ public class WxappGoodsItemsDetailOrchestratorService {
 		if (!preview) {
 			itemLogisticsStoreEnricher.enrichDetailForWxapp(companyId, distributorId, result, shopScreen);
 		}
-		// ECX-11482：与价库存小接口一致——standard 且非大屏/非活动跳过/非供应商时走线上规则合并
+		// ECX-11482：与价库存小接口一致——standard 且非大屏/非活动跳过时走线上规则合并
 		if ("standard".equals(productModel)
 				&& !shopScreen
-				&& !isActivitySkipType(activityType)
-				&& !isSupplierDetail(result)) {
+				&& !isActivitySkipType(activityType)) {
 			onlineRuleInventoryService.applyMergedSellableToDetail(
 					result, companyId, distributorId, effectiveItemId);
 		}
@@ -255,13 +254,6 @@ public class WxappGoodsItemsDetailOrchestratorService {
 		return "group".equals(activityType) || "single_group".equals(activityType) || "seckill".equals(activityType);
 	}
 
-	private static boolean isSupplierDetail(Map<String, Object> data) {
-		if (data == null) {
-			return false;
-		}
-		return longValOf(data.get("supplier_id")) > 0L || longValOf(data.get("supplier_item_id")) > 0L;
-	}
-
 	/** C 端详情与列表一致：响应不返回 is_total_store（库字段仍保留）。 */
 	private static void stripIsTotalStore(Map<String, Object> detail) {
 		if (detail == null || detail.isEmpty()) {
@@ -278,20 +270,6 @@ public class WxappGoodsItemsDetailOrchestratorService {
 				Map<String, Object> row = (Map<String, Object>) rm;
 				row.remove("is_total_store");
 			}
-		}
-	}
-
-	private static long longValOf(Object v) {
-		if (v == null) {
-			return 0L;
-		}
-		if (v instanceof Number n) {
-			return n.longValue();
-		}
-		try {
-			return Long.parseLong(v.toString().trim());
-		} catch (NumberFormatException e) {
-			return 0L;
 		}
 	}
 

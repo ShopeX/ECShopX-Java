@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
@@ -41,6 +42,7 @@ import org.mockito.quality.Strictness;
 import org.springframework.context.support.StaticMessageSource;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
+import org.springframework.data.redis.core.script.RedisScript;
 
 /** ECX-11188 / F-235：规则感知合并可售与两段式原子扣减。 */
 @ExtendWith(MockitoExtension.class)
@@ -71,6 +73,9 @@ class OnlineRuleInventoryServiceTest {
 	@Mock
 	private ItemStoreService itemStoreService;
 
+	@Mock
+	private SupplierItemStoreService supplierItemStoreService;
+
 	private OnlineRuleInventoryService service;
 
 	private List<Map<String, Object>> metricRows;
@@ -86,6 +91,8 @@ class OnlineRuleInventoryServiceTest {
 	@BeforeEach
 	void setUp() {
 		when(stringRedisTemplate.opsForValue()).thenReturn(valueOperations);
+		when(itemsMapper.update(isNull(), any())).thenReturn(1);
+		when(distributorItemsMapper.update(isNull(), any())).thenReturn(1);
 		metricRows = new ArrayList<>();
 		InventoryRuleObservability observability = new InventoryRuleObservability(metricRows::add);
 		StaticMessageSource messageSource = new StaticMessageSource();
@@ -95,6 +102,7 @@ class OnlineRuleInventoryServiceTest {
 				itemsMapper,
 				distributorItemsMapper,
 				itemStoreService,
+				supplierItemStoreService,
 				observability,
 				messageSource);
 	}
@@ -111,8 +119,9 @@ class OnlineRuleInventoryServiceTest {
 		when(itemsMapper.selectOne(any())).thenReturn(item);
 	}
 
-	private void stubIncr(String key, long delta, Long result) {
-		when(valueOperations.increment(key, delta)).thenReturn(result);
+	private void splitResult(String firstKey, String secondKey, long firstTaken, long secondTaken, long firstLeft, long secondLeft, int need) {
+		when(stringRedisTemplate.execute(any(RedisScript.class), eq(List.of(firstKey, secondKey)), eq(String.valueOf(need))))
+				.thenReturn(List.of(firstTaken, secondTaken, firstLeft, secondLeft));
 	}
 
 	@Test
@@ -125,6 +134,30 @@ class OnlineRuleInventoryServiceTest {
 	}
 
 	@Test
+	void supplierWarehouseUsesSupplierStockAndDeduction() {
+		Items item = new Items();
+		item.setItemId(ITEM);
+		item.setSupplierItemId(723);
+		item.setStore(99);
+		when(itemsMapper.selectOne(any())).thenReturn(item);
+		when(supplierItemStoreService.getStoreFromDb(COMPANY, 723L)).thenReturn(7);
+		when(supplierItemStoreService.minusSupplierItemStore(723L, 2, COMPANY)).thenReturn(true);
+		EffectiveSource source = new EffectiveSource(false, true, true, EffectiveSource.SOURCE_GLOBAL);
+		when(inventoryRuleOverrideService.getEffectiveSource(COMPANY, DISTRIBUTOR, ITEM)).thenReturn(source);
+
+		assertEquals(7, service.mergedSellable(source, COMPANY, DISTRIBUTOR, ITEM));
+		assertEquals(2, service.deductByRule(COMPANY, ITEM, DISTRIBUTOR, 2).warehousePool());
+	}
+
+	@Test
+	void pickupUsesStoreEvenWhenOnlineStoreSourceIsDisabled() {
+		stock(3, 99);
+		when(itemStoreService.minusItemStore(ITEM, 2, DISTRIBUTOR, true, COMPANY)).thenReturn(true);
+		assertEquals(3, service.storePoolSellable(COMPANY, DISTRIBUTOR, ITEM));
+		assertEquals(2, service.deductByStorePoolOnly(COMPANY, ITEM, DISTRIBUTOR, 2).storePool());
+	}
+
+	@Test
 	@DisplayName("AC-003：仅门店时仓库不计入合并可售")
 	void mergedSellable_storeOnly_excludesWarehouse() {
 		stock(0L, 5L);
@@ -134,12 +167,14 @@ class OnlineRuleInventoryServiceTest {
 	}
 
 	@Test
-	@DisplayName("自提/同城：规则未开店仓 → storePoolSellable=0")
-	void storePoolSellable_storeDisabled_returnsZero() {
+	@DisplayName("自提/同城库存不受线上规则限制")
+	void storePoolSellable_storeDisabled_readsShopStock() {
 		when(inventoryRuleOverrideService.getEffectiveSource(COMPANY, DISTRIBUTOR, ITEM))
 				.thenReturn(new EffectiveSource(false, true, true, EffectiveSource.SOURCE_GLOBAL));
 
-		assertEquals(0, service.storePoolSellable(COMPANY, DISTRIBUTOR, ITEM));
+		stock(4, 99);
+		assertEquals(4, service.storePoolSellable(COMPANY, DISTRIBUTOR, ITEM));
+		verify(inventoryRuleOverrideService, never()).getEffectiveSource(COMPANY, DISTRIBUTOR, ITEM);
 	}
 
 	@Test
@@ -153,12 +188,14 @@ class OnlineRuleInventoryServiceTest {
 	}
 
 	@Test
-	@DisplayName("自提/同城扣减：规则未开店仓 → 拒单")
-	void deductByStorePoolOnly_storeDisabled_fails() {
+	@DisplayName("自提/同城扣减忽略线上门店库存开关")
+	void deductByStorePoolOnly_storeDisabled_deductsShopStock() {
 		when(inventoryRuleOverrideService.getEffectiveSource(COMPANY, DISTRIBUTOR, ITEM))
 				.thenReturn(new EffectiveSource(false, true, true, EffectiveSource.SOURCE_GLOBAL));
 
-		assertEquals(null, service.deductByStorePoolOnly(COMPANY, ITEM, DISTRIBUTOR, 1));
+		when(itemStoreService.minusItemStore(ITEM, 1, DISTRIBUTOR, true, COMPANY)).thenReturn(true);
+		assertEquals(1, service.deductByStorePoolOnly(COMPANY, ITEM, DISTRIBUTOR, 1).storePool());
+		verify(inventoryRuleOverrideService, never()).getEffectiveSource(COMPANY, DISTRIBUTOR, ITEM);
 	}
 
 	@Test
@@ -194,7 +231,7 @@ class OnlineRuleInventoryServiceTest {
 		stock(8L, 5L);
 		when(inventoryRuleOverrideService.getEffectiveSource(COMPANY, DISTRIBUTOR, ITEM))
 				.thenReturn(new EffectiveSource(true, true, true, EffectiveSource.SOURCE_CUSTOM));
-		stubIncr(STORE_KEY, -5L, 3L);
+		splitResult(STORE_KEY, WAREHOUSE_KEY, 5, 0, 3, 5, 5);
 
 		OnlineRuleInventoryService.DeductResult out = service.deductByRule(COMPANY, ITEM, DISTRIBUTOR, 5);
 
@@ -211,16 +248,14 @@ class OnlineRuleInventoryServiceTest {
 		stock(3L, 5L);
 		when(inventoryRuleOverrideService.getEffectiveSource(COMPANY, DISTRIBUTOR, ITEM))
 				.thenReturn(new EffectiveSource(true, true, true, EffectiveSource.SOURCE_CUSTOM));
-		stubIncr(STORE_KEY, -5L, -2L);
-		stubIncr(WAREHOUSE_KEY, -2L, 3L);
+		splitResult(STORE_KEY, WAREHOUSE_KEY, 3, 2, 0, 3, 5);
 
 		OnlineRuleInventoryService.DeductResult out = service.deductByRule(COMPANY, ITEM, DISTRIBUTOR, 5);
 
 		assertEquals(true, out.ok());
 		assertEquals(3, out.storePool());
 		assertEquals(2, out.warehousePool());
-		// 第一池 INCRBY 后为 -2，补 +2 归零
-		verify(valueOperations).increment(STORE_KEY, 2L);
+		verify(stringRedisTemplate).execute(any(RedisScript.class), eq(List.of(STORE_KEY, WAREHOUSE_KEY)), eq("5"));
 	}
 
 	@Test
@@ -229,14 +264,12 @@ class OnlineRuleInventoryServiceTest {
 		stock(3L, 1L);
 		when(inventoryRuleOverrideService.getEffectiveSource(COMPANY, DISTRIBUTOR, ITEM))
 				.thenReturn(new EffectiveSource(true, true, true, EffectiveSource.SOURCE_CUSTOM));
-		stubIncr(STORE_KEY, -5L, -2L);
-		stubIncr(WAREHOUSE_KEY, -2L, -1L);
+		when(stringRedisTemplate.execute(any(RedisScript.class), anyList(), eq("5"))).thenReturn(List.of());
 
 		OnlineRuleInventoryService.DeductResult out = service.deductByRule(COMPANY, ITEM, DISTRIBUTOR, 5);
 
 		assertNull(out);
-		verify(valueOperations).increment(STORE_KEY, 5L);
-		verify(valueOperations).increment(WAREHOUSE_KEY, 2L);
+		verify(valueOperations, never()).increment(any(String.class), anyLong());
 		verify(itemsMapper, never()).update(isNull(), any());
 		verify(distributorItemsMapper, never()).update(isNull(), any());
 	}
@@ -247,7 +280,7 @@ class OnlineRuleInventoryServiceTest {
 		stock(3L, 5L);
 		when(inventoryRuleOverrideService.getEffectiveSource(COMPANY, DISTRIBUTOR, ITEM))
 				.thenReturn(new EffectiveSource(true, true, false, EffectiveSource.SOURCE_CUSTOM));
-		stubIncr(WAREHOUSE_KEY, -4L, 1L);
+		splitResult(WAREHOUSE_KEY, STORE_KEY, 4, 0, 1, 3, 4);
 
 		OnlineRuleInventoryService.DeductResult out = service.deductByRule(COMPANY, ITEM, DISTRIBUTOR, 4);
 
@@ -293,6 +326,8 @@ class OnlineRuleInventoryServiceTest {
 	@Test
 	@DisplayName("取消返还按订单行分摊回补：门店池 + 仓库池")
 	void restoreBySplit_restoresBothPools() {
+		when(itemStoreService.minusItemStore(ITEM, -3, DISTRIBUTOR, true, COMPANY)).thenReturn(true);
+		when(itemStoreService.minusItemStore(ITEM, -2, 0L, false, COMPANY)).thenReturn(true);
 		service.restoreBySplit(COMPANY, ITEM, DISTRIBUTOR, 3, 5);
 
 		verify(itemStoreService).minusItemStore(ITEM, -3, DISTRIBUTOR, true, COMPANY);
@@ -458,4 +493,120 @@ class OnlineRuleInventoryServiceTest {
 				metricRows.stream().filter(r -> "deduct_fail".equals(r.get("event"))).findFirst().orElseThrow();
 		assertEquals("timeout", fail.get("reason"));
 	}
+	private void supplierStock(long shop, int warehouse) {
+		stock(shop, 99);
+		Items item = new Items();
+		item.setItemId(ITEM);
+		item.setSupplierItemId(723);
+		item.setStore(99);
+		when(itemsMapper.selectOne(any())).thenReturn(item);
+		when(supplierItemStoreService.getStoreFromDb(COMPANY, 723L)).thenReturn(warehouse);
+	}
+
+	@Test
+	void supplierStoreFirstSplitsIntoSupplierWarehouse() {
+		supplierStock(3, 5);
+		when(inventoryRuleOverrideService.getEffectiveSource(COMPANY, DISTRIBUTOR, ITEM))
+				.thenReturn(new EffectiveSource(true, true, true, EffectiveSource.SOURCE_CUSTOM));
+		splitResult(STORE_KEY, "supplier_item_store:723", 3, 2, 0, 3, 5);
+		assertEquals(new OnlineRuleInventoryService.DeductResult(true, 3, 2),
+				service.deductByRule(COMPANY, ITEM, DISTRIBUTOR, 5));
+		verify(supplierItemStoreService).writeStoreToDb(COMPANY, 723L, 3);
+		verify(itemsMapper, never()).update(isNull(), any());
+	}
+
+	@Test
+	void supplierWarehouseFirstSplitsIntoShop() {
+		supplierStock(4, 2);
+		when(inventoryRuleOverrideService.getEffectiveSource(COMPANY, DISTRIBUTOR, ITEM))
+				.thenReturn(new EffectiveSource(true, true, false, EffectiveSource.SOURCE_CUSTOM));
+		splitResult("supplier_item_store:723", STORE_KEY, 2, 3, 0, 1, 5);
+		assertEquals(new OnlineRuleInventoryService.DeductResult(true, 3, 2),
+				service.deductByRule(COMPANY, ITEM, DISTRIBUTOR, 5));
+		verify(supplierItemStoreService).writeStoreToDb(COMPANY, 723L, 0);
+		verify(itemsMapper, never()).update(isNull(), any());
+	}
+
+	@Test
+	void supplierDualSourceInsufficientLeavesBothPoolsUntouched() {
+		supplierStock(1, 1);
+		when(inventoryRuleOverrideService.getEffectiveSource(COMPANY, DISTRIBUTOR, ITEM))
+				.thenReturn(new EffectiveSource(true, true, true, EffectiveSource.SOURCE_CUSTOM));
+		when(stringRedisTemplate.execute(any(RedisScript.class), anyList(), eq("5"))).thenReturn(List.of());
+		assertNull(service.deductByRule(COMPANY, ITEM, DISTRIBUTOR, 5));
+		verify(supplierItemStoreService, never()).writeStoreToDb(anyLong(), anyLong(), anyInt());
+		verify(distributorItemsMapper, never()).update(isNull(), any());
+	}
+
+	@Test
+	void supplierStoreOnlyNeverUsesWarehouse() {
+		supplierStock(3, 9);
+		when(inventoryRuleOverrideService.getEffectiveSource(COMPANY, DISTRIBUTOR, ITEM))
+				.thenReturn(new EffectiveSource(true, false, true, EffectiveSource.SOURCE_GLOBAL));
+		when(itemStoreService.minusItemStore(ITEM, 2, DISTRIBUTOR, true, COMPANY)).thenReturn(true);
+		assertEquals(3, service.mergedSellable(new EffectiveSource(true, false, true, "global"), COMPANY, DISTRIBUTOR, ITEM));
+		assertEquals(2, service.deductByRule(COMPANY, ITEM, DISTRIBUTOR, 2).storePool());
+		verify(supplierItemStoreService, never()).minusSupplierItemStore(anyLong(), anyInt(), anyLong());
+	}
+
+	@Test
+	void supplierOfflineWarehouseRequiresEmptyShopAndEnabledWarehouse() {
+		supplierStock(0, 9);
+		when(inventoryRuleOverrideService.getOfflineEffectiveSource(COMPANY, DISTRIBUTOR, ITEM))
+				.thenReturn(new EffectiveSource(true, false, true, EffectiveSource.SOURCE_GLOBAL));
+		assertNull(service.deductByOfflineWarehouseOnly(COMPANY, ITEM, DISTRIBUTOR, 2));
+		when(inventoryRuleOverrideService.getOfflineEffectiveSource(COMPANY, DISTRIBUTOR, ITEM))
+				.thenReturn(new EffectiveSource(true, true, true, EffectiveSource.SOURCE_GLOBAL));
+		DistributorItems shop = new DistributorItems();
+		shop.setStore(1L);
+		when(distributorItemsMapper.selectOne(any())).thenReturn(shop);
+		assertNull(service.deductByOfflineWarehouseOnly(COMPANY, ITEM, DISTRIBUTOR, 2));
+		shop.setStore(0L);
+		when(supplierItemStoreService.minusSupplierItemStore(723L, 2, COMPANY)).thenReturn(true);
+		assertEquals(2, service.deductByOfflineWarehouseOnly(COMPANY, ITEM, DISTRIBUTOR, 2).warehousePool());
+	}
+
+	@Test
+	void supplierRestoreSplitReturnsShopAndSupplierWarehouse() {
+		supplierStock(0, 0);
+		when(itemStoreService.minusItemStore(ITEM, -3, DISTRIBUTOR, true, COMPANY)).thenReturn(true);
+		when(supplierItemStoreService.minusSupplierItemStore(723L, -2, COMPANY)).thenReturn(true);
+		service.restoreBySplit(COMPANY, ITEM, DISTRIBUTOR, 3, 5);
+		verify(itemStoreService).minusItemStore(ITEM, -3, DISTRIBUTOR, true, COMPANY);
+		verify(supplierItemStoreService).minusSupplierItemStore(723L, -2, COMPANY);
+		verify(itemStoreService, never()).minusItemStore(ITEM, -2, 0L, false, COMPANY);
+	}
+
+	@Test
+	void supplierWarehouseOnlyRestoreWorksWithoutShop() {
+		supplierStock(0, 0);
+		when(supplierItemStoreService.minusSupplierItemStore(723L, -2, COMPANY)).thenReturn(true);
+		service.restoreBySplit(COMPANY, ITEM, 0L, 0, 2);
+		verify(supplierItemStoreService).minusSupplierItemStore(723L, -2, COMPANY);
+	}
+
+	@Test
+	void supplierDualSourceDatabaseFailureReturnsBothTakenQuantities() {
+		supplierStock(3, 5);
+		when(inventoryRuleOverrideService.getEffectiveSource(COMPANY, DISTRIBUTOR, ITEM))
+				.thenReturn(new EffectiveSource(true, true, true, EffectiveSource.SOURCE_CUSTOM));
+		splitResult(STORE_KEY, "supplier_item_store:723", 3, 2, 0, 3, 5);
+		org.mockito.Mockito.doThrow(new IllegalStateException("database unavailable"))
+				.when(supplierItemStoreService).writeStoreToDb(COMPANY, 723L, 3);
+		assertThrows(ResourceException.class, () -> service.deductByRule(COMPANY, ITEM, DISTRIBUTOR, 5));
+		verify(valueOperations).increment(STORE_KEY, 3L);
+		verify(valueOperations).increment("supplier_item_store:723", 2L);
+	}
+
+	@Test
+	void supplierRestoreFailureCompensatesAlreadyRestoredShopStock() {
+		supplierStock(0, 0);
+		when(itemStoreService.minusItemStore(ITEM, -3, DISTRIBUTOR, true, COMPANY)).thenReturn(true);
+		when(supplierItemStoreService.minusSupplierItemStore(723L, -2, COMPANY))
+				.thenThrow(new ResourceException("supplier stock unavailable"));
+		assertThrows(ResourceException.class,
+				() -> service.restoreBySplit(COMPANY, ITEM, DISTRIBUTOR, 3, 5));
+		verify(itemStoreService).minusItemStore(ITEM, 3, DISTRIBUTOR, true, COMPANY);
+	}
+
 }

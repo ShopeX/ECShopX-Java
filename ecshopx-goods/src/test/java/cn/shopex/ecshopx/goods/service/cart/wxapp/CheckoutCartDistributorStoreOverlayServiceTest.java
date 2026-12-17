@@ -145,12 +145,16 @@ class CheckoutCartDistributorStoreOverlayServiceTest {
 	}
 
 	@Test
-	void applyForSkuMaps_supplierSku_keepsPlatformStore_notDistributorZero() {
+	void applyForSkuMaps_supplierSku_usesShopPriceAndMergedStock() {
 		DistributorItems di = new DistributorItems();
 		di.setIsTotalStore(true);
 		di.setStore(0L);
 		di.setPrice(999L);
 		when(distributorItemSkuInfoForStoreService.findRow(38L, 8116L, 129L)).thenReturn(di);
+
+		EffectiveSource source = new EffectiveSource(true, true, true, EffectiveSource.SOURCE_GLOBAL);
+		when(onlineRuleInventoryService.effectiveSource(38L, 129L, 8116L)).thenReturn(source);
+		when(onlineRuleInventoryService.mergedSellable(source, 38L, 129L, 8116L)).thenReturn(8);
 
 		Map<String, Object> row = new LinkedHashMap<>();
 		row.put("item_id", 8116L);
@@ -161,8 +165,8 @@ class CheckoutCartDistributorStoreOverlayServiceTest {
 
 		service.applyForSkuMaps(38L, 129L, List.of(row));
 
-		assertEquals(8800, row.get("price"));
-		assertEquals(55, row.get("store"));
+		assertEquals(999, row.get("price"));
+		assertEquals(8, row.get("store"));
 		assertEquals(55, row.get("logistics_store"));
 	}
 

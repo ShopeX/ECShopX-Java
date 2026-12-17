@@ -28,6 +28,8 @@ import cn.shopex.ecshopx.goods.service.distributor.DistributorItemSkuInfoForStor
 import cn.shopex.ecshopx.goods.service.distributor.DistributorSupplierPlatformCommercialPolicy;
 import cn.shopex.ecshopx.goods.service.items.ItemLogisticsStoreEnricher;
 import cn.shopex.ecshopx.goods.service.items.ItemSpecImageLookupService;
+import cn.shopex.ecshopx.goods.service.items.OnlineRuleInventoryService;
+import cn.shopex.ecshopx.goods.service.ItemsCategoryDistributorIdResolver;
 import cn.shopex.ecshopx.orders.domain.Cart;
 import cn.shopex.ecshopx.orders.mapper.CartMapper;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
@@ -54,6 +56,8 @@ public class WxappDistributorCartAddCoreService {
 	private final ItemsMedicineRepository itemsMedicineRepository;
 	private final ItemLogisticsStoreEnricher itemLogisticsStoreEnricher;
 	private final ItemSpecImageLookupService itemSpecImageLookupService;
+	private final ItemsCategoryDistributorIdResolver productModelResolver;
+	private final OnlineRuleInventoryService onlineRuleInventoryService;
 
 	public WxappDistributorCartAddCoreService(
 			CartMapper cartMapper,
@@ -62,7 +66,9 @@ public class WxappDistributorCartAddCoreService {
 			DistributorItemSkuInfoForStoreService distributorItemSkuInfoForStoreService,
 			ItemsMedicineRepository itemsMedicineRepository,
 			ItemLogisticsStoreEnricher itemLogisticsStoreEnricher,
-			ItemSpecImageLookupService itemSpecImageLookupService) {
+			ItemSpecImageLookupService itemSpecImageLookupService,
+			ItemsCategoryDistributorIdResolver productModelResolver,
+			OnlineRuleInventoryService onlineRuleInventoryService) {
 		this.cartMapper = cartMapper;
 		this.distributorMapper = distributorMapper;
 		this.itemsRepository = itemsRepository;
@@ -70,6 +76,8 @@ public class WxappDistributorCartAddCoreService {
 		this.itemsMedicineRepository = itemsMedicineRepository;
 		this.itemLogisticsStoreEnricher = itemLogisticsStoreEnricher;
 		this.itemSpecImageLookupService = itemSpecImageLookupService;
+		this.productModelResolver = productModelResolver;
+		this.onlineRuleInventoryService = onlineRuleInventoryService;
 	}
 
 	public Map<String, Object> addCart(
@@ -176,7 +184,8 @@ public class WxappDistributorCartAddCoreService {
 		if (shopId > 0L && shopType != null && !"community".equals(shopType)) {
 			DistributorItems row = distributorItemSkuInfoForStoreService.findRow(companyId, itemId, shopId);
 			if (row != null) {
-				boolean supplierSku = DistributorSupplierPlatformCommercialPolicy.skipDistributorCommercialOverlay(baseItem);
+				boolean supplierSku = !productModelResolver.isOnlineInventoryRuleConsumerEnabled(companyId)
+						&& DistributorSupplierPlatformCommercialPolicy.skipDistributorCommercialOverlay(baseItem);
 				boolean totalStore = row.getIsTotalStore() == null || Boolean.TRUE.equals(row.getIsTotalStore());
 				if (!supplierSku && row.getPrice() != null && row.getPrice() > 0L) {
 					price = row.getPrice().intValue();
@@ -201,6 +210,11 @@ public class WxappDistributorCartAddCoreService {
 		}
 		effectiveStore = itemLogisticsStoreEnricher.combineEffectiveStore(
 				companyId, shopId, effectiveStore, baseItem);
+		if (shopId > 0L && !"community".equals(shopType)
+				&& productModelResolver.isOnlineInventoryRuleConsumerEnabled(companyId)) {
+			effectiveStore = onlineRuleInventoryService.mergedSellable(
+					onlineRuleInventoryService.effectiveSource(companyId, shopId, itemId), companyId, shopId, itemId);
+		}
 		return new ResolvedSku(itemName, pics, price, approve, effectiveStore);
 	}
 

@@ -30,6 +30,7 @@ import cn.shopex.ecshopx.goods.repository.ItemsRelCatsRepository;
 import cn.shopex.ecshopx.goods.repository.ItemsRelTagsRepository;
 import cn.shopex.ecshopx.goods.repository.ItemsTagsRepository;
 import cn.shopex.ecshopx.goods.service.distributor.DistributorSupplierPlatformCommercialPolicy;
+import cn.shopex.ecshopx.goods.service.ItemsCategoryDistributorIdResolver;
 import cn.shopex.ecshopx.goods.service.presale.GoodsListHasStockPolicy;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import java.util.ArrayList;
@@ -53,6 +54,7 @@ public class MybatisSearchIndexSourceLoader implements SearchIndexSourceLoader {
 	private final ItemsRelCatsRepository itemsRelCatsRepository;
 	private final GoodsPresaleConfigRepository goodsPresaleConfigRepository;
 	private final SearchIndexSkuDisplayStoreResolver searchIndexSkuDisplayStoreResolver;
+	private final ItemsCategoryDistributorIdResolver productModelResolver;
 
 	public MybatisSearchIndexSourceLoader(
 			SearchIndexSourceMapper searchIndexSourceMapper,
@@ -63,7 +65,8 @@ public class MybatisSearchIndexSourceLoader implements SearchIndexSourceLoader {
 			ItemsTagsRepository itemsTagsRepository,
 			ItemsRelCatsRepository itemsRelCatsRepository,
 			GoodsPresaleConfigRepository goodsPresaleConfigRepository,
-			SearchIndexSkuDisplayStoreResolver searchIndexSkuDisplayStoreResolver) {
+			SearchIndexSkuDisplayStoreResolver searchIndexSkuDisplayStoreResolver,
+			ItemsCategoryDistributorIdResolver productModelResolver) {
 		this.searchIndexSourceMapper = searchIndexSourceMapper;
 		this.itemsMapper = itemsMapper;
 		this.distributorItemsMapper = distributorItemsMapper;
@@ -73,6 +76,7 @@ public class MybatisSearchIndexSourceLoader implements SearchIndexSourceLoader {
 		this.itemsRelCatsRepository = itemsRelCatsRepository;
 		this.goodsPresaleConfigRepository = goodsPresaleConfigRepository;
 		this.searchIndexSkuDisplayStoreResolver = searchIndexSkuDisplayStoreResolver;
+		this.productModelResolver = productModelResolver;
 	}
 
 	@Override
@@ -143,7 +147,7 @@ public class MybatisSearchIndexSourceLoader implements SearchIndexSourceLoader {
 		}
 		long hqPriceFen = priceFen(anchor.getPrice());
 		long marketPriceFen = anchor.getMarketPrice() != null ? anchor.getMarketPrice().longValue() : 0L;
-		Long distributorPriceFen = resolveDistributorPriceFen(distributorId, defaultItemId, anchor, distByItemId);
+		Long distributorPriceFen = resolveDistributorPriceFen(companyId, distributorId, defaultItemId, anchor, distByItemId);
 		long sort = anchor.getSort() != null ? anchor.getSort().longValue() : 0L;
 		long sales = resolveSales(distributorId, defaultItemId, anchor, distByItemId);
 		long listedAt = resolveListedAt(distributorId, defaultItemId, anchor, distByItemId);
@@ -323,12 +327,14 @@ public class MybatisSearchIndexSourceLoader implements SearchIndexSourceLoader {
 		return List.copyOf(skus);
 	}
 
-	private static Long resolveDistributorPriceFen(
+	private Long resolveDistributorPriceFen(
+			long companyId,
 			long distributorId,
 			long defaultItemId,
 			Items anchor,
 			Map<Long, DistributorItems> distByItemId) {
-		if (DistributorSupplierPlatformCommercialPolicy.isSupplierPlatformSku(anchor)) {
+		if (DistributorSupplierPlatformCommercialPolicy.isSupplierPlatformSku(anchor)
+				&& !productModelResolver.isOnlineInventoryRuleConsumerEnabled(companyId)) {
 			return null;
 		}
 		if (distributorId <= 0) {

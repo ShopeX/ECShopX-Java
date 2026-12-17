@@ -342,7 +342,8 @@ public class WxappH5CartAddSupport {
 			DistributorItems row = distributorItemSkuInfoForStoreService.findRow(companyId, itemId, shopId);
 			if (row != null) {
 				boolean platformShop = itemsCategoryDistributorIdResolver.isBbcPlatformMenuType(companyId);
-				boolean supplierSku = DistributorSupplierPlatformCommercialPolicy.skipDistributorCommercialOverlay(baseItem);
+				boolean supplierSku = !itemsCategoryDistributorIdResolver.isOnlineInventoryRuleConsumerEnabled(companyId)
+						&& DistributorSupplierPlatformCommercialPolicy.skipDistributorCommercialOverlay(baseItem);
 				if (!supplierSku && row.getPrice() != null && row.getPrice() > 0L) {
 					price = row.getPrice().intValue();
 				}
@@ -377,7 +378,6 @@ public class WxappH5CartAddSupport {
 				companyId, shopId, effectiveStore, baseItem);
 		// ECX-11188/F-235：standard 按生效规则合并可售；platform 保持 items 口径
 		if (itemsCategoryDistributorIdResolver.isOnlineInventoryRuleConsumerEnabled(companyId)
-				&& (baseItem.getSupplierItemId() == null || baseItem.getSupplierItemId() <= 0)
 				&& !"community".equals(shopType)) {
 			effectiveStore = onlineRuleInventoryService.mergedSellable(
 					onlineRuleInventoryService.effectiveSource(companyId, shopId, itemId),

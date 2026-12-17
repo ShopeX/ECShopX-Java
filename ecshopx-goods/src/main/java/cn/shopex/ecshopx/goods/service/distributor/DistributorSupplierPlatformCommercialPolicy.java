@@ -20,8 +20,8 @@ import cn.shopex.ecshopx.goods.domain.Items;
 import java.util.Map;
 
 /**
- * B2C {@code standard}：供应商铺货 SKU 的门店售价/库存以平台池 {@code items} 为准，
- * 不读取 {@code distributor_items} 价存快照（铺货行价存约定为 0）。
+ * 供应商铺货 SKU 识别及旧渠道价存覆盖策略。
+ * 云店 {@code standard} 由调用方应用门店售价和渠道库存规则。
  */
 public final class DistributorSupplierPlatformCommercialPolicy {
 
