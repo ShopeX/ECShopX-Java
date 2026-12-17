@@ -187,11 +187,6 @@ public class DistributorItemsUpdateOrchestratorImpl implements DistributorItemsU
 	private void assertSupplierRulesIfNeeded(long companyId, DistributorItemsUpdateRowFilter filter, DistributorItemsUpdateParamParser.Parsed parsed) {
 		List<Items> skuRows = listSkuRowsForSupplierRules(companyId, filter);
 		List<Long> supplierSkuIds = collectSupplierSkuItemIds(skuRows);
-		boolean anySupplierSku =
-				skuRows.stream().anyMatch(DistributorSupplierPlatformCommercialPolicy::isSupplierPlatformSku);
-		if (anySupplierSku && (parsed.priceKeyPresent() || parsed.storeKeyPresent())) {
-			throw new ResourceException("供应商商品不可修改价格或库存");
-		}
 
 		boolean wantSale = parsed.isCanSaleKeyPresent() && parsed.isCanSaleNormalized();
 		if (wantSale) {

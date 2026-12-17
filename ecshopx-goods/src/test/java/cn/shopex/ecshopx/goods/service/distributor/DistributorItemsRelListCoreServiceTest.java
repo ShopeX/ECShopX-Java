@@ -215,4 +215,31 @@ class DistributorItemsRelListCoreServiceTest {
 		assertEquals(7, rows.get(0).get("distributor_store"));
 		assertEquals(1, rows.get(0).get("v_store"));
 	}
+	@Test
+	void supplierShopSku_returnsShopPriceAndStockAfterEditing() {
+		DistributorItems relation = new DistributorItems();
+		relation.setItemId(7666L);
+		relation.setPrice(2500L);
+		relation.setStore(12L);
+		relation.setIsTotalStore(true);
+		relation.setIsCanSale(true);
+		relation.setGoodsCanSale(true);
+		when(distributorItemsRepository.listByDistributorAndItemIds(eq(38L), eq(269L), any()))
+				.thenReturn(List.of(relation));
+		Map<String, Object> row = new HashMap<>();
+		row.put("item_id", 7666L);
+		row.put("supplier_id", 9L);
+		row.put("supplier_item_id", 512L);
+		row.put("distributor_id", 0L);
+		row.put("price", 8800);
+		row.put("store", 94);
+
+		service.applyDistributorSkuReplace(38L, 269L, List.of(row), true);
+
+		assertEquals(2500, row.get("price"));
+		assertEquals(12, row.get("store"));
+		assertEquals(8800, row.get("platform_price"));
+		assertEquals(94, row.get("platform_store"));
+	}
+
 }

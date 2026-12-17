@@ -72,4 +72,42 @@ class DistributorItemsUpdateOrchestratorImplSearchIndexHookTest {
 
 		verify(searchIndexSyncScheduler).scheduleUpsert(38L, 269L, 10621L);
 	}
+	@org.junit.jupiter.params.ParameterizedTest
+	@org.junit.jupiter.params.provider.CsvSource({"price,2500", "store,12"})
+	void update_supplierShopItem_allowsLocalPriceAndStore(String field, long value) {
+		cn.shopex.ecshopx.goods.domain.Items supplierItem = new cn.shopex.ecshopx.goods.domain.Items();
+		supplierItem.setItemId(10621L);
+		supplierItem.setSupplierItemId(512);
+		supplierItem.setSupplierId(9);
+		org.mockito.Mockito.lenient().when(itemsRepository.listItemIdSupplierItemIdByCompanyAndItemId(38L, 10621L))
+				.thenReturn(List.of(supplierItem));
+		DistributorItems row = new DistributorItems();
+		row.setDistributorId(269L);
+		row.setItemId(10621L);
+		row.setDefaultItemId(10621L);
+		org.mockito.Mockito.when(distributorItemsRepository.listForUpdateByFilter(org.mockito.ArgumentMatchers.any()))
+				.thenReturn(List.of(row));
+		java.util.Map<String, Object> params = new java.util.LinkedHashMap<>();
+		params.put("distributor_id", 269L);
+		params.put("item_id", 10621L);
+		params.put(field, value);
+
+		orchestrator.update(new org.springframework.mock.web.MockHttpServletRequest(),
+				java.util.Map.of("company_id", 38L), params);
+
+		org.mockito.ArgumentCaptor<DistributorItemsUpdateColumnPatch> patch =
+				org.mockito.ArgumentCaptor.forClass(DistributorItemsUpdateColumnPatch.class);
+		verify(distributorItemsRepository).updateByFilterWithGoodsCanSaleSync(
+				org.mockito.ArgumentMatchers.any(), patch.capture());
+		if ("price".equals(field)) {
+			assertThat(patch.getValue().price()).contains(2500L);
+		} else {
+			assertThat(patch.getValue().store()).contains(12L);
+			verify(itemStoreService).overwriteItemStore(10621L, 12, 269L);
+		}
+		if ("price".equals(field)) {
+			verify(searchIndexSyncScheduler).scheduleUpsert(38L, 269L, 10621L);
+		}
+	}
+
 }
