@@ -230,7 +230,7 @@ public class SupplierItemController {
 					+ "的商品」；非整数段 → 422「item_ids 格式错误」；**去重保序逐 ID 执行**）。**成功直接返回已处理商品ID JSON 数组（无 ApiResult 包装）*"
 					+ "*。副作用：逐 ID 调 goods 模块 syncToPool（**每 ID 独立 @Transactional**）：归属校验（422「商品不存在或无权」）→ **仅 au"
 					+ "dit_status=approved 可同步**（422「仅审核通过的商品可同步到商品池」）→ 按供应商 SKU 全量 UPSERT 平台商品池 items（distribu"
-					+ "tor_id=0；既有副本按 supplier_item_id/item_bn 匹配更新，缺失新建；同步规格/规格图片/库存，解析失败 → 422 各文案）；**循环无整体事务"
+					+ "tor_id=0；既有副本按 supplier_item_id/item_bn 匹配更新并保留销售价及普通库存；缺失新建并初始化价格与库存；同步规格/规格图片，解析失败 → 422 各文案）；**循环无整体事务"
 					+ "——失败前已同步的不回滚**。POST 触发 @ShopLog。@Activated(supplier.batch_sync_to_pool) 失败 → HTTP 200 + "
 					+ "data.status_code=500 + data.code（400500/400002/42014）。",
 			operationId = "supplier.batch_sync_to_pool",

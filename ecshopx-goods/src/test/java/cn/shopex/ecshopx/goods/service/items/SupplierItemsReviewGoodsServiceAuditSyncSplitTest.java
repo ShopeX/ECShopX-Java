@@ -143,6 +143,8 @@ class SupplierItemsReviewGoodsServiceAuditSyncSplitTest {
 		supplier.setDefaultItemId(42L);
 		supplier.setItemId(42L);
 		supplier.setBarcode("690001");
+		supplier.setPrice(1200);
+		supplier.setStore(99);
 		supplier.setIsDefault(true);
 		when(supplierItemsRepository.findByItemId(42L)).thenReturn(supplier);
 		when(supplierItemsRepository.listByCompanyIdAndGoodsId(7001L, 100L)).thenReturn(java.util.List.of(supplier));
@@ -158,7 +160,49 @@ class SupplierItemsReviewGoodsServiceAuditSyncSplitTest {
 
 		sut.syncToPool(7001L, 42L);
 
-		verify(itemsRepository).insert(any());
+		org.mockito.ArgumentCaptor<Items> created = org.mockito.ArgumentCaptor.forClass(Items.class);
+		verify(itemsRepository).insert(created.capture());
+		org.assertj.core.api.Assertions.assertThat(created.getValue().getPrice()).isEqualTo(1200);
+		org.assertj.core.api.Assertions.assertThat(created.getValue().getStore()).isEqualTo(99);
+		verify(itemStoreService).overwriteItemStore(9001L, 99, 0L);
 		verify(itemsBarcodeRepository).saveBarcode(eq(7001L), eq(0L), eq(9001L), eq(9001L), eq("690001"));
 	}
+	@org.junit.jupiter.params.ParameterizedTest
+	@org.junit.jupiter.params.provider.ValueSource(ints = {0, 99})
+	void syncToPool_existingItem_preservesSalePriceAndInventory(int supplierStore) {
+		SupplierItems supplier = new SupplierItems();
+		supplier.setCompanyId(7001L);
+		supplier.setGoodsId(42L);
+		supplier.setItemId(42L);
+		supplier.setDefaultItemId(42L);
+		supplier.setIsDefault(true);
+		supplier.setAuditStatus("approved");
+		supplier.setItemName("更新后的标题");
+		supplier.setPrice(1200);
+		supplier.setCostPrice(800);
+		supplier.setMarketPrice(1500);
+		supplier.setStore(supplierStore);
+		supplier.setPresaleStock(33);
+		Items existing = new Items();
+		existing.setItemId(9001L);
+		existing.setGoodsId(9001L);
+		existing.setPrice(2400);
+		existing.setStore(7);
+		when(supplierItemsRepository.findByItemId(42L)).thenReturn(supplier);
+		when(supplierItemsRepository.listByCompanyIdAndGoodsId(7001L, 42L)).thenReturn(java.util.List.of(supplier));
+		when(itemsRepository.getBySupplierItemIdAndCompany(42L, 7001L)).thenReturn(existing);
+
+		sut.syncToPool(7001L, 42L);
+
+		org.mockito.ArgumentCaptor<Items> patch = org.mockito.ArgumentCaptor.forClass(Items.class);
+		verify(itemsRepository).updateByItemId(eq(9001L), eq(7001L), patch.capture());
+		org.assertj.core.api.Assertions.assertThat(patch.getValue().getItemName()).isEqualTo("更新后的标题");
+		org.assertj.core.api.Assertions.assertThat(patch.getValue().getPrice()).isNull();
+		org.assertj.core.api.Assertions.assertThat(patch.getValue().getCostPrice()).isEqualTo(800);
+		org.assertj.core.api.Assertions.assertThat(patch.getValue().getMarketPrice()).isEqualTo(1500);
+		org.assertj.core.api.Assertions.assertThat(patch.getValue().getStore()).isNull();
+		org.assertj.core.api.Assertions.assertThat(patch.getValue().getPresaleStock()).isEqualTo(33);
+		verify(itemStoreService, never()).overwriteItemStore(anyLong(), anyInt(), anyLong());
+	}
+
 }

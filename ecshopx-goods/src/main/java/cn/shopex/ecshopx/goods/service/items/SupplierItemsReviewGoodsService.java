@@ -221,9 +221,9 @@ public class SupplierItemsReviewGoodsService
 				if (rsItem.getGoodsId() != null && rsItem.getGoodsId() > 0) {
 					unifiedGoodsId = rsItem.getGoodsId();
 				}
+				preserveExistingPriceAndStore(patch);
 				itemsRepository.updateByItemId(rsItem.getItemId(), companyId, patch);
 				syncItemSpec(rsItem.getItemId(), supplierSkuId, companyId);
-				persistPoolItemStore(rsItem.getItemId(), v);
 				if (Boolean.TRUE.equals(v.getIsDefault())) {
 					defaultItemId = rsItem.getItemId();
 				}
@@ -411,6 +411,12 @@ public class SupplierItemsReviewGoodsService
 			long def = defaultForBarcode > 0L ? defaultForBarcode : itemId;
 			itemsBarcodeRepository.saveBarcode(companyId, distributorId, itemId, def, e.getValue());
 		}
+	}
+
+	/** Existing pool sale price and local inventory are excluded from content synchronization. */
+	private void preserveExistingPriceAndStore(Items patch) {
+		patch.setPrice(null);
+		patch.setStore(null);
 	}
 
 	private Items mapSupplierToNewShopItem(SupplierItems v, long supplierSkuId, long companyId, long distributorId) {
