@@ -74,18 +74,20 @@ class OrderPresaleNodePaymentServiceTest {
 		OrderPresalePaymentNode tail = node("tail", 14000);
 		when(nodeMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(deposit, tail);
 
-		service.applyDeductions(COMPANY_ID, ORDER_ID, "deposit", 6000, 14000, 30000, 7000, 99999, 100);
+		service.applyDeductions(
+				COMPANY_ID, ORDER_ID, "deposit", 6000, 14000, 300, 30000, 70, 7000, 99999, 100);
 
 		ArgumentCaptor<OrderPresalePaymentNode> captor = ArgumentCaptor.forClass(OrderPresalePaymentNode.class);
 		verify(nodeMapper, times(2)).updateById(captor.capture());
 		OrderPresalePaymentNode depositUpdated = captor.getAllValues().get(0);
 		OrderPresalePaymentNode tailUpdated = captor.getAllValues().get(1);
-		assertThat(depositUpdated.getPointUse()).isEqualTo(30000);
+		assertThat(depositUpdated.getPointUse()).isEqualTo(300);
 		assertThat(depositUpdated.getPointFee()).isEqualTo(30000);
 		// 储值钳制：定金现金应付 = 6000 − 30000 < 0 → 0
 		assertThat(depositUpdated.getDepositUse()).isZero();
 
 		// 尾款积分预写快照；储值 = min(100, 14000 − 7000) = 100
+		assertThat(tailUpdated.getPointUse()).isEqualTo(70);
 		assertThat(tailUpdated.getPointFee()).isEqualTo(7000);
 		assertThat(tailUpdated.getDepositUse()).isEqualTo(100);
 	}
@@ -96,12 +98,12 @@ class OrderPresaleNodePaymentServiceTest {
 		OrderPresalePaymentNode full = node("full", 500);
 		mockNode(full);
 
-		service.applyDeductions(COMPANY_ID, ORDER_ID, "full", 0, 0, 0, 300, 0, 0);
+		service.applyDeductions(COMPANY_ID, ORDER_ID, "full", 0, 0, 0, 0, 3, 300, 0, 0);
 
 		ArgumentCaptor<OrderPresalePaymentNode> captor = ArgumentCaptor.forClass(OrderPresalePaymentNode.class);
 		verify(nodeMapper).updateById(captor.capture());
+		assertThat(captor.getValue().getPointUse()).isEqualTo(3);
 		assertThat(captor.getValue().getPointFee()).isEqualTo(300);
-		assertThat(captor.getValue().getPointUse()).isEqualTo(300);
 		assertThat(captor.getValue().getDepositUse()).isZero();
 	}
 

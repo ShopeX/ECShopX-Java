@@ -63,11 +63,24 @@ class OrderPresaleCreatePaymentMountServiceTest {
 		PresaleOrderContext ctx = ctx("deposit", 20000, 0, 0);
 		NormalOrderCreateParams p = params(20000, 0, 0, 0, 0, "express");
 		p.getOrderData().put("point_fee", 1000);
+		p.getOrderData().put("point_use", 10);
 
 		service.applyFromCreatedOrder(p, ctx, ORDER_ID);
 
+		// fee 1000 → 300/700；use 10 → 3/7（同比例）
 		verify(nodePaymentService)
-				.applyDeductions(eq(COMPANY_ID), eq(ORDER_ID), eq("deposit"), eq(6000), eq(14000), eq(300), eq(700), eq(0), eq(0));
+				.applyDeductions(
+						eq(COMPANY_ID),
+						eq(ORDER_ID),
+						eq("deposit"),
+						eq(6000),
+						eq(14000),
+						eq(3),
+						eq(300),
+						eq(7),
+						eq(700),
+						eq(0),
+						eq(0));
 	}
 
 	@Test
@@ -75,11 +88,48 @@ class OrderPresaleCreatePaymentMountServiceTest {
 		PresaleOrderContext ctx = ctx("full", 500, 0, 0);
 		NormalOrderCreateParams p = params(500, 0, 0, 0, 0, "express");
 		p.getOrderData().put("point_fee", 300);
+		p.getOrderData().put("point_use", 3);
 
 		service.applyFromCreatedOrder(p, ctx, ORDER_ID);
 
 		verify(nodePaymentService)
-				.applyDeductions(eq(COMPANY_ID), eq(ORDER_ID), eq("full"), eq(0), eq(0), eq(0), eq(300), eq(0), eq(0));
+				.applyDeductions(
+						eq(COMPANY_ID),
+						eq(ORDER_ID),
+						eq("full"),
+						eq(0),
+						eq(0),
+						eq(0),
+						eq(0),
+						eq(3),
+						eq(300),
+						eq(0),
+						eq(0));
+	}
+
+	/** ECX-11760：真实单口径 point_use=3 / point_fee=300 → 定金 use=1 fee=90。 */
+	@Test
+	void applyDeductionsSplitsPointUseAndPointFeeIndependently() {
+		PresaleOrderContext ctx = ctx("deposit", 550, 0, 0);
+		NormalOrderCreateParams p = params(550, 0, 0, 0, 0, "express");
+		p.getOrderData().put("point_fee", 300);
+		p.getOrderData().put("point_use", 3);
+
+		service.applyFromCreatedOrder(p, ctx, ORDER_ID);
+
+		verify(nodePaymentService)
+				.applyDeductions(
+						eq(COMPANY_ID),
+						eq(ORDER_ID),
+						eq("deposit"),
+						eq(165),
+						eq(385),
+						eq(1),
+						eq(90),
+						eq(2),
+						eq(210),
+						eq(0),
+						eq(0));
 	}
 
 	@Test

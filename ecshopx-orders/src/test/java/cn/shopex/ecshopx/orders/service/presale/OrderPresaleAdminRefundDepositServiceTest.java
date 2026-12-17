@@ -69,6 +69,7 @@ class OrderPresaleAdminRefundDepositServiceTest {
 		deposit.setPayStatus("PAYED");
 		deposit.setRefundStatus("NONE");
 		deposit.setAmount(6000);
+		deposit.setPointUse(3);
 		deposit.setPointFee(300);
 		deposit.setDepositFee(0);
 		when(nodeMapper.selectOne(any())).thenReturn(deposit);
@@ -128,6 +129,7 @@ class OrderPresaleAdminRefundDepositServiceTest {
 		deposit.setPayStatus("PAYED");
 		deposit.setRefundStatus("NONE");
 		deposit.setAmount(13);
+		deposit.setPointUse(13);
 		deposit.setPointFee(13);
 		when(nodeMapper.selectOne(any())).thenReturn(deposit);
 		when(refundExecutor.execute(anyLong(), anyLong(), any(), anyString(), anyString(), anyLong()))

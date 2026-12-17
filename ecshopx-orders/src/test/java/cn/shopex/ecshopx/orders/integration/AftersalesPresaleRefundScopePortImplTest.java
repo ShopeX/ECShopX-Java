@@ -113,6 +113,7 @@ class AftersalesPresaleRefundScopePortImplTest {
 		n.setNodeType(type);
 		n.setPayStatus(payStatus);
 		n.setAmount(amount);
+		n.setPointUse(pointFee);
 		n.setPointFee(pointFee);
 		n.setDepositFee(0);
 		return n;

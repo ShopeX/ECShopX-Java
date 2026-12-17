@@ -97,8 +97,9 @@ public class AftersalesPresaleRefundScopePortImpl implements AftersalesPresaleRe
 		return Math.max(0, nz(node.getAmount()) - nz(node.getPointFee()) - nz(node.getDepositFee()));
 	}
 
+	/** 应退积分数（ECX-11760）：节点 point_use，非 point_fee 金额分。 */
 	private int point(OrderPresalePaymentNode node) {
-		return nz(node.getPointFee());
+		return nz(node.getPointUse());
 	}
 
 	private int nz(Integer value) {

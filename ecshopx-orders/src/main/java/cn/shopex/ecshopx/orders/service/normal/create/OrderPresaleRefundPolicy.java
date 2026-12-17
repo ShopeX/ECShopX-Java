@@ -15,7 +15,8 @@ import cn.shopex.ecshopx.orders.domain.OrderPresalePaymentNode;
  * 尾款已付+未发货取消            | 退定金+尾款          | 只退尾款（C）；后管走可退列=两张单
  * 已发货售后                    | 定金+尾款均可申请（无视配置） | 定金+尾款均可申请（无视配置）
  * </pre>
- * 退款金额以节点支付快照为准；积分按节点已保存分摊额退回，不重新计算（AC-007）。
+ * 退款金额以节点支付快照为准；应退积分数取节点 {@code point_use}（ECX-11760），
+ * 现金仍按 {@code amount - point_fee - deposit_fee}；不重新计算（AC-007）。
  */
 public final class OrderPresaleRefundPolicy {
 
@@ -33,7 +34,12 @@ public final class OrderPresaleRefundPolicy {
 		AFTER_SHIPPED_AFTERSALE
 	}
 
-	/** 退款裁决：节点是否退、退多少（含节点积分分摊快照）、是否关单、是否转售后。 */
+	/**
+	 * 退款裁决：节点是否退、退多少（含节点积分分摊快照）、是否关单、是否转售后。
+	 *
+	 * <p>{@code depositPointFee}/{@code tailPointFee} 字段名为历史命名，实际为应退<strong>积分数</strong>
+	 * （来自节点 {@code point_use}），写入售后 {@code refund_point}。
+	 */
 	public record Decision(
 			boolean refundDeposit,
 			int depositCash,
@@ -105,8 +111,9 @@ public final class OrderPresaleRefundPolicy {
 		return Math.max(0, amount - pointFee - depositFee);
 	}
 
+	/** 应退积分数：节点 {@code point_use}（勿用 {@code point_fee} 金额分，ECX-11760）。 */
 	private static int pointOf(OrderPresalePaymentNode node) {
-		return node == null || node.getPointFee() == null ? 0 : node.getPointFee();
+		return node == null || node.getPointUse() == null ? 0 : Math.max(0, node.getPointUse());
 	}
 
 	private static boolean isPayed(OrderPresalePaymentNode node) {

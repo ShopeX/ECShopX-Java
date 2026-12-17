@@ -53,24 +53,34 @@ public class OrderPresaleNodePaymentService {
 	}
 
 	/**
-	 * 抵扣分摊落库（AC-005/007）：P 需先 cap 到 A；储值按节点现金上限钳制。
+	 * 抵扣分摊落库（AC-005/007 + ECX-11760）：积分个数与抵扣金额分列写入；储值按节点现金上限钳制。
 	 *
-	 * @param pDepositFee   定金节点积分抵扣金额（分）
-	 * @param pTailFee      尾款节点积分抵扣金额（分，预写快照）
+	 * @param pDepositUse      定金节点积分抵扣个数（{@code point_use}）
+	 * @param pDepositFee      定金节点积分抵扣金额（分，{@code point_fee}）
+	 * @param pTailUse         尾款节点积分抵扣个数（预写快照）
+	 * @param pTailFee         尾款节点积分抵扣金额（分，预写快照）
 	 * @param balanceOnDeposit 定金节点储值抵扣（分，入参为申请值，落库前钳制）
 	 * @param balanceOnTail    尾款节点储值抵扣（分，同上）
 	 */
 	@Transactional(rollbackFor = Exception.class)
 	public void applyDeductions(
-			long companyId, long orderId, String presaleType,
-			int d, int t, int pDepositFee, int pTailFee,
-			int balanceOnDeposit, int balanceOnTail) {
+			long companyId,
+			long orderId,
+			String presaleType,
+			int d,
+			int t,
+			int pDepositUse,
+			int pDepositFee,
+			int pTailUse,
+			int pTailFee,
+			int balanceOnDeposit,
+			int balanceOnTail) {
 		int now = (int) Instant.now().getEpochSecond();
 		if ("deposit".equals(presaleType)) {
 			OrderPresalePaymentNode depositNode = requireNode(companyId, orderId, "deposit");
 			int depositBalance = PresaleNodeMath.clampBalance(d, pDepositFee, balanceOnDeposit);
-			depositNode.setPointUse(pDepositFee);
-			depositNode.setPointFee(pDepositFee);
+			depositNode.setPointUse(Math.max(0, pDepositUse));
+			depositNode.setPointFee(Math.max(0, pDepositFee));
 			depositNode.setDepositUse(depositBalance);
 			depositNode.setDepositFee(depositBalance);
 			depositNode.setUpdated(now);
@@ -79,8 +89,8 @@ public class OrderPresaleNodePaymentService {
 			OrderPresalePaymentNode tailNode = requireNode(companyId, orderId, "tail");
 			int tailBalance = PresaleNodeMath.clampBalance(t, pTailFee, balanceOnTail);
 			// 尾款节点积分仅预写快照，支付时不得再次使用积分（AC-004）
-			tailNode.setPointUse(pTailFee);
-			tailNode.setPointFee(pTailFee);
+			tailNode.setPointUse(Math.max(0, pTailUse));
+			tailNode.setPointFee(Math.max(0, pTailFee));
 			tailNode.setDepositUse(tailBalance);
 			tailNode.setDepositFee(tailBalance);
 			tailNode.setUpdated(now);
@@ -88,11 +98,12 @@ public class OrderPresaleNodePaymentService {
 		} else {
 			OrderPresalePaymentNode fullNode = requireNode(companyId, orderId, "full");
 			int fullAmount = fullNode.getAmount() == null ? 0 : fullNode.getAmount();
-			// splitPoints(D=0) 将积分全在 pTailFee；全款单节点取 pDeposit+pTail 与预览一致
-			int pointOnFull = pDepositFee + pTailFee;
-			int balance = PresaleNodeMath.clampBalance(fullAmount, pointOnFull, balanceOnDeposit);
-			fullNode.setPointUse(pointOnFull);
-			fullNode.setPointFee(pointOnFull);
+			// splitPoints(D=0) 将积分全在 pTail* 槽；全款单节点取 pDeposit+pTail 与预览一致
+			int pointUseOnFull = Math.max(0, pDepositUse) + Math.max(0, pTailUse);
+			int pointFeeOnFull = Math.max(0, pDepositFee) + Math.max(0, pTailFee);
+			int balance = PresaleNodeMath.clampBalance(fullAmount, pointFeeOnFull, balanceOnDeposit);
+			fullNode.setPointUse(pointUseOnFull);
+			fullNode.setPointFee(pointFeeOnFull);
 			fullNode.setDepositUse(balance);
 			fullNode.setDepositFee(balance);
 			fullNode.setUpdated(now);

@@ -11,10 +11,16 @@ import org.junit.jupiter.api.Test;
 class OrderPresaleRefundPolicyTest {
 
 	private OrderPresalePaymentNode node(String type, String payStatus, int amount, int pointFee) {
+		return node(type, payStatus, amount, pointFee, pointFee);
+	}
+
+	private OrderPresalePaymentNode node(
+			String type, String payStatus, int amount, int pointUse, int pointFee) {
 		OrderPresalePaymentNode n = new OrderPresalePaymentNode();
 		n.setNodeType(type);
 		n.setPayStatus(payStatus);
 		n.setAmount(amount);
+		n.setPointUse(pointUse);
 		n.setPointFee(pointFee);
 		n.setDepositFee(0);
 		return n;
@@ -124,5 +130,18 @@ class OrderPresaleRefundPolicyTest {
 		assertThat(d.refundTail()).isTrue();
 		assertThat(d.tailCash()).isEqualTo(16500);
 		assertThat(d.tailPointFee()).isEqualTo(500);
+	}
+
+	/** ECX-11760：应退积分数取 point_use，现金仍扣 point_fee。 */
+	@Test
+	void refundPointsUsePointUseNotPointFee() {
+		OrderPresalePaymentNode deposit = node("deposit", "PAYED", 165, 1, 90);
+		OrderPresalePaymentNode tail = node("tail", "NOTPAY", 435, 2, 210);
+
+		Decision d = OrderPresaleRefundPolicy.decide(Scenario.CANCEL_BEFORE_TAIL_WINDOW, true, deposit, tail);
+
+		assertThat(d.refundDeposit()).isTrue();
+		assertThat(d.depositCash()).isEqualTo(75);
+		assertThat(d.depositPointFee()).isEqualTo(1);
 	}
 }

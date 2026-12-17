@@ -52,12 +52,27 @@ public class OrderPresaleCreatePaymentMountService {
 				ctx.companyId(), orderId, ctx.presaleType(),
 				payable[0], payable[1], payable[2], freight, deliveryType);
 
+		// ECX-11760：point_use=积分数、point_fee=抵扣金额（分）分别按 D:A 分摊；退款用个数
 		int pointFee = intVal(od.get("point_fee"), 0);
-		if (pointFee > 0) {
-			int[] points = PresaleNodeMath.splitPoints(payable[0], pointFee, payable[1]);
+		int pointUse = intVal(od.get("point_use"), 0);
+		if (pointUse <= 0) {
+			pointUse = intVal(od.get("point"), 0);
+		}
+		if (pointFee > 0 || pointUse > 0) {
+			int[] feeSplit = PresaleNodeMath.splitPoints(payable[0], pointFee, payable[1]);
+			int[] useSplit = PresaleNodeMath.splitPoints(payable[0], pointUse, payable[1]);
 			nodePaymentService.applyDeductions(
-					ctx.companyId(), orderId, ctx.presaleType(),
-					payable[1], payable[2], points[0], points[1], 0, 0);
+					ctx.companyId(),
+					orderId,
+					ctx.presaleType(),
+					payable[1],
+					payable[2],
+					useSplit[0],
+					feeSplit[0],
+					useSplit[1],
+					feeSplit[1],
+					0,
+					0);
 		}
 		if ("deposit".equals(ctx.presaleType())) {
 			paymentStateService.completeZeroCashNodeIfNeeded(ctx.companyId(), orderId, "deposit");

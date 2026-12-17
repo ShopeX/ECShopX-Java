@@ -10,9 +10,10 @@ package cn.shopex.ecshopx.orders.service.normal.create;
  *   金额模式 = 配置定金按「配置额:原价」比例分摊营销优惠后，D = 配置额 − 定金分摊优惠，
  *   差额归尾款（与积分 D:A 分摊同形，舍入向下）；
  *   A&gt;0 时 D 至少 1 分；尾款 T = A − D（D+T=A，AC-002）；
- * · 积分 P（分，1 积分=1 分）：付定金时一次性抵扣，按 D:A 比例分摊；
- *   P=0 时 P定金=0；P&gt;0 时 P定金 = min(D, max(1, floor(P × D / A)))，P尾款 = P − P定金（尾款节点不再用积分，预写快照）；
- *   P ≥ A（全额积分覆盖）时定金/尾款节点全额覆盖（P定金=D、P尾款=A−D）；
+ * · 积分分摊 {@link #splitPoints}：同一公式分别用于「积分数」(point_use) 与「抵扣金额分」(point_fee)
+ *   （ECX-11760；不再假定 1 积分=1 分）；P=0 时 P定金=0；P&gt;0 时
+ *   P定金 = min(D, max(1, floor(P × D / A)))，P尾款 = P − P定金（尾款节点不再用积分，预写快照）；
+ *   P ≥ A 时定金/尾款节点全额覆盖（P定金=D、P尾款=A−D）；
  * · 储值：节点级抵扣，单节点抵扣 ≤ 该节点积分后现金应付（AC-005，无负数/找零）。
  */
 public final class PresaleNodeMath {
@@ -65,7 +66,10 @@ public final class PresaleNodeMath {
 		return Math.max(0, d0 - dDiscount);
 	}
 
-	/** 积分分摊：P 需先 cap 到 A；返回 [pDeposit, pTail]（金额分）。D=0 时全归尾款。 */
+		/**
+	 * 积分分摊：P 需先 cap 到 A；返回 [pDeposit, pTail]。
+	 * P 可为积分数或抵扣金额（分），由调用方分别调用两次（ECX-11760）。D=0 时全归尾款。
+	 */
 	public static int[] splitPoints(int a, int p, int d) {
 		int point = Math.max(0, Math.min(p, a));
 		if (d <= 0) {
