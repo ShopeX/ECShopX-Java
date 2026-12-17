@@ -135,7 +135,7 @@ public class WxappMemberCreatMemberService {
 				checkType = "sign";
 			}
 			if (!memberRegSettingService.checkSmsVcode(mobile, companyId, vcode, checkType)) {
-				// throw new ResourceException("短信验证码错误");
+				throw new ResourceException("短信验证码错误");
 			}
 			if (inviterId != null) {
 				work.put("inviter_id", inviterId);
