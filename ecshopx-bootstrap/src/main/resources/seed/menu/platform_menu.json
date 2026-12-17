@@ -4256,43 +4256,11 @@
     }
   },
   {
-    "shopmenu_id": 923,
-    "company_id": 0,
-    "name": "软文频道",
-    "url": "/site/article/articlecolumns",
-    "sort": 2,
-    "is_menu": true,
-    "pid": 921,
-    "apis": "",
-    "icon": null,
-    "is_show": true,
-    "alias_name": "articlecolumns",
-    "version": 1,
-    "disabled": false,
-    "created": 1796363624,
-    "updated": 1796363624,
-    "level": 3,
-    "parent_name": "软文",
-    "isChildrenMenu": false,
-    "menu_type": [
-      "all"
-    ],
-    "name_lang": {
-      "zh-CN": "软文频道",
-      "en-CN": "Channels",
-      "ar-SA": "قنوات المقالات الترويجية",
-      "zh-TW": "軟文頻道",
-      "ja-JP": "記事チャンネル",
-      "ru-RU": "Каналы статей",
-      "ko-KR": "콘텐츠 채널"
-    }
-  },
-  {
     "shopmenu_id": 1158,
     "company_id": 0,
     "name": "博客列表",
     "url": "/site/article/pcblog",
-    "sort": 3,
+    "sort": 2,
     "is_menu": true,
     "pid": 921,
     "apis": null,
@@ -4302,7 +4270,7 @@
     "version": 1,
     "disabled": false,
     "created": 1797318300,
-    "updated": 1797318306,
+    "updated": 1797477557,
     "level": 3,
     "parent_name": "软文",
     "isChildrenMenu": false,
@@ -4317,6 +4285,38 @@
       "ja-JP": "",
       "ru-RU": "",
       "ko-KR": ""
+    }
+  },
+  {
+    "shopmenu_id": 923,
+    "company_id": 0,
+    "name": "软文频道",
+    "url": "/site/article/articlecolumns",
+    "sort": 3,
+    "is_menu": true,
+    "pid": 921,
+    "apis": "",
+    "icon": null,
+    "is_show": true,
+    "alias_name": "articlecolumns",
+    "version": 1,
+    "disabled": false,
+    "created": 1796363624,
+    "updated": 1797477553,
+    "level": 3,
+    "parent_name": "软文",
+    "isChildrenMenu": false,
+    "menu_type": [
+      "all"
+    ],
+    "name_lang": {
+      "zh-CN": "软文频道",
+      "en-CN": "Channels",
+      "ar-SA": "قنوات المقالات الترويجية",
+      "zh-TW": "軟文頻道",
+      "ja-JP": "記事チャンネル",
+      "ru-RU": "Каналы статей",
+      "ko-KR": "콘텐츠 채널"
     }
   },
   {
