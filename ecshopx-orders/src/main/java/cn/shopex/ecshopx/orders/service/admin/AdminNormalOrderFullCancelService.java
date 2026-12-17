@@ -365,6 +365,14 @@ public class AdminNormalOrderFullCancelService {
 						supplierOrder,
 						cancelRow);
 			}
+			if (!supplierMode
+					&& normalOrder != null
+					&& Boolean.TRUE.equals(normalOrder.getIsPresale())
+					&& presaleOutcome != null
+					&& presaleOutcome.presaleOrder()
+					&& presaleOutcome.decision() != null) {
+				applyPresaleCancelDisplayAmounts(cancelRow, presaleOutcome.decision());
+			}
 			dadaCancelIfNeeded(
 					companyId,
 					orderId,
@@ -768,6 +776,27 @@ public class AdminNormalOrderFullCancelService {
 						? String.valueOf(refundPoint)
 						: String.valueOf((int) Math.round(refundFee * doubleVal(trade.get("cur_fee_rate")))));
 		aftersalesRefundService.createRefund(p);
+	}
+
+	/** 预售已付取消：取消单展示金额与矩阵 READY 退款一致（待退现金/积分汇总），避免落库整单金额。 */
+	private void applyPresaleCancelDisplayAmounts(
+			CancelOrders cancelRow,
+			cn.shopex.ecshopx.orders.service.normal.create.OrderPresaleRefundPolicy.Decision decision) {
+		if (cancelRow == null || cancelRow.getCancelId() == null || cancelRow.getCancelId() <= 0 || decision == null) {
+			return;
+		}
+		int cash = OrderPresaleCancelRefundService.cashOf(decision);
+		int point = OrderPresaleCancelRefundService.pointOf(decision);
+		int now = (int) (System.currentTimeMillis() / 1000L);
+		LambdaUpdateWrapper<CancelOrders> uw = new LambdaUpdateWrapper<>();
+		uw.eq(CancelOrders::getCancelId, cancelRow.getCancelId())
+				.set(CancelOrders::getTotalFee, (long) cash)
+				.set(CancelOrders::getPoint, point)
+				.set(CancelOrders::getUpdateTime, now);
+		cancelOrdersMapper.update(null, uw);
+		cancelRow.setTotalFee((long) cash);
+		cancelRow.setPoint(point);
+		cancelRow.setUpdateTime(now);
 	}
 
 	/**

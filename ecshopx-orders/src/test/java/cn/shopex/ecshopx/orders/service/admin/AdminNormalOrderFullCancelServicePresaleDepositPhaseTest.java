@@ -119,6 +119,7 @@ class AdminNormalOrderFullCancelServicePresaleDepositPhaseTest {
 		when(normalOrdersRelDadaMapper.selectOne(any())).thenReturn(null);
 		when(tradeCancelSettingRedisService.getCancelSetting(1L)).thenReturn(Map.of("repeat_cancel", false));
 		when(cancelOrdersMapper.selectOne(any())).thenReturn(null);
+		when(cancelOrdersMapper.update(any(), any())).thenReturn(1);
 		when(cancelOrdersMapper.insert(any(CancelOrders.class)))
 				.thenAnswer(
 						inv -> {
@@ -180,6 +181,8 @@ class AdminNormalOrderFullCancelServicePresaleDepositPhaseTest {
 
 		assertThat(result.get("refund_status")).isEqualTo("WAIT_CHECK");
 		assertThat(result.get("progress")).isEqualTo(0);
+		assertThat(result.get("total_fee")).isEqualTo("5700");
+		assertThat(result.get("point")).isEqualTo(300);
 
 		assertThat(result.get("supplier_id")).isEqualTo(supplierId);
 		ArgumentCaptor<CancelOrders> cancelCaptor = ArgumentCaptor.forClass(CancelOrders.class);
@@ -202,6 +205,9 @@ class AdminNormalOrderFullCancelServicePresaleDepositPhaseTest {
 		ArgumentCaptor<Map<String, Object>> dispatchCaptor = ArgumentCaptor.forClass(Map.class);
 		verify(tradeRefundPublisher).publish(dispatchCaptor.capture());
 		assertThat(dispatchCaptor.getValue()).containsEntry("supplier_id", supplierId);
+		assertThat(dispatchCaptor.getValue()).containsEntry("total_fee", "5700");
+		assertThat(dispatchCaptor.getValue()).containsEntry("point", 300);
+		verify(cancelOrdersMapper).update(isNull(), any(LambdaUpdateWrapper.class));
 		verify(storeRestore, never()).restoreOnCancelSuccess(any(Long.class), any(Long.class), any(Long.class));
 		verify(presaleCancelRefund, never()).onNotPayCancel(any(), any());
 
@@ -264,6 +270,7 @@ class AdminNormalOrderFullCancelServicePresaleDepositPhaseTest {
 		when(normalOrdersRelDadaMapper.selectOne(any())).thenReturn(null);
 		when(tradeCancelSettingRedisService.getCancelSetting(1L)).thenReturn(Map.of("repeat_cancel", false));
 		when(cancelOrdersMapper.selectOne(any())).thenReturn(null);
+		when(cancelOrdersMapper.update(any(), any())).thenReturn(1);
 		when(cancelOrdersMapper.insert(any(CancelOrders.class)))
 				.thenAnswer(
 						inv -> {
@@ -324,6 +331,7 @@ class AdminNormalOrderFullCancelServicePresaleDepositPhaseTest {
 				svc.execute(1L, "shop", 0L, 0L, 100L, "13800000000", 301L, "不想要了", Map.of(), "shop");
 
 		assertThat(result.get("refund_status")).isEqualTo("WAIT_CHECK");
+		assertThat(result.get("total_fee")).isEqualTo("100");
 		assertThat(result.get("supplier_id")).isEqualTo(supplierId);
 		ArgumentCaptor<CancelOrders> cancelCaptor = ArgumentCaptor.forClass(CancelOrders.class);
 		verify(cancelOrdersMapper).insert(cancelCaptor.capture());
@@ -331,6 +339,7 @@ class AdminNormalOrderFullCancelServicePresaleDepositPhaseTest {
 		ArgumentCaptor<Map<String, Object>> dispatchCaptor = ArgumentCaptor.forClass(Map.class);
 		verify(tradeRefundPublisher).publish(dispatchCaptor.capture());
 		assertThat(dispatchCaptor.getValue()).containsEntry("supplier_id", supplierId).containsEntry("refund_bn", 987L);
+		verify(cancelOrdersMapper).update(isNull(), any(LambdaUpdateWrapper.class));
 		verify(statusUpdateService).applyStatusUpdate(1L, 301L, 0L, null, "WAIT_PROCESS");
 
 		ArgumentCaptor<Map<String, Object>> refundCaptor = ArgumentCaptor.forClass(Map.class);
