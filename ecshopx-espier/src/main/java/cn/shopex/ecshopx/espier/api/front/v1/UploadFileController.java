@@ -188,7 +188,7 @@ public class UploadFileController {
 					+ "校验（嵌入 400）：Content-Type 缺失/非 image/* → mineType错误 / 上传文件只支持image格式；>50MB → 上传文件大小超出限制。"
 					+ "写入失败（qiniu/cosv5 驱动 put 未实现或存储异常）→ 嵌入 422 上传失败。"
 					+ "成功 data 恒 2 键 driver/token（复用 admin EspierOssUploadSuccessEnvelope：local {domain,key} / oss 7 键 web post 凭证 / aws {domain,key,url}）。"
-					+ "对象键 [project/]image/{companyId}/{yyyy/MM/dd}/[group/]{md5(时间)}{filename|UUID}（local 恒 .png 后缀，其余取上传扩展名）。副作用：文件字节写入存储，无写库。",
+					+ "对象键 [project/]image/{companyId}/{yyyy/MM/dd}/[group/]{md5(时间)}{UUID}（filename 不入键；local 恒 .png 后缀，其余取上传扩展名）。副作用：文件字节写入存储，无写库。",
 			operationId = "h5app.wxapp.espier.image.upload",
 			requestBody =
 					@io.swagger.v3.oas.annotations.parameters.RequestBody(

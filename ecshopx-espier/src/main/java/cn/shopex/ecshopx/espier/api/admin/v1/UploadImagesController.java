@@ -274,7 +274,7 @@ public class UploadImagesController {
 							+ "**data 为 token 本体（不含 driver 键）**，键集随部署存储驱动五形态之一："
 							+ "local {domain,key}；oss {accessid,host,policy,signature,expire,callback-var,dir}（无 domain/key）；"
 							+ "aws {domain,key,url}；qiniu {domain,key,host,token,region}；cosv5 {domain,key,url}。"
-							+ "对象键 [projectName/]videos/{companyId}/{yyyy/MM/dd}/{md5(时间)}{filename|UUID}（不追加扩展名）。"
+							+ "对象键 [projectName/]videos/{companyId}/{yyyy/MM/dd}/{md5(时间)}{UUID}（不追加扩展名；filename 不入键）。"
 							+ "token 缺失/非对象 → 422「上传凭证生成失败」；未知驱动 → 422「请选择正确的存储系统！」；qiniu region 空白 → 422「videos配置文件错误」。"
 							+ "副作用：只读生成凭证（oss/aws/cosv5 凭证 1 小时有效）；无写库。"
 							+ "@Activated(espier.image.uploadToken.get，与 /upload_token 共用) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
@@ -416,12 +416,12 @@ public class UploadImagesController {
 							+ "本方法不抛 UnauthorizedException，故无包装 401001 形态。company_id 由 JWT 注入（缺失 → 422「未登录」/「无法获取公司ID」），非请求字段。"
 							+ "请求体 @FlexibleBody Map（操作级 requestBody 声明，参数 hidden）+ query/form 双通道（同名键 body 覆盖）："
 							+ "filetype 必填（file/image/videos 之一，缺失/空白 → 422「不支持的文件存储类型」，其它值 → 「不支持的文件存储类型{t}」）；"
-							+ "group 可选（null → \"\"）；filename 可选（空白 → 32 位无连字符 UUID）。均 trim 后空白视为 null。"
+							+ "group 可选（null → \"\"）；filename 可选（兼容入参，不写入对象键）。均 trim 后空白视为 null。"
 							+ "按部署存储驱动生成直传凭证，**五驱动均可成功**（本端点不写字节，与 /oss_upload 不同）；无 COS 文件名扩展名校验。"
 							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 2 键 driver/token；token 键集随驱动五形态之一："
 							+ "local {domain,key}；oss {accessid,host,policy,signature,expire,callback-var,dir}（无 domain/key）；"
 							+ "aws {domain,key,url}；qiniu {domain,key,host,token,region}；cosv5 {domain,key,url}。"
-							+ "对象键 [projectName/]{fileType}/{companyId}/{yyyy/MM/dd}/[group/]{md5(时间)}{filename|UUID}（不追加扩展名）。"
+							+ "对象键 [projectName/]{fileType}/{companyId}/{yyyy/MM/dd}/[group/]{md5(时间)}{UUID}（不追加扩展名；filename 不入键）。"
 							+ "未知存储驱动 → 422「请选择正确的存储系统！」；qiniu region 空白 → 422「{fileType}配置文件错误」。"
 							+ "副作用：无（只读生成凭证，oss/aws/cosv5 凭证 1 小时有效；无写库、无存储写入）。"
 							+ "@Activated(espier.oss.uploadToken.get) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
@@ -570,7 +570,7 @@ public class UploadImagesController {
 							+ "大小 >50MB → 400「上传文件大小超出限制」（i18n espier-messages）。"
 							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 2 键 driver/token；**成功仅 local/oss/aws 驱动**"
 							+ "（qiniu/cosv5 驱动 put 未实现 → 422「上传失败」）；token 形态：local {domain,key}；oss {accessid,host,policy,signature,expire,callback-var,dir}；aws {domain,key,url}。"
-							+ "对象键 [projectName/]{fileType}/{companyId}/{yyyy/MM/dd}/[group/]{md5(时间)}{filename|UUID}：local 恒追加 .png，其它驱动追加上传文件扩展名（小写，可能为空）。"
+							+ "对象键 [projectName/]{fileType}/{companyId}/{yyyy/MM/dd}/[group/]{md5(时间)}{UUID}（filename 不入键）：local 恒追加 .png，其它驱动追加上传文件扩展名（小写，可能为空）。"
 							+ "副作用：文件字节写入存储（local 磁盘 / OSS putObject / AWS S3 putObject）；无写库；未知存储驱动 → 422「请选择正确的存储系统！」。"
 							+ "@Activated(espier.oss.upload) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
 			operationId = "espier.oss.upload",

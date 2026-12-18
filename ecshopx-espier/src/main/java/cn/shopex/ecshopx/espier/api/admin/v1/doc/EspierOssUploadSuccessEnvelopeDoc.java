@@ -25,7 +25,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
  * **成功仅可能出现在 local/oss/aws 驱动**：qiniu/cosv5 驱动 put 未实现（抛 StorageException）→ 422「上传失败」，
  * 故 token 形态复用 {@link EspierImageUploadTokenSuccessEnvelopeDoc} 的 local/oss/aws 三形态：
  * local {domain,key}；oss {accessid,host,policy,signature,expire,callback-var,dir}（无 domain/key）；aws {domain,key,url}。
- * 对象键：[projectName/]{fileType}/{companyId}/{yyyy/MM/dd}/[group/]{md5(yyyyMMddHHmmss Asia/Shanghai)}{filename|UUID}，
+ * 对象键：[projectName/]{fileType}/{companyId}/{yyyy/MM/dd}/[group/]{md5(yyyyMMddHHmmss Asia/Shanghai)}{UUID}（filename 不入键），
  * local 恒追加 .png，其它驱动追加上传文件扩展名（originalFilename 或 Content-Type 子类型，小写，可能为空）。
  * 副作用：文件字节写入存储（local 磁盘 / OSS putObject / AWS S3 putObject）；无写库。
  * @Activated(routeAlias="espier.oss.upload")。

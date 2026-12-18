@@ -24,8 +24,8 @@ import io.swagger.v3.oas.annotations.media.Schema;
  * filetype/group/filename 均经 optionalTrimmedString（trim 后空白 → null）；
  * {@code FileStorageService.getUploadToken}：filetype null → ResourceException「不支持的文件存储类型」、
  * 不在 {file,image,videos} → 「不支持的文件存储类型{t}」（均 HTTP 200 + 嵌入 422）；
- * group null → ""；filename null → buildUploadKey 用 32 位无连字符 UUID。
- * 对象键 [projectName/]{fileType}/{companyId}/{yyyy/MM/dd}/[group/]{md5(时间)}{filename|UUID}（本端点不追加扩展名）。
+ * group null → ""；filename 兼容保留、不参与对象键。
+ * 对象键 [projectName/]{fileType}/{companyId}/{yyyy/MM/dd}/[group/]{md5(时间)}{UUID}（本端点不追加扩展名）。
  * 本端点无 COS 文件名扩展名校验（与 /upload_token 的 getPicUploadToken 不同）。
  * company_id 由 Operator JWT 注入（非请求字段）。双通道：同名 query/form 与 body 等价，body 覆盖。
  */
@@ -46,7 +46,7 @@ public class EspierOssUploadTokenBodyDoc {
 	public String group;
 
 	@Schema(
-			description = "自定义文件名（可选；trim 后空白 → 服务端用 32 位无连字符 UUID；参与对象键基名，本端点不追加扩展名）",
+			description = "自定义文件名（可选；兼容入参，不写入对象键；对象键基名固定为 32 位无连字符 UUID）",
 			example = "test.png")
 	public String filename;
 }

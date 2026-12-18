@@ -25,7 +25,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
  * token 键集随部署存储驱动五形态之一（复用 {@link EspierImageUploadTokenSuccessEnvelopeDoc} 的嵌套 schema）：
  * local {domain,key}；oss {accessid,host,policy,signature,expire,callback-var,dir}（无 domain/key）；
  * aws {domain,key,url}；qiniu {domain,key,host,token,region}；cosv5 {domain,key,url}。
- * 对象键前缀为 videos/（[projectName/]videos/{companyId}/{日期}/{md5(时间)}{filename|UUID}）。
+ * 对象键前缀为 videos/（[projectName/]videos/{companyId}/{日期}/{md5(时间)}{UUID}；filename 不入键）。
  * token 缺失/非对象 → 422「上传凭证生成失败」；未知驱动 → 422「请选择正确的存储系统！」；qiniu region 空白 → 422「videos配置文件错误」。
  * 副作用：只读生成凭证（oss/aws/cosv5 凭证 1 小时有效）；无写库。
  * @Activated(routeAlias="espier.image.uploadToken.get"，与 /upload_token 共用)。

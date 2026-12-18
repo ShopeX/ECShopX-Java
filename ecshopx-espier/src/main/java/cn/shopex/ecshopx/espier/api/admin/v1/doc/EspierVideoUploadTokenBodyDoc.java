@@ -23,7 +23,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
  * 证据：{@code UploadImagesController.getVideoUploadToken} merged(query/form + body，body 覆盖同名键) →
  * 仅读取 filename（String.valueOf trim 后空白 → null）；固定 videos 盘、group 恒 ""。
  * {@code FileStorageService.getUploadToken}：filename null → buildUploadKey 用 32 位无连字符 UUID；
- * 对象键 [projectName/]videos/{companyId}/{yyyy/MM/dd}/{md5(时间)}{filename|UUID}（不追加扩展名）。
+ * 对象键 [projectName/]videos/{companyId}/{yyyy/MM/dd}/{md5(时间)}{UUID}（不追加扩展名；filename 不入键）。
  * 本端点无 COS 文件名扩展名校验（与 /upload_token 的 getPicUploadToken 不同）。
  * company_id 由 Operator JWT 注入（非请求字段）。双通道：同名 query/form 与 body 等价，body 覆盖。
  */
@@ -33,7 +33,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
 public class EspierVideoUploadTokenBodyDoc {
 
 	@Schema(
-			description = "自定义文件名（可选；trim 后空白 → 服务端用 32 位无连字符 UUID；参与对象键基名，不追加扩展名；无扩展名校验）",
+			description = "自定义文件名（可选；兼容入参，不写入对象键；对象键基名固定为 32 位无连字符 UUID）",
 			example = "demo.mp4")
 	public String filename;
 }

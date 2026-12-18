@@ -160,7 +160,9 @@ class OssIntegrationTest {
 		assertNotNull(dir);
 		assertTrue(dir.contains("java-test/image/1/"));
 		assertTrue(dir.contains("/item/"));
-		assertTrue(dir.endsWith("photo.jpg"));
+		assertFalse(dir.contains("photo.jpg"));
+		String leaf = dir.substring(dir.lastIndexOf('/') + 1);
+		assertTrue(leaf.matches("[a-f0-9]{64}"), "leaf=" + leaf);
 		System.out.println("OSS upload token: " + token);
 	}
 

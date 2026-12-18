@@ -25,7 +25,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
  * local {domain,key}；oss {accessid,host,policy,signature,expire,callback-var,dir}（fillOssWebPostToken 先 clear，无 domain/key）；
  * aws {domain,key,url}；qiniu {domain,key,host,token,region}（region 空白 → 422「{fileType}配置文件错误」）；cosv5 {domain,key,url}。
  * token 形态复用 {@link EspierImageUploadTokenSuccessEnvelopeDoc} 的五个嵌套 schema。
- * 对象键 [projectName/]{fileType}/{companyId}/{yyyy/MM/dd}/[group/]{md5(时间)}{filename|UUID}（不追加扩展名）。
+ * 对象键 [projectName/]{fileType}/{companyId}/{yyyy/MM/dd}/[group/]{md5(时间)}{UUID}（不追加扩展名；filename 不入键）。
  * 副作用：只读生成凭证（oss/aws/cosv5 凭证 1 小时有效）；无写库、无存储写入。
  * @Activated(routeAlias="espier.oss.uploadToken.get")。
  */

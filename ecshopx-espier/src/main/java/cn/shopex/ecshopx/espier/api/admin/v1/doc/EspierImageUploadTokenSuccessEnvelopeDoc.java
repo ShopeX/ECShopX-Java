@@ -26,7 +26,7 @@ import java.util.List;
  * token 键集随部署存储驱动（{@code FileStorageService.getUploadToken}:93-134）：
  * local {domain,key}；oss {accessid,host,policy,signature,expire,callback-var,dir}（fillOssWebPostToken 先 clear，无 domain/key）；
  * aws {domain,key,url}；qiniu {domain,key,host,token,region}；cosv5 {domain,key,url}。
- * key 由 buildUploadKey（:341-360）生成：[projectName/]image/{companyId}/{日期}/[group/]{md5(时间)}{filename|UUID}。
+ * key 由 buildUploadKey 生成：[projectName/]image/{companyId}/{日期}/[group/]{md5(时间)}{UUID}（filename 不入键）。
  * 副作用：只读生成凭证（oss/aws/cosv5 凭证 1 小时有效）；无写库。
  * @Activated(routeAlias="espier.image.uploadToken.get")。
  */
@@ -57,7 +57,7 @@ public class EspierImageUploadTokenSuccessEnvelopeDoc {
 		@Schema(description = "存储访问域名（local 盘 URL 基址）", example = "http://localhost:18080/storage/")
 		public String domain;
 
-		@Schema(description = "上传对象键（[projectName/]image/{companyId}/{日期}/{md5(时间)}{filename|UUID}）",
+		@Schema(description = "上传对象键（[projectName/]image/{companyId}/{日期}/{md5(时间)}{UUID}）",
 				example = "image/1/2026/12/01/abc123test.png")
 		public String key;
 	}

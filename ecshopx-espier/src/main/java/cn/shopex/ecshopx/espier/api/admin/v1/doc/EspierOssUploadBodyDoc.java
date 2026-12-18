@@ -27,8 +27,8 @@ import io.swagger.v3.oas.annotations.media.Schema;
  * {@code assertUploadMultipart}：filetype=file 恒拒绝（422「请上传正确格式或标准大小文件」）；
  * Content-Type 缺失/非法 → 400「mineType错误」；image 盘主类型须 image/*、videos 盘须 video/*（否则 400「上传文件只支持image/video格式」）；
  * 大小上限 50MB（EspierUploadMessages.MAX_UPLOAD_BYTES，超出 → 400「上传文件大小超出限制」）。
- * group/filename 可选（optionalTrimmedString）：参与对象键 [projectName/]{fileType}/{companyId}/{yyyy/MM/dd}/[group/]{md5(时间)}{filename|UUID}；
- * filename 空白 → 32 位 UUID；非 local 驱动扩展名取上传文件 originalFilename 或 Content-Type 子类型（local 恒 .png）。
+ * group 可选（参与对象键路径段）；filename 可选（兼容入参，不写入对象键）；对象键 [projectName/]{fileType}/{companyId}/{yyyy/MM/dd}/[group/]{md5(时间)}{UUID}；
+ * 非 local 驱动扩展名取上传文件 originalFilename 或 Content-Type 子类型（local 恒 .png）。
  * company_id 由 Operator JWT 注入（非请求字段）。
  */
 @Schema(
@@ -56,7 +56,7 @@ public class EspierOssUploadBodyDoc {
 	public String group;
 
 	@Schema(
-			description = "自定义文件名（可选；trim 后空白 → 服务端用 32 位无连字符 UUID；参与对象键基名，"
+			description = "自定义文件名（可选；兼容入参，不写入对象键；对象键基名固定 UUID；"
 					+ "实际扩展名另取上传文件 originalFilename 或 Content-Type 子类型，local 驱动恒 .png）",
 			example = "test.png")
 	public String filename;

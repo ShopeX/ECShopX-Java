@@ -53,8 +53,9 @@ class FileStorageServiceTest {
 			assertNotNull(token.get("key"));
 			String key = (String) token.get("key");
 			assertTrue(key.startsWith("test-project/image/1/"), "key 应以 project/image/companyId/ 开头");
-			assertTrue(key.contains("item"), "key 应包含 group");
-			assertTrue(key.contains("test.png"), "key 应包含文件名");
+			assertTrue(key.contains("/item/"), "key 应包含 group");
+			assertFalse(key.contains("test.png"), "对象键不得包含用户文件名");
+			assertStorageKeyLeafIsDigestPlusUuid(key);
 		}
 
 		@Test
@@ -135,17 +136,19 @@ class FileStorageServiceTest {
 			Map<String, Object> token = (Map<String, Object>) result.get("token");
 			String key = (String) token.get("key");
 			assertTrue(key.startsWith("test-project/image/1/"), "trim 后应按 image 盘解析");
-			assertTrue(key.contains("item"));
-			assertTrue(key.contains("test.png"));
+			assertTrue(key.contains("/item/"));
+			assertFalse(key.contains("test.png"));
+			assertStorageKeyLeafIsDigestPlusUuid(key);
 		}
 
 		@Test
-		@DisplayName("buildUploadKey 格式正确")
+		@DisplayName("buildUploadKey 格式正确且忽略用户文件名")
 		void testBuildUploadKey() {
 			String key = service.buildUploadKey("image", 1L, "item", "photo.jpg");
 			assertTrue(key.startsWith("test-project/image/1/"));
 			assertTrue(key.contains("/item/"));
-			assertTrue(key.endsWith("photo.jpg"));
+			assertFalse(key.contains("photo.jpg"));
+			assertStorageKeyLeafIsDigestPlusUuid(key);
 		}
 
 		@Test
@@ -153,8 +156,9 @@ class FileStorageServiceTest {
 		void testBuildUploadKeyNoGroup() {
 			String key = service.buildUploadKey("file", 2L, null, "data.xlsx");
 			assertTrue(key.startsWith("test-project/file/2/"));
-			assertTrue(key.endsWith("data.xlsx"));
+			assertFalse(key.contains("data.xlsx"));
 			assertFalse(key.contains("//"));
+			assertStorageKeyLeafIsDigestPlusUuid(key);
 		}
 
 		@Test
@@ -172,13 +176,26 @@ class FileStorageServiceTest {
 		}
 
 		@Test
-		@DisplayName("buildUploadKey 拒绝非法 filename")
-		void testBuildUploadKeyRejectsUnsafeFilename() {
-			assertThrows(
-					BadRequestException.class,
-					() -> service.buildUploadKey("image", 1L, "item", "a/../../x.jpg"));
-			assertThrows(
-					BadRequestException.class, () -> service.buildUploadKey("image", 1L, "item", "/tmp/x"));
+		@DisplayName("buildUploadKey 接受任意 filename（不进入对象键）")
+		void testBuildUploadKeyIgnoresUnsafeOrUnicodeFilename() {
+			String chinese = service.buildUploadKey("image", 1L, "item", "undefined.会员中心icon.jpg");
+			assertFalse(chinese.contains("会员中心"));
+			assertFalse(chinese.contains("undefined"));
+			assertStorageKeyLeafIsDigestPlusUuid(chinese);
+
+			String traversal = service.buildUploadKey("image", 1L, "item", "a/../../x.jpg");
+			assertFalse(traversal.contains(".."));
+			assertStorageKeyLeafIsDigestPlusUuid(traversal);
+
+			String absolute = service.buildUploadKey("image", 1L, "item", "/tmp/x");
+			assertFalse(absolute.contains("/tmp/"));
+			assertStorageKeyLeafIsDigestPlusUuid(absolute);
+		}
+
+		/** 末段为 md5(32) + UUID 无连字符(32)。 */
+		private static void assertStorageKeyLeafIsDigestPlusUuid(String key) {
+			String leaf = key.substring(key.lastIndexOf('/') + 1);
+			assertTrue(leaf.matches("[a-f0-9]{64}"), "leaf=" + leaf);
 		}
 
 		@Test

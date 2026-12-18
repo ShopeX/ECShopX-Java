@@ -175,7 +175,7 @@ public class FileStorageService {
 
 	/**
 	 * 管理端图片或视频的 multipart 直传：使用 Espier 专用的 multipart 校验与错误语义。
-	 * 对象键基名由原始文件名与请求 {@code Content-Type} 子类型推导；不在基底后再次追加解析出的扩展名段。
+	 * 对象键基名固定为 UUID（不使用原始文件名）；不在基底后再次追加解析出的扩展名段。
 	 *
 	 * @return 包含 driver 与 token（含 domain、key 及驱动特定字段）的 Map
 	 */
@@ -183,8 +183,7 @@ public class FileStorageService {
 		fileType = requireSupportedFileType(fileType);
 		assertEspierUploadeImageMultipart(fileType, file, EspierUploadeImageViolationKind.THROW_RESOURCE);
 		StorageDriver driver = storageFactory.disk(fileType);
-		String basenameForKey = safeBasenameOrNull(espierUploadeBasenameForStorageKey(file));
-		String baseKey = buildUploadKey(fileType, companyId, group, basenameForKey);
+		String baseKey = buildUploadKey(fileType, companyId, group, null);
 		String key = baseKey;
 		try {
 			byte[] bytes = readAndSanitizeUploadBytes(fileType, file, false);
@@ -219,8 +218,7 @@ public class FileStorageService {
 		}
 		assertEspierUploadeImageMultipart(t, file, EspierUploadeImageViolationKind.THROW_BAD_REQUEST);
 		StorageDriver driver = storageFactory.disk(t);
-		String basenameForKey = safeBasenameOrNull(espierUploadeBasenameForStorageKey(file));
-		String key = buildUploadKey(t, companyId, group, basenameForKey);
+		String key = buildUploadKey(t, companyId, group, null);
 		try {
 			byte[] bytes = readAndSanitizeUploadBytes(t, file, true);
 			driver.put(key, bytes);
@@ -337,14 +335,14 @@ public class FileStorageService {
 
 	/**
 	 * 构建上传文件在存储中的对象键（四参基底，不含实际上传文件的扩展名后缀）。
-	 * 路径形如 {@code {projectName}/{fileType}/{companyId}/{yyyy/MM/dd}[/{group}]/{digestHex}{filename}}，
+	 * 路径形如 {@code {projectName}/{fileType}/{companyId}/{yyyy/MM/dd}[/{group}]/{digestHex}{uuid}}，
 	 * 其中 {@code digestHex} 为当前 wall-clock 在 {@link #ASIA_SHANGHAI} 下按 {@link #UPLOAD_YMDHIS_FORMATTER}
-	 * 格式化成 {@code yyyyMMddHHmmss} 的字符串经 UTF-8 编码后做 MD5 的 32 位小写十六进制，与 {@code filename} 直接拼接；
-	 * {@code projectName} 为空时省略该段及前导斜杠；{@code filename} 为空时用 32 位小写十六进制 UUID（无连字符）。
+	 * 格式化成 {@code yyyyMMddHHmmss} 的字符串经 UTF-8 编码后做 MD5 的 32 位小写十六进制，再拼 32 位无连字符 UUID；
+	 * {@code projectName} 为空时省略该段及前导斜杠。
+	 * 入参 {@code filename} 不参与对象键（防路径穿越；展示名由业务侧 image_name 等字段保存）。
 	 * {@link #upload(String, long, String, String, MultipartFile)}：{@code local} 下在基底后固定追加 {@code .png}，
 	 * 其它驱动在基底后追加 {@code .}{@link #extFromUploadedFile(MultipartFile)}（可能为空）。
-	 * {@link #uploadeImage} 将 {@link #espierUploadeBasenameForStorageKey(MultipartFile)} 的结果作为本方法的 {@code filename}，
-	 * 不在此再次追加扩展名。
+	 * {@link #uploadeImage} 不在此再次追加扩展名。
 	 */
 	String buildUploadKey(String fileType, long companyId, String group, String filename) {
 		String safeGroup = sanitizeGroup(group);
@@ -381,33 +379,15 @@ public class FileStorageService {
 	}
 
 	/**
-	 * ECX-11666：清洗 filename；空白 → UUID；含路径分隔符或非法字符 → 400。
+	 * 对象键文件名段：固定 32 位无连字符 UUID，忽略用户传入的 {@code filename}（防路径穿越 / 非 ASCII 键污染）。
 	 */
+	@SuppressWarnings("unused")
 	static String sanitizeFilename(String filename) {
-		if (!StringUtils.hasText(filename)) {
-			return UUID.randomUUID().toString().replace("-", "");
-		}
-		String decoded = decodeOnce(filename.trim()).replace('\\', '/');
-		if (decoded.contains("/") || !isSafeStorageName(decoded)) {
-			throw new BadRequestException("非法的上传文件名");
-		}
-		return decoded;
+		return UUID.randomUUID().toString().replace("-", "");
 	}
 
 	private static boolean isSafeStorageName(String value) {
 		return SAFE_STORAGE_NAME.matcher(value).matches() && !".".equals(value) && !"..".equals(value);
-	}
-
-	/** uploadeImage 等场景：不安全 basename 回退为 null（随后 UUID）。 */
-	static String safeBasenameOrNull(String basename) {
-		if (!StringUtils.hasText(basename)) {
-			return null;
-		}
-		try {
-			return sanitizeFilename(basename);
-		} catch (BadRequestException e) {
-			return null;
-		}
 	}
 
 	private static String decodeOnce(String raw) {
@@ -416,47 +396,6 @@ public class FileStorageService {
 		} catch (IllegalArgumentException e) {
 			throw new BadRequestException("非法的上传路径参数");
 		}
-	}
-
-	/**
-	 * 返回 {@code Content-Type} 头中的子类型段（去除参数后按 {@code /} 分割的后段，已 trim，不转小写），
-	 * 例如 {@code image/png} 对应 {@code png}。头缺失或格式不当时返回空字符串。
-	 */
-	private static String mimeSubtypeFromContentType(MultipartFile file) {
-		if (file == null) {
-			return "";
-		}
-		String ct = file.getContentType();
-		if (ct == null || ct.isBlank()) {
-			return "";
-		}
-		String mainPart = ct.split(";", 2)[0].trim();
-		int slash = mainPart.indexOf('/');
-		if (slash <= 0 || slash == mainPart.length() - 1) {
-			return "";
-		}
-		return mainPart.substring(slash + 1).trim();
-	}
-
-	/**
-	 * 为 {@link #uploadeImage} 生成传入 {@link #buildUploadKey} 的文件名段：以客户端原始文件名为基础，
-	 * 若存在 {@code Content-Type} 子类型且文件名未以 {@code .子类型} 结尾，则在末尾追加该后缀一次。
-	 */
-	private static String espierUploadeBasenameForStorageKey(MultipartFile file) {
-		String clientName = StringUtils.hasText(file.getOriginalFilename()) ? file.getOriginalFilename().trim() : "";
-		String ext = mimeSubtypeFromContentType(file);
-		if (!StringUtils.hasText(ext)) {
-			return StringUtils.hasText(clientName) ? clientName : null;
-		}
-		String suffix = "." + ext;
-		if (!StringUtils.hasText(clientName)) {
-			return null;
-		}
-		if (clientName.length() < suffix.length()
-				|| !clientName.regionMatches(clientName.length() - suffix.length(), suffix, 0, suffix.length())) {
-			return clientName + suffix;
-		}
-		return clientName;
 	}
 
 	/**

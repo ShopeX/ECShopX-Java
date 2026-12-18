@@ -23,7 +23,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
  * 证据：{@code UploadImagesController.getPicUploadToken}（:87-112）merged(query+body，body 覆盖) 仅读 filename
  * （trim 后空白 → null）；{@code FileStorageService.getPicUploadToken}（:83-86）固定 image 盘 +
  * {@code assertCosNonBlankFilenameHasExtensionIfNeeded}（:66-78，cosv5 驱动下非空白文件名必须含有效扩展名，否则 422「文件名必须包含有效的扩展名」）；
- * {@code buildUploadKey}（:341-360）filename 缺省用 32 位 UUID。
+ * {@code buildUploadKey} 对象键基名固定 32 位 UUID（filename 不入键）。
  * company_id 由 Operator JWT 注入（缺失 → 422「未登录」/「无法获取公司ID」，非请求字段）。
  * 双通道：同名 query 与 body 等价，body 覆盖。
  */
@@ -33,7 +33,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
 public class EspierImageUploadTokenBodyDoc {
 
 	@Schema(
-			description = "原始文件名（可选；trim 后空白视为未提供 → 服务端用 32 位 UUID；cosv5 驱动下非空白时必须含有效扩展名，否则 422「文件名必须包含有效的扩展名」）",
+			description = "原始文件名（可选；兼容入参，不写入对象键；cosv5 驱动下非空白时必须含有效扩展名，否则 422「文件名必须包含有效的扩展名」）",
 			example = "test.png")
 	public String filename;
 }
