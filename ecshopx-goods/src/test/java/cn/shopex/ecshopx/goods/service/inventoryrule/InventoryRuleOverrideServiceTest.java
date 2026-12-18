@@ -1,6 +1,7 @@
 package cn.shopex.ecshopx.goods.service.inventoryrule;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -28,6 +29,7 @@ import cn.shopex.ecshopx.goods.mapper.inventoryrule.InventoryRuleOverrideDistrib
 import cn.shopex.ecshopx.goods.mapper.inventoryrule.InventoryRuleOverrideGoodsMapper;
 import cn.shopex.ecshopx.goods.mapper.inventoryrule.InventoryRuleOverrideMapper;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import java.util.HashMap;
@@ -175,6 +177,34 @@ class InventoryRuleOverrideServiceTest {
 
 		assertEquals("custom", out.get("rule_source"));
 		assertEquals(5L, out.get("rule_id"));
+	}
+
+	@Test
+	@DisplayName("不同门店各配全部商品规则：按请求门店选规则，不误用全局库存")
+	void effective_allItemsRules_selectsRuleForRequestedDistributor() {
+		InventoryRuleOverride otherStore = rule(5L, 1L, true);
+		InventoryRuleOverride requestedStore = rule(8L, 1L, true);
+		requestedStore.setOnlineWarehouseEnabled(false);
+		requestedStore.setOnlinePriority(null);
+		InventoryRuleGlobal global = new InventoryRuleGlobal();
+		global.setOnlineStoreEnabled(false);
+		global.setOnlineWarehouseEnabled(true);
+		when(inventoryRuleGlobalMapper.selectOne(any())).thenReturn(global);
+		when(overrideDistributorMapper.selectCount(any())).thenReturn(0L);
+		when(overrideDistributorMapper.selectList(any())).thenReturn(List.of(distRel(8L, 22L)));
+		when(overrideMapper.selectOne(any())).thenAnswer(invocation -> {
+			LambdaQueryWrapper<InventoryRuleOverride> query = invocation.getArgument(0);
+			// 模拟按公司查询得到其它门店的第一条规则；只有先限制规则 ID 才会命中本店。
+			String sql = query.getSqlSegment();
+			return sql.contains("id IN (") && query.getParamNameValuePairs().containsValue(8L)
+					? requestedStore : otherStore;
+		});
+
+		EffectiveSource source = service.getEffectiveSourceBatch(100L, 22L, List.of(1001L)).get(1001L);
+
+		assertEquals(EffectiveSource.SOURCE_CUSTOM, source.source());
+		assertTrue(source.storeEnabled());
+		assertFalse(source.warehouseEnabled());
 	}
 
 	@Test

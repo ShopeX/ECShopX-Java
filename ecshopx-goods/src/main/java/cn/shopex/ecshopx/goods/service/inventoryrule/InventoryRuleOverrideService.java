@@ -271,16 +271,21 @@ public class InventoryRuleOverrideService {
 				}
 			}
 		}
-		InventoryRuleOverride allItems =
-				overrideMapper.selectOne(
-						new LambdaQueryWrapper<InventoryRuleOverride>()
-								.eq(InventoryRuleOverride::getCompanyId, companyId)
-								.eq(InventoryRuleOverride::getIsAllItems, true)
-								.last("LIMIT 1"));
-		if (allItems != null && distributorInRule(companyId, allItems.getId(), distributorId)) {
-			return allItems;
+		// 不同门店可以各配一条「全部商品」规则，必须先限定门店再取规则头。
+		List<Long> storeRuleIds = relIds(overrideDistributorMapper.selectList(
+				new LambdaQueryWrapper<InventoryRuleOverrideDistributor>()
+						.select(InventoryRuleOverrideDistributor::getRuleId)
+						.eq(InventoryRuleOverrideDistributor::getCompanyId, companyId)
+						.eq(InventoryRuleOverrideDistributor::getDistributorId, distributorId)),
+				InventoryRuleOverrideDistributor::getRuleId);
+		if (storeRuleIds.isEmpty()) {
+			return null;
 		}
-		return null;
+		return overrideMapper.selectOne(new LambdaQueryWrapper<InventoryRuleOverride>()
+				.eq(InventoryRuleOverride::getCompanyId, companyId)
+				.eq(InventoryRuleOverride::getIsAllItems, true)
+				.in(InventoryRuleOverride::getId, storeRuleIds)
+				.last("LIMIT 1"));
 	}
 
 	/** 覆盖规则分页列表（admin 管理用），附商品数/门店数。 */
