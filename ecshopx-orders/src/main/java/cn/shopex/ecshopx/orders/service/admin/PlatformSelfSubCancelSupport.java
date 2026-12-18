@@ -280,6 +280,9 @@ public class PlatformSelfSubCancelSupport {
 								.eq(CancelOrders::getSupplierId, 0L)
 								.orderByDesc(CancelOrders::getCreateTime)
 								.last("LIMIT 1"));
+		if (Boolean.TRUE.equals(main.getIsPresale())) {
+			return isPresaleMatrixOrderCancelClosed(companyId, orderId, cancelRow, refund);
+		}
 		int mainTotal = parseMoneyInt(main.getTotalFee());
 		// 纯积分/零元单：按积分判定整单取消，避免 reconcile 误回滚为 PAYED
 		if (mainTotal <= 0) {
@@ -298,6 +301,41 @@ public class PlatformSelfSubCancelSupport {
 		int mainFreight = main.getFreightFee() == null ? 0 : main.getFreightFee();
 		int expectedRefundFee = Math.max(0, mainTotal - mainFreight);
 		return refund.getRefundFee() != null && refund.getRefundFee() >= expectedRefundFee;
+	}
+
+	/**
+	 * 预售关单：取消单金额为矩阵实退（ECX-11758），与主单 {@code total_fee} 不可比；
+	 * 已审过取消且售前退款累计覆盖取消单现金/积分即视为整单取消。
+	 */
+	private boolean isPresaleMatrixOrderCancelClosed(
+			long companyId, long orderId, CancelOrders cancelRow, AftersalesRefund refund) {
+		if (cancelRow == null || refund == null) {
+			return false;
+		}
+		Integer progress = cancelRow.getProgress();
+		if (progress == null || progress < 2) {
+			return false;
+		}
+		if (refund.getAftersalesBn() != null) {
+			return false;
+		}
+		int cancelCash = cancelRow.getTotalFee() == null ? 0 : parseMoneyInt(cancelRow.getTotalFee());
+		int cancelPoint = cancelRow.getPoint() == null ? 0 : cancelRow.getPoint();
+		if (cancelCash <= 0 && cancelPoint <= 0) {
+			return true;
+		}
+		List<AftersalesRefund> approved =
+				aftersalesRefundService.listApprovedCancelRefundsForSupplier(companyId, orderId, 0L);
+		int sumCash = 0;
+		int sumPoint = 0;
+		for (AftersalesRefund row : approved) {
+			if (row == null || row.getAftersalesBn() != null) {
+				continue;
+			}
+			sumCash += row.getRefundFee() == null ? 0 : row.getRefundFee();
+			sumPoint += row.getRefundPoint() == null ? 0 : row.getRefundPoint();
+		}
+		return sumCash >= cancelCash && sumPoint >= cancelPoint;
 	}
 
 	public void markPlatformSelfItemsCancelled(long companyId, long orderId) {

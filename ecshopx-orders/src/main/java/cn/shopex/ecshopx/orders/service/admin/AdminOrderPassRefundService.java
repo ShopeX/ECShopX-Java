@@ -489,6 +489,9 @@ public class AdminOrderPassRefundService {
 									.last("LIMIT 1"));
 			if (orderForDiscount != null) {
 				normalOrderCancelDiscountRestoreService.restoreOnCancelSuccess(orderForDiscount);
+				if (supplierScope <= 0L && Boolean.TRUE.equals(orderForDiscount.getIsPresale())) {
+					platformSelfSubCancelSupport.markPlatformSelfItemsCancelled(companyId, orderId);
+				}
 			}
 		}
 		if (supplierScope > 0L) {
