@@ -263,7 +263,9 @@ public class AdminOrderPassRefundService {
 		od.put("user_id", norm.getUserId());
 		od.put("point_use", norm.getPointUse() == null ? 0 : norm.getPointUse());
 		od.put("pay_type", norm.getPayType());
-		pointMemberCancelOrderReturnPointsService.cancelOrderReturnBackPoints(od);
+		if (!shouldSkipCancelOrderReturnPointsForPresaleRefund(norm, refund)) {
+			pointMemberCancelOrderReturnPointsService.cancelOrderReturnBackPoints(od);
+		}
 
 		String receiptType = safe(norm.getReceiptType());
 		if ("dada".equalsIgnoreCase(receiptType)) {
@@ -775,6 +777,19 @@ public class AdminOrderPassRefundService {
 			return;
 		}
 		normalOrderCancelDiscountRestoreService.restoreOnCancelSuccess(orderForDiscount);
+	}
+
+	/** 预售售前退款单已带 {@code refund_point} 时，由 {@code doRefund} 退积分，避免与关单返还双退。 */
+	private static boolean shouldSkipCancelOrderReturnPointsForPresaleRefund(
+			NormalOrders norm, AftersalesRefund refund) {
+		if (norm == null || !Boolean.TRUE.equals(norm.getIsPresale()) || refund == null) {
+			return false;
+		}
+		if (refund.getAftersalesBn() != null) {
+			return false;
+		}
+		Integer rp = refund.getRefundPoint();
+		return rp != null && rp > 0;
 	}
 
 	private static String safe(String s) {

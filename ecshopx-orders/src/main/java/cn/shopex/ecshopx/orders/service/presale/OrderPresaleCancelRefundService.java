@@ -91,7 +91,7 @@ public class OrderPresaleCancelRefundService {
 				return new Outcome(true, true, null, false);
 			}
 			maybeCloseTailNode(order, decision, now);
-			return outcomeForDecision(decision);
+			return outcomeForDecision(order, decision);
 		}
 		boolean shopadminDone = "DONE".equalsIgnoreCase(orderStatus)
 				&& "shopadmin".equalsIgnoreCase(safe(order.getOrderClass()));
@@ -107,12 +107,12 @@ public class OrderPresaleCancelRefundService {
 			return new Outcome(true, false, null, false);
 		}
 		maybeCloseTailNode(order, decision, now);
-		return outcomeForDecision(decision);
+		return outcomeForDecision(order, decision);
 	}
 
 	/** closeOnly（无可退现金/积分）不建 READY，避免 0 元定金退款单。 */
-	private static Outcome outcomeForDecision(Decision decision) {
-		boolean hasRefund = cashOf(decision) > 0 || pointOf(decision) > 0;
+	private static Outcome outcomeForDecision(NormalOrders order, Decision decision) {
+		boolean hasRefund = cashOf(decision) > 0 || refundPointsForCancel(order, decision) > 0;
 		return new Outcome(true, true, decision, hasRefund);
 	}
 
@@ -125,13 +125,48 @@ public class OrderPresaleCancelRefundService {
 				+ (decision.refundTail() ? decision.tailCash() : 0);
 	}
 
-	/** 矩阵积分合计（供 FullCancel 建 READY 退款）。 */
+	/**
+	 * 矩阵节点积分数合计（历史/对账）；售前退款应退个数见 {@link #refundPointsForCancel}。
+	 */
 	public static int pointOf(Decision decision) {
 		if (decision == null) {
 			return 0;
 		}
 		return (decision.refundDeposit() ? decision.depositPointFee() : 0)
 				+ (decision.refundTail() ? decision.tailPointFee() : 0);
+	}
+
+	/**
+	 * 售前取消应退积分数（ECX-11760）：创单已扣主单 {@code point_use}，退积分挂在定金/全款退款单，
+	 * 尾款退款单积分为 0。
+	 */
+	public static int refundPointsForCancel(NormalOrders order, Decision decision) {
+		if (order == null || decision == null) {
+			return 0;
+		}
+		int main = mainOrderPointUse(order);
+		if (main <= 0) {
+			return 0;
+		}
+		if (decision.refundDeposit()) {
+			return main;
+		}
+		if (decision.refundTail() && "full".equals(presaleType(order))) {
+			return main;
+		}
+		return 0;
+	}
+
+	static int mainOrderPointUse(NormalOrders order) {
+		if (order == null) {
+			return 0;
+		}
+		Integer use = order.getPointUse();
+		if (use != null && use > 0) {
+			return use;
+		}
+		Integer point = order.getPoint();
+		return point == null ? 0 : Math.max(0, point);
 	}
 
 	/**
@@ -150,12 +185,15 @@ public class OrderPresaleCancelRefundService {
 							order,
 							"deposit",
 							decision.depositCash(),
-							decision.depositPointFee()));
+							refundPointsForCancel(order, decision)));
 		}
 		if (decision.refundTail()) {
 			String nodeType = fullType ? "full" : "tail";
-			slices.add(
-					requireSlice(order, nodeType, decision.tailCash(), decision.tailPointFee()));
+			int tailPoint =
+					fullType
+							? refundPointsForCancel(order, decision)
+							: 0;
+			slices.add(requireSlice(order, nodeType, decision.tailCash(), tailPoint));
 		}
 		return slices;
 	}

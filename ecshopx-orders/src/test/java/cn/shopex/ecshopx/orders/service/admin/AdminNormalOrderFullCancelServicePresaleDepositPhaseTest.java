@@ -108,6 +108,7 @@ class AdminNormalOrderFullCancelServicePresaleDepositPhaseTest {
 		order.setSupplierId(0);
 		order.setTotalFee("20000");
 		order.setPoint(0);
+		order.setPointUse(3);
 		order.setPayType("wxpay");
 		order.setFreightFee(0);
 		order.setFreightType("normal");
@@ -136,7 +137,7 @@ class AdminNormalOrderFullCancelServicePresaleDepositPhaseTest {
 				.thenReturn(
 						List.of(
 								new OrderPresaleCancelRefundService.NodeReadyRefundSlice(
-										"deposit", 5700, 300, "tid-deposit")));
+										"deposit", 5700, 3, "tid-deposit")));
 
 		Map<String, Object> trade = new LinkedHashMap<>();
 		trade.put("trade_id", "tid-deposit");
@@ -182,7 +183,7 @@ class AdminNormalOrderFullCancelServicePresaleDepositPhaseTest {
 		assertThat(result.get("refund_status")).isEqualTo("WAIT_CHECK");
 		assertThat(result.get("progress")).isEqualTo(0);
 		assertThat(result.get("total_fee")).isEqualTo("5700");
-		assertThat(result.get("point")).isEqualTo(300);
+		assertThat(result.get("point")).isEqualTo(3);
 
 		assertThat(result.get("supplier_id")).isEqualTo(supplierId);
 		ArgumentCaptor<CancelOrders> cancelCaptor = ArgumentCaptor.forClass(CancelOrders.class);
@@ -206,7 +207,7 @@ class AdminNormalOrderFullCancelServicePresaleDepositPhaseTest {
 		verify(tradeRefundPublisher).publish(dispatchCaptor.capture());
 		assertThat(dispatchCaptor.getValue()).containsEntry("supplier_id", supplierId);
 		assertThat(dispatchCaptor.getValue()).containsEntry("total_fee", "5700");
-		assertThat(dispatchCaptor.getValue()).containsEntry("point", 300);
+		assertThat(dispatchCaptor.getValue()).containsEntry("point", 3);
 		verify(cancelOrdersMapper).update(isNull(), any(LambdaUpdateWrapper.class));
 		verify(storeRestore, never()).restoreOnCancelSuccess(any(Long.class), any(Long.class), any(Long.class));
 		verify(presaleCancelRefund, never()).onNotPayCancel(any(), any());
@@ -215,7 +216,7 @@ class AdminNormalOrderFullCancelServicePresaleDepositPhaseTest {
 		verify(aftersalesRefundService).createRefund(refundCaptor.capture());
 		assertThat(refundCaptor.getValue().get("supplier_id")).isEqualTo(supplierId);
 		assertThat(refundCaptor.getValue().get("refund_fee")).isEqualTo(5700);
-		assertThat(refundCaptor.getValue().get("refund_point")).isEqualTo(300);
+		assertThat(refundCaptor.getValue().get("refund_point")).isEqualTo(3);
 		assertThat(refundCaptor.getValue().get("refund_status")).isEqualTo("READY");
 	}
 

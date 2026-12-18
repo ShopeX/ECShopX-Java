@@ -188,6 +188,44 @@ class OrderPresaleCancelRefundServiceTest {
 	}
 
 	@Test
+	void buildReadyRefundSlices_depositPhaseUsesMainOrderPointUse() {
+		OrderPresalePaymentNode deposit = node("deposit", "PAYED", 6000, 300);
+		deposit.setTradeId("tid-d");
+		when(nodeMapper.selectOne(any())).thenReturn(deposit);
+
+		NormalOrders order = presaleOrder("ADVANCE_PAY", "NOTPAY");
+		order.setPointUse(3);
+		OrderPresaleRefundPolicy.Decision decision =
+				new OrderPresaleRefundPolicy.Decision(true, 5700, 1, false, 0, 0, false, true);
+		List<OrderPresaleCancelRefundService.NodeReadyRefundSlice> slices =
+				service.buildReadyRefundSlices(order, decision);
+
+		assertThat(slices).hasSize(1);
+		assertThat(slices.get(0).refundFee()).isEqualTo(5700);
+		assertThat(slices.get(0).refundPoint()).isEqualTo(3);
+	}
+
+	@Test
+	void buildReadyRefundSlices_bothPaid_depositHoldsMainPointsTailZero() {
+		OrderPresalePaymentNode deposit = node("deposit", "PAYED", 6000, 0);
+		deposit.setTradeId("tid-d");
+		OrderPresalePaymentNode tail = node("tail", "PAYED", 14000, 0);
+		tail.setTradeId("tid-t");
+		when(nodeMapper.selectOne(any())).thenReturn(deposit, tail);
+
+		NormalOrders order = presaleOrder("PAYED", "PAYED");
+		order.setPointUse(3);
+		OrderPresaleRefundPolicy.Decision decision =
+				new OrderPresaleRefundPolicy.Decision(true, 6000, 0, true, 14000, 0, false, true);
+		List<OrderPresaleCancelRefundService.NodeReadyRefundSlice> slices =
+				service.buildReadyRefundSlices(order, decision);
+
+		assertThat(slices).hasSize(2);
+		assertThat(slices.get(0).refundPoint()).isEqualTo(3);
+		assertThat(slices.get(1).refundPoint()).isZero();
+	}
+
+	@Test
 	void buildReadyRefundSlices_cashWithoutTradeIdThrows() {
 		OrderPresalePaymentNode deposit = node("deposit", "PAYED", 6000, 0);
 		deposit.setTradeId(null);

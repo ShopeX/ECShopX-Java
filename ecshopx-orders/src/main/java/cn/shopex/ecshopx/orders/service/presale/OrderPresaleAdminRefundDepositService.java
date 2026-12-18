@@ -60,8 +60,7 @@ public class OrderPresaleAdminRefundDepositService {
 			throw new ResourceException("当前订单不可退定金");
 		}
 		int cash = cashOf(deposit);
-		// ECX-11760：应退积分数用 point_use，point_fee 仅参与现金口径
-		int point = deposit.getPointUse() == null ? 0 : Math.max(0, deposit.getPointUse());
+		int point = OrderPresaleCancelRefundService.mainOrderPointUse(order);
 		if (cash <= 0 && point <= 0) {
 			throw new ResourceException("定金无可退金额");
 		}
