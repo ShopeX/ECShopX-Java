@@ -24,11 +24,13 @@ import cn.shopex.ecshopx.promotions.mapper.MarketingActivityMapper;
 import cn.shopex.ecshopx.promotions.mapper.PromotionsItemsTagMapper;
 import cn.shopex.ecshopx.promotions.mapper.SeckillActivityMapper;
 import cn.shopex.ecshopx.promotions.service.systemtag.MemberCrowdMatcher;
+import cn.shopex.ecshopx.superadmin.service.ShopMenuService;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -52,19 +54,22 @@ public class GoodsItemsListPromotionEnrichmentService {
 	private final MemberAccountService memberAccountService;
 	private final ObjectMapper objectMapper;
 	private final MemberCrowdMatcher memberCrowdMatcher;
+	private final ShopMenuService shopMenuService;
 
 	public GoodsItemsListPromotionEnrichmentService(PromotionsItemsTagMapper promotionsItemsTagMapper,
 			MarketingActivityMapper marketingActivityMapper,
 			SeckillActivityMapper seckillActivityMapper,
 			MemberAccountService memberAccountService,
 			ObjectMapper objectMapper,
-			MemberCrowdMatcher memberCrowdMatcher) {
+			MemberCrowdMatcher memberCrowdMatcher,
+			ShopMenuService shopMenuService) {
 		this.promotionsItemsTagMapper = promotionsItemsTagMapper;
 		this.marketingActivityMapper = marketingActivityMapper;
 		this.seckillActivityMapper = seckillActivityMapper;
 		this.memberAccountService = memberAccountService;
 		this.objectMapper = objectMapper;
 		this.memberCrowdMatcher = memberCrowdMatcher;
+		this.shopMenuService = shopMenuService;
 	}
 
 	public void enrich(List<Map<String, Object>> rows) {
@@ -140,6 +145,8 @@ public class GoodsItemsListPromotionEnrichmentService {
 			List<Map<String, Object>> mergedActs = new ArrayList<>(perGoods.values());
 			mergedActs.addAll(allItems.values());
 			long itemDistributorId = longOrZero(items.get("distributor_id"));
+			// 懒解析商品模式：standard（云店 menu_type=4）按 shop_ids 覆盖判断，platform 保持 source_id 互斥
+			String productModel = null;
 			List<Map<String, Object>> promotionActivity = new ArrayList<>();
 			items.put("promotion_activity", promotionActivity);
 			for (Map<String, Object> data : mergedActs) {
@@ -148,7 +155,10 @@ public class GoodsItemsListPromotionEnrichmentService {
 				String tagType = data.get("tag_type") != null ? data.get("tag_type").toString() : "";
 				if (SHOP_SCOPED_TAG_TYPES.contains(tagType)) {
 					MarketingActivity ma = activityById.get(promotionId);
-					if (!passesShopScope(ma, itemDistributorId)) {
+					if (productModel == null) {
+						productModel = shopMenuService.resolveProductModelKeyForCompany(companyId);
+					}
+					if (!passesShopScope(ma, itemDistributorId, productModel)) {
 						continue;
 					}
 					if ("member_preference".equals(tagType)
@@ -316,9 +326,25 @@ public class GoodsItemsListPromotionEnrichmentService {
 		return null;
 	}
 
-	private boolean passesShopScope(MarketingActivity ma, long itemDistributorId) {
+	/**
+	 * platform 模式（menu_type=3）：店铺行必须命中活动 source_id（平台/店铺互斥，保持原逻辑）。
+	 * 其余模式（standard 云店 menu_type=4 等）：对齐详情 {@code SkuValidMarketingActivityService}
+	 * 的 shop_ids 覆盖判断 —— shop_ids 为空/all 时放行（平台全店活动），use_shop=1 时要求 shop_ids
+	 * 覆盖当前门店；店铺自建活动 shop_ids 只含本店，天然只在本店列表展示，与创建侧互斥语义一致。
+	 */
+	private boolean passesShopScope(MarketingActivity ma, long itemDistributorId, String productModel) {
 		if (ma == null) {
 			return false;
+		}
+		if (!"platform".equals(productModel)) {
+			List<String> shopIds = parseShopIdsAsStrings(ma.getShopIds());
+			if (itemDistributorId > 0
+					&& !shopIds.isEmpty()
+					&& !shopIds.contains("all")
+					&& !shopIds.contains(String.valueOf(itemDistributorId))) {
+				return false;
+			}
+			return true;
 		}
 		if (!StringUtils.hasText(ma.getShopIds())) {
 			return false;
@@ -337,6 +363,17 @@ public class GoodsItemsListPromotionEnrichmentService {
 			return set.contains(itemDistributorId);
 		}
 		return true;
+	}
+
+	/** 与详情侧 parseShopIds 语义一致：空/all → ["all"]，CSV 拆分并剔除空段与 0。 */
+	private static List<String> parseShopIdsAsStrings(String raw) {
+		if (!StringUtils.hasText(raw) || "all".equalsIgnoreCase(raw.trim())) {
+			return List.of("all");
+		}
+		return Arrays.stream(raw.split(","))
+				.map(String::trim)
+				.filter(s -> StringUtils.hasText(s) && !"0".equals(s))
+				.collect(Collectors.toList());
 	}
 
 	private List<Long> parseShopIds(String raw) {
