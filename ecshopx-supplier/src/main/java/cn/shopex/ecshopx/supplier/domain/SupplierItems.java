@@ -113,6 +113,14 @@ public class SupplierItems {
     @MpField(value = "presale_stock", columnType = "integer", comment = "预售库存,单位件,范围0~999999", defaultValue = "0")
     private Integer presaleStock = 0;
 
+    /** 冻结库存 */
+    @MpField(value = "store_frozen", columnType = "integer", comment = "冻结库存", defaultValue = "0")
+    private Integer storeFrozen = 0;
+
+    /** 冻结预售库存 */
+    @MpField(value = "presale_stock_frozen", columnType = "integer", comment = "冻结预售库存", defaultValue = "0")
+    private Integer presaleStockFrozen = 0;
+
     /** 销量 */
     @MpField(value = "sales", columnType = "integer", nullable = true, comment = "销量", defaultValue = "0")
     private Integer sales = 0;

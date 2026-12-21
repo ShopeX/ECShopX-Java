@@ -88,6 +88,10 @@ public class SeckillRelGoods {
     @MpField(value = "activity_store", columnType = "integer", comment = "秒杀活动库存", defaultValue = "0")
     private Integer activityStore = 0;
 
+    /** 冻结活动库存 */
+    @MpField(value = "activity_store_frozen", columnType = "integer", comment = "冻结活动库存", defaultValue = "0")
+    private Integer activityStoreFrozen = 0;
+
     /** 秒杀活动限购 */
     @MpField(value = "limit_num", columnType = "integer", comment = "秒杀活动限购", defaultValue = "0")
     private Integer limitNum = 0;

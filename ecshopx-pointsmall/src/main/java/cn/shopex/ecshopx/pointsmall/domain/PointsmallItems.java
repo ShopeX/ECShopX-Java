@@ -100,6 +100,10 @@ public class PointsmallItems {
     @MpField(value = "store", columnType = "integer", nullable = true, comment = "库存")
     private Integer store;
 
+    /** 冻结库存 */
+    @MpField(value = "store_frozen", columnType = "integer", comment = "冻结库存", defaultValue = "0")
+    private Integer storeFrozen = 0;
+
     /** 销量 */
     @MpField(value = "sales", columnType = "integer", nullable = true, comment = "销量", defaultValue = "0")
     private Integer sales;

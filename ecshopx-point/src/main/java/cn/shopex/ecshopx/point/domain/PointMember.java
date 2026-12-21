@@ -42,4 +42,8 @@ public class PointMember {
     /** 积分个数 */
     @MpField(value = "point", columnType = "bigint", comment = "积分个数")
     private Long point;
+
+    /** 冻结积分 */
+    @MpField(value = "frozen_point", columnType = "bigint", comment = "冻结积分", defaultValue = "0")
+    private Long frozenPoint = 0L;
 }

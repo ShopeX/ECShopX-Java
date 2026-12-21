@@ -229,4 +229,8 @@ public class UserDiscount {
     /** 达摩CRM会员卡券code */
     @MpField(value = "dm_card_code", columnType = "string", length = 100, nullable = true, comment = "达摩CRM会员卡券code")
     private String dmCardCode;
+
+    /** 占用该券的订单号 */
+    @MpField(value = "lock_order_id", columnType = "bigint", comment = "占用该券的订单号", defaultValue = "0")
+    private Long lockOrderId = 0L;
 }

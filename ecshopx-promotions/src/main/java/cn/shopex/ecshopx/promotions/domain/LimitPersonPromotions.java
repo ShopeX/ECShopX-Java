@@ -69,4 +69,12 @@ public class LimitPersonPromotions {
 
     @MpField(value = "updated", columnType = "integer", nullable = true)
     private Integer updated;
+
+    /** 占坑订单号 */
+    @MpField(value = "order_id", columnType = "bigint", comment = "占坑订单号", defaultValue = "0")
+    private Long orderId = 0L;
+
+    /** 占坑状态 RESERVED|CONFIRMED|RELEASED */
+    @MpField(value = "reserve_status", columnType = "string", length = 16, comment = "RESERVED|CONFIRMED|RELEASED", defaultValue = "CONFIRMED")
+    private String reserveStatus = "CONFIRMED";
 }

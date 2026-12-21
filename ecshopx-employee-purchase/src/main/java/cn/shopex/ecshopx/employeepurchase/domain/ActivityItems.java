@@ -55,6 +55,10 @@ public class ActivityItems {
     @MpField(value = "activity_store", columnType = "integer", comment = "活动库存数量")
     private Integer activityStore;
 
+    /** 冻结活动库存 */
+    @MpField(value = "activity_store_frozen", columnType = "integer", comment = "冻结活动库存", defaultValue = "0")
+    private Integer activityStoreFrozen = 0;
+
     /** 每人限额，以分为单位 */
     @MpField(value = "limit_fee", columnType = "integer", comment = "每人限额，以分为单位", defaultValue = "0")
     private Integer limitFee = 0;

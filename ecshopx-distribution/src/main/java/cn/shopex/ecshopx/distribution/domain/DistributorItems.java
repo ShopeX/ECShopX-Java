@@ -61,6 +61,10 @@ public class DistributorItems {
     @MpField(value = "store", columnType = "bigint", nullable = true, comment = "商品库存", defaultValue = "0")
     private Long store = 0L;
 
+    /** 冻结库存 */
+    @MpField(value = "store_frozen", columnType = "bigint", comment = "冻结库存", defaultValue = "0")
+    private Long storeFrozen = 0L;
+
     /** 商品价格 */
     @MpField(value = "price", columnType = "bigint", nullable = true, comment = "商品价格", defaultValue = "0")
     private Long price = 0L;

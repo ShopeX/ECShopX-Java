@@ -64,6 +64,9 @@ public class PromotionGroupsRelGoods {
 	@MpField(value = "activity_store", columnType = "bigint", comment = "拼团活动库存", defaultValue = "0")
 	private Long activityStore = 0L;
 
+	@MpField(value = "activity_store_frozen", columnType = "bigint", comment = "冻结活动库存", defaultValue = "0")
+	private Long activityStoreFrozen = 0L;
+
 	@MpField(value = "sales_store", columnType = "bigint", comment = "已售库存", defaultValue = "0")
 	private Long salesStore = 0L;
 
