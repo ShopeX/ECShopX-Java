@@ -116,7 +116,9 @@ public class EmployeePurchaseOrderCancelRestorePortImpl implements EmployeePurch
 	}
 
 	private void runRestoreAfterCancelCommit(Runnable restore) {
-		if (TransactionSynchronizationManager.isSynchronizationActive()) {
+		if (!alreadyInAfterCommit()
+				&& TransactionSynchronizationManager.isSynchronizationActive()
+				&& TransactionSynchronizationManager.isActualTransactionActive()) {
 			TransactionSynchronizationManager.registerSynchronization(
 					new TransactionSynchronization() {
 						@Override
@@ -127,6 +129,15 @@ public class EmployeePurchaseOrderCancelRestorePortImpl implements EmployeePurch
 			return;
 		}
 		restoreInNewTransaction(restore);
+	}
+
+	private static boolean alreadyInAfterCommit() {
+		if (TransactionSynchronizationManager.hasResource(
+				EmployeePurchaseOrderCancelRestorePort.CANCEL_RESTORE_AFTER_COMMIT)) {
+			return true;
+		}
+		return TransactionSynchronizationManager.isSynchronizationActive()
+				&& !TransactionSynchronizationManager.isActualTransactionActive();
 	}
 
 	private void restoreInNewTransaction(Runnable restore) {

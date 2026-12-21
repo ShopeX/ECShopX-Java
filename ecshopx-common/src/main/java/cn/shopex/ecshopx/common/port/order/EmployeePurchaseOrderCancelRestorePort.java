@@ -21,6 +21,11 @@ package cn.shopex.ecshopx.common.port.order;
  */
 public interface EmployeePurchaseOrderCancelRestorePort {
 
+	/**
+	 * 取消事务 {@code afterCommit} 期间绑定此资源，端口据此立即还原，避免再注册一层 afterCommit。
+	 */
+	Object CANCEL_RESTORE_AFTER_COMMIT = EmployeePurchaseOrderCancelRestorePort.class;
+
 	/** 已支付取消审核通过后恢复（order_class=employee_purchase）。 */
 	void restoreAfterRefundPassApproved(long companyId, long orderId);
 

@@ -1159,6 +1159,24 @@ class NormalOrderCancelResourceReleaseTest {
 	}
 
 	@Test
+	void employeePurchasePartialCancelDoesNotRestoreWholeOrderQuota() {
+		NormalOrders order = unpaidOrder();
+		order.setPayStatus("PAYED");
+		order.setOrderStatus("PAYED");
+		order.setOrderClass("employee_purchase");
+		NormalOrdersItems item = unpaidItem(3, 0, 1);
+		when(normalOrdersMapper.selectOne(any())).thenReturn(order);
+		when(normalOrdersItemsMapper.selectList(any())).thenReturn(List.of(item));
+		when(orderPromotionsMapper.selectList(any())).thenReturn(List.of());
+		when(employeePurchaseOrderCancelRestorePort.isShareStore(1L, 100L)).thenReturn(false);
+
+		releaseService.releaseAlreadyCanceledQty(1L, 100L, Map.of(11L, 1));
+
+		verify(stockPort).releaseStock(eq(1L), eq(100L), anyList());
+		verify(employeePurchaseOrderCancelRestorePort, never()).restoreOnOrderCancel(100L, 1L);
+	}
+
+	@Test
 	void partialCancelFirstApproveReleasesStockWithoutLeftoverGating() {
 		NormalOrders order = unpaidOrder();
 		order.setPayStatus("PAYED");

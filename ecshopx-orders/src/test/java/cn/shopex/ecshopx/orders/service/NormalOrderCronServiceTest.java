@@ -137,8 +137,34 @@ class NormalOrderCronServiceTest {
 		when(supplierOrderMapper.selectCount(any())).thenReturn(0L);
 		int result = service.scheduleCancelOrders();
 		assertThat(result).isEqualTo(2);
-		verify(normalOrdersMapper, times(1)).update(any(), any(LambdaUpdateWrapper.class));
-		verify(orderAssociationsMapper, times(1)).update(any(), any(LambdaUpdateWrapper.class));
+		verify(normalOrdersMapper, times(2)).update(any(), any(LambdaUpdateWrapper.class));
+		verify(orderAssociationsMapper, times(2)).update(any(), any(LambdaUpdateWrapper.class));
+	}
+
+	@Test
+	void scheduleCancelOrders_cancelsEachOrderWithoutBatchCommit() {
+		NormalOrders o1 = makeOrder(101L, 1L, 10L, "normal", "wechat", 0, 0);
+		NormalOrders o2 = makeOrder(102L, 1L, 11L, "normal", "wechat", 0, 0);
+		when(normalOrdersMapper.selectCount(any())).thenReturn(2L);
+		when(normalOrdersMapper.selectList(any())).thenReturn(List.of(o1, o2));
+		when(normalOrdersItemsMapper.selectList(any())).thenReturn(List.of());
+		when(orderPromotionsMapper.selectList(any())).thenReturn(List.of());
+		when(supplierOrderMapper.selectCount(any())).thenReturn(0L);
+
+		service.scheduleCancelOrders();
+
+		@SuppressWarnings("unchecked")
+		ArgumentCaptor<LambdaUpdateWrapper<NormalOrders>> cap =
+				ArgumentCaptor.forClass(LambdaUpdateWrapper.class);
+		verify(normalOrdersMapper, times(2)).update(any(), cap.capture());
+		for (LambdaUpdateWrapper<NormalOrders> wrapper : cap.getAllValues()) {
+			String sql =
+					String.valueOf(wrapper.getSqlSegment())
+							+ String.valueOf(wrapper.getParamNameValuePairs());
+			assertThat(sql).doesNotContain("IN");
+		}
+		verify(orderCancelResourceReleaseService, times(2))
+				.cancelRemainingAndRelease(any(NormalOrders.class));
 	}
 
 	// §3 step 5-3-d 发票行
@@ -468,6 +494,7 @@ class NormalOrderCronServiceTest {
 		assertThat(result).isEqualTo(1);
 		verify(normalOrdersMapper, times(1)).update(any(), any());
 		verify(orderAssociationsMapper, times(1)).update(any(), any());
+		verify(orderCancelResourceReleaseService).cancelRemainingAndRelease(any(NormalOrders.class));
 		verify(offlinePaymentMarkCanceledOnOrderCancelService, times(1))
 				.markCanceledIfPending(anyLong(), anyLong());
 		@SuppressWarnings("unchecked")

@@ -27,7 +27,10 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.util.List;
 import java.util.stream.Collectors;
@@ -43,6 +46,13 @@ public class PointsmallNormalOrderService {
 	private final OrderAssociationsMapper orderAssociationsMapper;
 	private final OrderCancelResourceReleaseService orderCancelResourceReleaseService;
 	private final OrderProcessLogPublishPort orderProcessLogPublishPort;
+
+	private PlatformTransactionManager transactionManager;
+
+	@Autowired(required = false)
+	void setTransactionManager(PlatformTransactionManager transactionManager) {
+		this.transactionManager = transactionManager;
+	}
 
 	/**
 	 * 自动取消超时未支付的积分商城单（仅 {@code order_class=pointsmall}，不含 {@code order_type} 条件）。
@@ -83,27 +93,8 @@ public class PointsmallNormalOrderService {
 				continue;
 			}
 
-			normalOrdersMapper.update(null,
-					new LambdaUpdateWrapper<NormalOrders>()
-							.in(NormalOrders::getOrderId, orderIds)
-							.set(NormalOrders::getOrderStatus, "CANCEL")
-							.set(NormalOrders::getCancelResourcePending, 1));
-			orderAssociationsMapper.update(null,
-					new LambdaUpdateWrapper<OrderAssociations>()
-							.in(OrderAssociations::getOrderId, orderIds)
-							.set(OrderAssociations::getOrderStatus, "CANCEL"));
-
 			for (NormalOrders order : result) {
-				try {
-					orderCancelResourceReleaseService.cancelRemainingAndRelease(order);
-				} catch (RuntimeException e) {
-					log.warn(
-							"[scheduleCancelOrders-pointsmall] release failed, cancel kept, orderId={}",
-							order.getOrderId(),
-							e);
-				}
-				orderProcessLogPublishPort.publish(
-						PointsmallScheduleCancelOrderProcessLogEntities.buildForScheduleCancel(order));
+				runPerOrderCancelTransaction(() -> cancelOneUnpaidOrder(order));
 			}
 
 			cancelledCount += result.size();
@@ -111,6 +102,40 @@ public class PointsmallNormalOrderService {
 
 		retryCanceledLeftoverReleases();
 		return cancelledCount;
+	}
+
+	private void cancelOneUnpaidOrder(NormalOrders order) {
+		normalOrdersMapper.update(
+				null,
+				new LambdaUpdateWrapper<NormalOrders>()
+						.eq(NormalOrders::getOrderId, order.getOrderId())
+						.set(NormalOrders::getOrderStatus, "CANCEL")
+						.set(NormalOrders::getCancelResourcePending, 1));
+		orderAssociationsMapper.update(
+				null,
+				new LambdaUpdateWrapper<OrderAssociations>()
+						.eq(OrderAssociations::getOrderId, order.getOrderId())
+						.set(OrderAssociations::getOrderStatus, "CANCEL"));
+		order.setOrderStatus("CANCEL");
+		order.setCancelResourcePending(1);
+		try {
+			orderCancelResourceReleaseService.cancelRemainingAndRelease(order);
+		} catch (RuntimeException e) {
+			log.warn(
+					"[scheduleCancelOrders-pointsmall] release failed, cancel kept, orderId={}",
+					order.getOrderId(),
+					e);
+		}
+		orderProcessLogPublishPort.publish(
+				PointsmallScheduleCancelOrderProcessLogEntities.buildForScheduleCancel(order));
+	}
+
+	private void runPerOrderCancelTransaction(Runnable action) {
+		if (transactionManager == null) {
+			action.run();
+			return;
+		}
+		new TransactionTemplate(transactionManager).executeWithoutResult(status -> action.run());
 	}
 
 	private void retryCanceledLeftoverReleases() {

@@ -19,8 +19,11 @@ import cn.shopex.ecshopx.employeepurchase.service.passphrase.EmployeePurchasePas
 import java.lang.reflect.Method;
 import java.util.List;
 import java.util.Map;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -37,6 +40,20 @@ class EmployeePurchaseOrderCancelRestorePortImplTest {
 	@Mock private EmployeePurchasePassphraseOrderService employeePurchasePassphraseOrderService;
 
 	@InjectMocks private EmployeePurchaseOrderCancelRestorePortImpl port;
+
+	@BeforeEach
+	@AfterEach
+	void clearTransactionSynchronization() {
+		completeAndClearSynchronization(
+				org.springframework.transaction.support.TransactionSynchronization.STATUS_COMMITTED);
+		if (TransactionSynchronizationManager.hasResource(
+				cn.shopex.ecshopx.common.port.order.EmployeePurchaseOrderCancelRestorePort
+						.CANCEL_RESTORE_AFTER_COMMIT)) {
+			TransactionSynchronizationManager.unbindResourceIfPossible(
+					cn.shopex.ecshopx.common.port.order.EmployeePurchaseOrderCancelRestorePort
+							.CANCEL_RESTORE_AFTER_COMMIT);
+		}
+	}
 
 	@Test
 	void restoreOnOrderCancelIsIdempotentAcrossRequests() {
@@ -177,6 +194,7 @@ class EmployeePurchaseOrderCancelRestorePortImplTest {
 				.thenReturn(List.of(Map.of("item_id", 16L, "num", 1, "item_fee", 100)));
 
 		org.springframework.transaction.support.TransactionSynchronizationManager.initSynchronization();
+		org.springframework.transaction.support.TransactionSynchronizationManager.setActualTransactionActive(true);
 		try {
 			port.restoreOnOrderCancel(100L, 1L);
 			verify(employeePurchaseOrderRestoreItemStoreService, never())
@@ -191,14 +209,18 @@ class EmployeePurchaseOrderCancelRestorePortImplTest {
 			verify(employeePurchaseOrderRestoreItemStoreService, never())
 					.restoreItemStoreAndAggregate(eq(1L), eq(rel), anyInt(), any());
 		} finally {
-			org.springframework.transaction.support.TransactionSynchronizationManager.clearSynchronization();
+			completeAndClearSynchronization(
+					org.springframework.transaction.support.TransactionSynchronization.STATUS_ROLLED_BACK);
 		}
 
 		org.springframework.transaction.support.TransactionSynchronizationManager.initSynchronization();
+		org.springframework.transaction.support.TransactionSynchronizationManager.setActualTransactionActive(true);
 		try {
 			port.restoreOnOrderCancel(100L, 1L);
 			verify(employeePurchaseOrderRestoreItemStoreService, never())
 					.restoreItemStoreAndAggregate(eq(1L), eq(rel), anyInt(), any());
+			org.springframework.transaction.support.TransactionSynchronizationManager.setActualTransactionActive(
+					false);
 			for (org.springframework.transaction.support.TransactionSynchronization synchronization :
 					org.springframework.transaction.support.TransactionSynchronizationManager
 							.getSynchronizations()) {
@@ -207,7 +229,62 @@ class EmployeePurchaseOrderCancelRestorePortImplTest {
 			verify(employeePurchaseOrderRestoreItemStoreService, times(1))
 					.restoreItemStoreAndAggregate(eq(1L), eq(rel), anyInt(), any());
 		} finally {
+			completeAndClearSynchronization(
+					org.springframework.transaction.support.TransactionSynchronization.STATUS_COMMITTED);
+		}
+	}
+
+	@Test
+	void restoreOnOrderCancelRunsImmediatelyWhenAlreadyInAfterCommit() {
+		OrdersRelActivity rel = new OrdersRelActivity();
+		rel.setOrderId(100L);
+		rel.setCompanyId(1L);
+		rel.setEnterpriseId(2L);
+		rel.setActivityId(3L);
+		rel.setUserId(9L);
+		rel.setCancelRestoreDone(false);
+		when(ordersRelActivityMapper.selectById(100L)).thenReturn(rel);
+		when(orderNormalOrderItemsReadPort.listItems(1L, 100L))
+				.thenReturn(List.of(Map.of("item_id", 16L, "num", 1, "item_fee", 100)));
+
+		org.springframework.transaction.support.TransactionSynchronizationManager.initSynchronization();
+		org.springframework.transaction.support.TransactionSynchronizationManager.setActualTransactionActive(true);
+		try {
+			org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
+					new org.springframework.transaction.support.TransactionSynchronization() {
+						@Override
+						public void afterCommit() {
+							port.restoreOnOrderCancel(100L, 1L);
+						}
+					});
+			org.springframework.transaction.support.TransactionSynchronizationManager.setActualTransactionActive(
+					false);
+			java.util.List<org.springframework.transaction.support.TransactionSynchronization> snapshot =
+					new java.util.ArrayList<>(
+							org.springframework.transaction.support.TransactionSynchronizationManager
+									.getSynchronizations());
+			for (org.springframework.transaction.support.TransactionSynchronization synchronization : snapshot) {
+				synchronization.afterCommit();
+			}
+			verify(employeePurchaseOrderRestoreItemStoreService, times(1))
+					.restoreItemStoreAndAggregate(eq(1L), eq(rel), anyInt(), any());
+		} finally {
+			completeAndClearSynchronization(
+					org.springframework.transaction.support.TransactionSynchronization.STATUS_COMMITTED);
+		}
+	}
+
+	private static void completeAndClearSynchronization(int status) {
+		if (org.springframework.transaction.support.TransactionSynchronizationManager
+				.isSynchronizationActive()) {
+			for (org.springframework.transaction.support.TransactionSynchronization synchronization :
+					org.springframework.transaction.support.TransactionSynchronizationManager
+							.getSynchronizations()) {
+				synchronization.afterCompletion(status);
+			}
 			org.springframework.transaction.support.TransactionSynchronizationManager.clearSynchronization();
 		}
+		org.springframework.transaction.support.TransactionSynchronizationManager.setActualTransactionActive(
+				false);
 	}
 }

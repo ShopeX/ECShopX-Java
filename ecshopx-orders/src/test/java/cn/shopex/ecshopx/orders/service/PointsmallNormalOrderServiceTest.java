@@ -134,7 +134,7 @@ class PointsmallNormalOrderServiceTest {
 		int result = service.scheduleCancelOrders();
 		assertThat(result).isEqualTo(21);
 		verify(normalOrdersMapper, times(2)).selectList(any());
-		verify(normalOrdersMapper, times(2)).update(any(), any());
+		verify(normalOrdersMapper, times(21)).update(any(), any());
 		verify(orderCancelResourceReleaseService, times(21)).cancelRemainingAndRelease(any(NormalOrders.class));
 	}
 
@@ -160,8 +160,8 @@ class PointsmallNormalOrderServiceTest {
 		when(normalOrdersMapper.selectList(any())).thenReturn(List.of(o1, o2));
 		int result = service.scheduleCancelOrders();
 		assertThat(result).isEqualTo(2);
-		verify(normalOrdersMapper, times(1)).update(any(), any(LambdaUpdateWrapper.class));
-		verify(orderAssociationsMapper, times(1)).update(any(), any(LambdaUpdateWrapper.class));
+		verify(normalOrdersMapper, times(2)).update(any(), any(LambdaUpdateWrapper.class));
+		verify(orderAssociationsMapper, times(2)).update(any(), any(LambdaUpdateWrapper.class));
 		verify(orderCancelResourceReleaseService).cancelRemainingAndRelease(o1);
 		verify(orderCancelResourceReleaseService).cancelRemainingAndRelease(o2);
 	}

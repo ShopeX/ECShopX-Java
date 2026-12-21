@@ -191,7 +191,11 @@ public class OrderCancelResourceReleaseService {
 								releaseLines(
 										releaseOrder, items, cancelQtyByItemId, fullyCanceledRemaining, true),
 						false);
-		runEmployeeRestoreAfterCommit(releaseOrder, released);
+		if (fullyCanceledRemaining) {
+			runEmployeeRestoreAfterCommit(releaseOrder, released);
+		} else if (released) {
+			markCancelResourcesReleasedIfDone(refreshCommittedOrder(releaseOrder));
+		}
 	}
 
 	/** 仅重试释放：按当前取消数量释放仍未释放的资源，不再增加 {@code cancel_item_num}。 */
@@ -247,7 +251,12 @@ public class OrderCancelResourceReleaseService {
 		try {
 			NormalOrders committed = refreshCommittedOrder(order);
 			if (shouldRestoreAndMarkCancelResources(committed)) {
-				runEmployeeRestoreAfterCommit(committed, leftoverError == null);
+				if (shouldRestoreEmployeePurchaseNonStock(
+						loadItems(committed.getCompanyId(), committed.getOrderId(), 0L, false))) {
+					runEmployeeRestoreAfterCommit(committed, leftoverError == null);
+				} else if (leftoverError == null) {
+					markCancelResourcesReleasedIfDone(committed);
+				}
 			}
 		} catch (RuntimeException e) {
 			if (leftoverError == null) {
@@ -332,7 +341,13 @@ public class OrderCancelResourceReleaseService {
 						false);
 		NormalOrders committed = refreshCommittedOrder(releaseOrder);
 		if (shouldRestoreAndMarkCancelResources(committed) || shouldRestoreAndMarkCancelResources(releaseOrder)) {
-			runEmployeeRestoreAfterCommit(committed, released);
+			List<NormalOrdersItems> committedItems =
+					loadItems(committed.getCompanyId(), committed.getOrderId(), 0L, false);
+			if (shouldRestoreEmployeePurchaseNonStock(committedItems)) {
+				runEmployeeRestoreAfterCommit(committed, released);
+			} else if (released) {
+				markCancelResourcesReleasedIfDone(committed);
+			}
 		}
 		return true;
 	}
@@ -369,23 +384,42 @@ public class OrderCancelResourceReleaseService {
 						markCancelResourcesReleasedIfDone(committed);
 					}
 				};
-		if (TransactionSynchronizationManager.isSynchronizationActive()) {
+		if (TransactionSynchronizationManager.isSynchronizationActive()
+				&& TransactionSynchronizationManager.isActualTransactionActive()) {
 			TransactionSynchronizationManager.registerSynchronization(
 					new TransactionSynchronization() {
 						@Override
 						public void afterCommit() {
+							boolean bound = bindCancelRestoreAfterCommit();
 							try {
 								action.run();
 							} catch (RuntimeException e) {
 								log.error(
 										"[cancelResourceRelease] employee restore failed after cancel commit, leftover will retry",
 										e);
+							} finally {
+								if (bound) {
+									TransactionSynchronizationManager.unbindResourceIfPossible(
+											EmployeePurchaseOrderCancelRestorePort
+													.CANCEL_RESTORE_AFTER_COMMIT);
+								}
 							}
 						}
 					});
 			return;
 		}
 		action.run();
+	}
+
+	private static boolean bindCancelRestoreAfterCommit() {
+		if (!TransactionSynchronizationManager.isSynchronizationActive()
+				|| TransactionSynchronizationManager.hasResource(
+						EmployeePurchaseOrderCancelRestorePort.CANCEL_RESTORE_AFTER_COMMIT)) {
+			return false;
+		}
+		TransactionSynchronizationManager.bindResource(
+				EmployeePurchaseOrderCancelRestorePort.CANCEL_RESTORE_AFTER_COMMIT, Boolean.TRUE);
+		return true;
 	}
 
 	private NormalOrders refreshCommittedOrder(NormalOrders order) {
@@ -463,7 +497,7 @@ public class OrderCancelResourceReleaseService {
 						order, items, cancelQtyByItemId, shouldReleaseWholeOrderAssets(items))) {
 			return;
 		}
-		if (employeeCancelRestoreUnfinished(order)) {
+		if (shouldRestoreEmployeePurchaseNonStock(items) && employeeCancelRestoreUnfinished(order)) {
 			return;
 		}
 		normalOrdersMapper.update(
@@ -775,6 +809,10 @@ public class OrderCancelResourceReleaseService {
 
 	static boolean shouldReleaseWholeOrderAssets(List<NormalOrdersItems> items) {
 		return !hasRemainingFreeze(items) && !hasDeliveredQty(items);
+	}
+
+	static boolean shouldRestoreEmployeePurchaseNonStock(List<NormalOrdersItems> items) {
+		return !hasRemainingFreeze(items);
 	}
 
 	private static boolean hasDeliveredQty(List<NormalOrdersItems> items) {

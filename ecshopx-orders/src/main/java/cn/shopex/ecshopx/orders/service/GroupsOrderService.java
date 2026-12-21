@@ -28,7 +28,10 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.util.HashMap;
 import java.util.List;
@@ -47,6 +50,13 @@ public class GroupsOrderService {
 	private final OrderCancelResourceReleaseService orderCancelResourceReleaseService;
 	private final PointMemberMinusOrderUppointsService pointMemberMinusOrderUppointsService;
 	private final OrderProcessLogPublishPort orderProcessLogPublishPort;
+
+	private PlatformTransactionManager transactionManager;
+
+	@Autowired(required = false)
+	void setTransactionManager(PlatformTransactionManager transactionManager) {
+		this.transactionManager = transactionManager;
+	}
 
 	/**
 	 * 自动取消超时未支付的拼团订单（order_class = 'groups'）。
@@ -96,37 +106,9 @@ public class GroupsOrderService {
 				continue;
 			}
 
-			// 3-4-A: 批量更新主单状态为 CANCEL
-			normalOrdersMapper.update(null,
-					new LambdaUpdateWrapper<NormalOrders>()
-							.in(NormalOrders::getOrderId, orderIds)
-							.set(NormalOrders::getOrderStatus, "CANCEL")
-							.set(NormalOrders::getCancelResourcePending, 1));
-
-			// 3-4-B: 批量更新关联单状态为 CANCEL
-			orderAssociationsMapper.update(null,
-					new LambdaUpdateWrapper<OrderAssociations>()
-							.in(OrderAssociations::getOrderId, orderIds)
-							.set(OrderAssociations::getOrderStatus, "CANCEL"));
-
-			// 3-4-D: 逐 order 处理资源释放与流程日志
+			// 3-4-A/B/D: 逐单事务写入取消状态与 cancel_item_num，并释放资源
 			for (NormalOrders order : result) {
-				try {
-					orderCancelResourceReleaseService.cancelRemainingAndRelease(order);
-				} catch (RuntimeException e) {
-					log.warn("[groupsScheduleCancel] release failed, cancel kept, orderId={}", order.getOrderId(), e);
-				}
-
-				// D-2: 回退上分（条件：uppoint_use > 0，仅写 Redis）
-				if (order.getUppointUse() != null && order.getUppointUse() > 0) {
-					Map<String, Object> upointData = buildOrderDataMap(order);
-					upointData.put("uppoint_use", order.getUppointUse());
-					pointMemberMinusOrderUppointsService.minusOrderUppoints(upointData);
-				}
-
-				// D-3: 发布流程日志（经统一派发总线，由 OrderProcessLogDispatchListener 落库）
-				orderProcessLogPublishPort.publish(
-						GroupsNormalScheduleCancelOrderProcessLogEntities.buildForScheduleCancel(order));
+				runPerOrderCancelTransaction(() -> cancelOneUnpaidOrder(order));
 			}
 
 			cancelledCount += result.size();
@@ -134,6 +116,44 @@ public class GroupsOrderService {
 
 		retryCanceledLeftoverReleases();
 		return cancelledCount;
+	}
+
+	private void cancelOneUnpaidOrder(NormalOrders order) {
+		normalOrdersMapper.update(
+				null,
+				new LambdaUpdateWrapper<NormalOrders>()
+						.eq(NormalOrders::getOrderId, order.getOrderId())
+						.set(NormalOrders::getOrderStatus, "CANCEL")
+						.set(NormalOrders::getCancelResourcePending, 1));
+		orderAssociationsMapper.update(
+				null,
+				new LambdaUpdateWrapper<OrderAssociations>()
+						.eq(OrderAssociations::getOrderId, order.getOrderId())
+						.set(OrderAssociations::getOrderStatus, "CANCEL"));
+		order.setOrderStatus("CANCEL");
+		order.setCancelResourcePending(1);
+		try {
+			orderCancelResourceReleaseService.cancelRemainingAndRelease(order);
+		} catch (RuntimeException e) {
+			log.warn("[groupsScheduleCancel] release failed, cancel kept, orderId={}", order.getOrderId(), e);
+		}
+
+		if (order.getUppointUse() != null && order.getUppointUse() > 0) {
+			Map<String, Object> upointData = buildOrderDataMap(order);
+			upointData.put("uppoint_use", order.getUppointUse());
+			pointMemberMinusOrderUppointsService.minusOrderUppoints(upointData);
+		}
+
+		orderProcessLogPublishPort.publish(
+				GroupsNormalScheduleCancelOrderProcessLogEntities.buildForScheduleCancel(order));
+	}
+
+	private void runPerOrderCancelTransaction(Runnable action) {
+		if (transactionManager == null) {
+			action.run();
+			return;
+		}
+		new TransactionTemplate(transactionManager).executeWithoutResult(status -> action.run());
 	}
 
 	private void retryCanceledLeftoverReleases() {

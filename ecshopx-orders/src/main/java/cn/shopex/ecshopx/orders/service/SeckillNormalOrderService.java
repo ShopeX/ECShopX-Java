@@ -28,7 +28,10 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.util.HashMap;
 import java.util.List;
@@ -47,6 +50,13 @@ public class SeckillNormalOrderService {
 	private final OrderCancelResourceReleaseService orderCancelResourceReleaseService;
 	private final PointMemberMinusOrderUppointsService pointMemberMinusOrderUppointsService;
 	private final OrderProcessLogPublishPort orderProcessLogPublishPort;
+
+	private PlatformTransactionManager transactionManager;
+
+	@Autowired(required = false)
+	void setTransactionManager(PlatformTransactionManager transactionManager) {
+		this.transactionManager = transactionManager;
+	}
 
 	/**
 	 * 自动取消超时未支付的秒杀实体普通单（order_class=seckill, order_type=normal）。
@@ -88,27 +98,8 @@ public class SeckillNormalOrderService {
 				continue;
 			}
 
-			normalOrdersMapper.update(null,
-					new LambdaUpdateWrapper<NormalOrders>()
-							.in(NormalOrders::getOrderId, orderIds)
-							.set(NormalOrders::getOrderStatus, "CANCEL")
-							.set(NormalOrders::getCancelResourcePending, 1));
-			orderAssociationsMapper.update(null,
-					new LambdaUpdateWrapper<OrderAssociations>()
-							.in(OrderAssociations::getOrderId, orderIds)
-							.set(OrderAssociations::getOrderStatus, "CANCEL"));
-
 			for (NormalOrders orderData : result) {
-				try {
-					orderCancelResourceReleaseService.cancelRemainingAndRelease(orderData);
-				} catch (RuntimeException e) {
-					log.warn("[seckillScheduleCancel] release failed, cancel kept, orderId={}", orderData.getOrderId(), e);
-				}
-				Map<String, Object> orderDataMap = buildOrderDataMap(orderData);
-				if (orderData.getUppointUse() != null && orderData.getUppointUse() > 0) {
-					pointMemberMinusOrderUppointsService.minusOrderUppoints(orderDataMap);
-				}
-				orderProcessLogPublishPort.publish(SeckillScheduleCancelOrderProcessLogEntities.buildForScheduleCancel(orderData));
+				runPerOrderCancelTransaction(() -> cancelOneUnpaidOrder(orderData));
 			}
 
 			cancelledCount += result.size();
@@ -116,6 +107,41 @@ public class SeckillNormalOrderService {
 
 		retryCanceledLeftoverReleases();
 		return cancelledCount;
+	}
+
+	private void cancelOneUnpaidOrder(NormalOrders orderData) {
+		normalOrdersMapper.update(
+				null,
+				new LambdaUpdateWrapper<NormalOrders>()
+						.eq(NormalOrders::getOrderId, orderData.getOrderId())
+						.set(NormalOrders::getOrderStatus, "CANCEL")
+						.set(NormalOrders::getCancelResourcePending, 1));
+		orderAssociationsMapper.update(
+				null,
+				new LambdaUpdateWrapper<OrderAssociations>()
+						.eq(OrderAssociations::getOrderId, orderData.getOrderId())
+						.set(OrderAssociations::getOrderStatus, "CANCEL"));
+		orderData.setOrderStatus("CANCEL");
+		orderData.setCancelResourcePending(1);
+		try {
+			orderCancelResourceReleaseService.cancelRemainingAndRelease(orderData);
+		} catch (RuntimeException e) {
+			log.warn("[seckillScheduleCancel] release failed, cancel kept, orderId={}", orderData.getOrderId(), e);
+		}
+		Map<String, Object> orderDataMap = buildOrderDataMap(orderData);
+		if (orderData.getUppointUse() != null && orderData.getUppointUse() > 0) {
+			pointMemberMinusOrderUppointsService.minusOrderUppoints(orderDataMap);
+		}
+		orderProcessLogPublishPort.publish(
+				SeckillScheduleCancelOrderProcessLogEntities.buildForScheduleCancel(orderData));
+	}
+
+	private void runPerOrderCancelTransaction(Runnable action) {
+		if (transactionManager == null) {
+			action.run();
+			return;
+		}
+		new TransactionTemplate(transactionManager).executeWithoutResult(status -> action.run());
 	}
 
 	private void retryCanceledLeftoverReleases() {

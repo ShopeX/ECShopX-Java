@@ -139,7 +139,7 @@ class SeckillNormalOrderServiceTest {
 		int result = service.scheduleCancelOrders();
 		assertThat(result).isEqualTo(21);
 		verify(normalOrdersMapper, times(2)).selectList(any());
-		verify(normalOrdersMapper, times(2)).update(any(), any(LambdaUpdateWrapper.class));
+		verify(normalOrdersMapper, times(21)).update(any(), any(LambdaUpdateWrapper.class));
 	}
 
 	// §3 步骤 4-3：页内无单
@@ -165,8 +165,8 @@ class SeckillNormalOrderServiceTest {
 		when(normalOrdersItemsMapper.selectList(any())).thenReturn(List.of());
 		int result = service.scheduleCancelOrders();
 		assertThat(result).isEqualTo(2);
-		verify(normalOrdersMapper, times(1)).update(any(), any(LambdaUpdateWrapper.class));
-		verify(orderAssociationsMapper, times(1)).update(any(), any(LambdaUpdateWrapper.class));
+		verify(normalOrdersMapper, times(2)).update(any(), any(LambdaUpdateWrapper.class));
+		verify(orderAssociationsMapper, times(2)).update(any(), any(LambdaUpdateWrapper.class));
 	}
 
 	// §3 步骤 4-3-c

@@ -38,10 +38,13 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.util.Collections;
 import java.util.HashMap;
@@ -74,6 +77,13 @@ public class NormalOrderCronService {
 
 	@Value("${ecshopx.request-field.oem-shuyun:false}")
 	private boolean oemShuyun;
+
+	private PlatformTransactionManager transactionManager;
+
+	@Autowired(required = false)
+	void setTransactionManager(PlatformTransactionManager transactionManager) {
+		this.transactionManager = transactionManager;
+	}
 
 	/**
 	 * 售后期满消费累加：OEM（数云）场景下跳过；否则每 tick 向 slow 队列投递一次作业，由 worker
@@ -142,17 +152,6 @@ public class NormalOrderCronService {
 				continue;
 			}
 
-			// 步骤 5-3-a: 批量更新主单和关联单状态为 CANCEL
-			normalOrdersMapper.update(null,
-					new LambdaUpdateWrapper<NormalOrders>()
-							.in(NormalOrders::getOrderId, orderIds)
-							.set(NormalOrders::getOrderStatus, "CANCEL")
-							.set(NormalOrders::getCancelResourcePending, 1));
-			orderAssociationsMapper.update(null,
-					new LambdaUpdateWrapper<OrderAssociations>()
-							.in(OrderAssociations::getOrderId, orderIds)
-							.set(OrderAssociations::getOrderStatus, "CANCEL"));
-
 			// 步骤 5-3-c: 查询促销关联，按 activity_type 分类
 			List<OrderPromotions> promotions = orderPromotionsMapper.selectList(
 					new LambdaQueryWrapper<OrderPromotions>()
@@ -172,54 +171,10 @@ public class NormalOrderCronService {
 				}
 			}
 
-			// 步骤 5-3-d: 逐单处理售后逻辑
+			// 步骤 5-3-a/d: 逐单事务写入取消状态与 cancel_item_num，并释放资源
 			for (NormalOrders order : result) {
-				long orderId = order.getOrderId();
-				long companyId = order.getCompanyId();
-
-				// 发票取消
-				orderInvoiceCancelOnOrderCancelService.updateInvoiceStatusCancel(companyId, orderId, "cancel");
-
-				// 供应商单取消
-				long supplierCount = supplierOrderMapper.selectCount(
-						new LambdaQueryWrapper<SupplierOrder>()
-								.eq(SupplierOrder::getOrderId, orderId));
-				if (supplierCount > 0) {
-					supplierOrderMapper.update(null,
-							new LambdaUpdateWrapper<SupplierOrder>()
-									.eq(SupplierOrder::getOrderId, orderId)
-									.set(SupplierOrder::getOrderStatus, "CANCEL"));
-				}
-
-				// 营销活动人数减一（Redis）
-				Map<Long, Long> orderMarketingMap = marketingActivityMap.getOrDefault(order.getUserId(), Map.of());
-				Long activityId = orderMarketingMap.get(orderId);
-				if (activityId != null) {
-					orderCancelMarketingJoinCountPort.lessJoinCount(companyId, order.getUserId(), activityId);
-				}
-
-				// 上分回退
-				if (order.getUppointUse() != null && order.getUppointUse() > 0) {
-					Map<String, Object> upointData = buildOrderDataMap(order);
-					upointData.put("uppoint_use", order.getUppointUse());
-					pointMemberMinusOrderUppointsService.minusOrderUppoints(upointData);
-				}
-
-				// 流程日志：经统一投递端口 fan-out 为异步 listener
-				orderProcessLogPublishPort.publish(buildScheduleCancelNormalOrderProcessLogEntities(order));
-
-				publishNormalOrderCancelMarketingDispatch(orderId, companyId);
-
-				try {
-					orderCancelResourceReleaseService.cancelRemainingAndRelease(
-							committedCanceledOrder(order));
-				} catch (RuntimeException e) {
-					log.warn("[scheduleCancelOrders] release failed, cancel kept, orderId={}", orderId, e);
-				}
-			}
-
-			// 步骤 5-3-f: 定向促销恢复（券由 releaseCoupon 处理）
-			for (NormalOrders order : result) {
+				runPerOrderCancelTransaction(
+						() -> cancelOneUnpaidOrder(order, marketingActivityMap, true));
 				normalOrderCancelDiscountRestoreService.restoreOnAutoCancel(order);
 			}
 
@@ -289,17 +244,6 @@ public class NormalOrderCronService {
 				continue;
 			}
 
-			// 4-A-1: 批量更新主单和关联单状态为 CANCEL
-			normalOrdersMapper.update(null,
-					new LambdaUpdateWrapper<NormalOrders>()
-							.in(NormalOrders::getOrderId, orderIds)
-							.set(NormalOrders::getOrderStatus, "CANCEL")
-							.set(NormalOrders::getCancelResourcePending, 1));
-			orderAssociationsMapper.update(null,
-					new LambdaUpdateWrapper<OrderAssociations>()
-							.in(OrderAssociations::getOrderId, orderIds)
-							.set(OrderAssociations::getOrderStatus, "CANCEL"));
-
 			List<OrderPromotions> promotions = orderPromotionsMapper.selectList(
 					new LambdaQueryWrapper<OrderPromotions>()
 							.in(OrderPromotions::getMoid, orderIds));
@@ -317,56 +261,11 @@ public class NormalOrderCronService {
 				}
 			}
 
-			// 4-A-3/4/5/6: 逐单处理售后逻辑
+			// 4-A-1/3/4/5/6: 逐单事务写入取消状态与 cancel_item_num，并释放资源
 			for (NormalOrders order : result) {
-				long orderId = order.getOrderId();
-				long companyId = order.getCompanyId();
-
-				// 4-A-4-a: 供应商单取消
-				long supplierCount = supplierOrderMapper.selectCount(
-						new LambdaQueryWrapper<SupplierOrder>()
-								.eq(SupplierOrder::getOrderId, orderId));
-				if (supplierCount > 0) {
-					supplierOrderMapper.update(null,
-							new LambdaUpdateWrapper<SupplierOrder>()
-									.eq(SupplierOrder::getOrderId, orderId)
-									.set(SupplierOrder::getOrderStatus, "CANCEL"));
-				}
-
-				// 4-A-4-c: 上分回退（仅 Redis）
-				if (order.getUppointUse() != null && order.getUppointUse() > 0) {
-					Map<String, Object> upointData = buildOrderDataMap(order);
-					upointData.put("uppoint_use", order.getUppointUse());
-					pointMemberMinusOrderUppointsService.minusOrderUppoints(upointData);
-				}
-
-				// 4-A-3: 营销活动人数减一（Redis）
-				Map<Long, Long> orderMarketingMap = marketingActivityMap.getOrDefault(order.getUserId(), Map.of());
-				Long activityId = orderMarketingMap.get(orderId);
-				if (activityId != null) {
-					orderCancelMarketingJoinCountPort.lessJoinCount(companyId, order.getUserId(), activityId);
-				}
-
-				// 4-A-5-a: 流程日志经统一投递端口 fan-out 为异步 listener
-				orderProcessLogPublishPort.publish(buildScheduleCancelNormalOrderProcessLogEntities(order));
-
-				publishNormalOrderCancelMarketingDispatch(orderId, companyId);
-
-				try {
-					orderCancelResourceReleaseService.cancelRemainingAndRelease(
-							committedCanceledOrder(order));
-				} catch (RuntimeException e) {
-					log.warn("[scheduleOfflinePayCancelOrders] release failed, cancel kept, orderId={}", orderId, e);
-				}
-			}
-
-			// 4-A-7: 定向促销恢复（券由 releaseCoupon 处理）
-			for (NormalOrders order : result) {
+				runPerOrderCancelTransaction(
+						() -> cancelOneUnpaidOrder(order, marketingActivityMap, false));
 				normalOrderCancelDiscountRestoreService.restoreOnAutoCancel(order);
-			}
-
-			// 4-A-8: 待处理线下转账 → 已取消（有 try-catch，失败不影响其他订单）
-			for (NormalOrders order : result) {
 				try {
 					offlinePaymentMarkCanceledOnOrderCancelService.markCanceledIfPending(
 							order.getCompanyId(), order.getOrderId());
@@ -415,6 +314,74 @@ public class NormalOrderCronService {
 		}
 		normalOrderCancelDiscountRestoreService.restoreOnAutoCancel(order);
 		publishNormalOrderCancelMarketingDispatch(orderId, companyId);
+	}
+
+	private void cancelOneUnpaidOrder(
+			NormalOrders order,
+			Map<Long, Map<Long, Long>> marketingActivityMap,
+			boolean cancelInvoice) {
+		long orderId = order.getOrderId();
+		long companyId = order.getCompanyId();
+		normalOrdersMapper.update(
+				null,
+				new LambdaUpdateWrapper<NormalOrders>()
+						.eq(NormalOrders::getOrderId, orderId)
+						.set(NormalOrders::getOrderStatus, "CANCEL")
+						.set(NormalOrders::getCancelResourcePending, 1));
+		orderAssociationsMapper.update(
+				null,
+				new LambdaUpdateWrapper<OrderAssociations>()
+						.eq(OrderAssociations::getOrderId, orderId)
+						.set(OrderAssociations::getOrderStatus, "CANCEL"));
+
+		if (cancelInvoice) {
+			orderInvoiceCancelOnOrderCancelService.updateInvoiceStatusCancel(companyId, orderId, "cancel");
+		}
+
+		long supplierCount =
+				supplierOrderMapper.selectCount(
+						new LambdaQueryWrapper<SupplierOrder>().eq(SupplierOrder::getOrderId, orderId));
+		if (supplierCount > 0) {
+			supplierOrderMapper.update(
+					null,
+					new LambdaUpdateWrapper<SupplierOrder>()
+							.eq(SupplierOrder::getOrderId, orderId)
+							.set(SupplierOrder::getOrderStatus, "CANCEL"));
+		}
+
+		Map<Long, Long> orderMarketingMap =
+				marketingActivityMap.getOrDefault(order.getUserId(), Map.of());
+		Long activityId = orderMarketingMap.get(orderId);
+		if (activityId != null) {
+			orderCancelMarketingJoinCountPort.lessJoinCount(companyId, order.getUserId(), activityId);
+		}
+
+		if (order.getUppointUse() != null && order.getUppointUse() > 0) {
+			Map<String, Object> upointData = buildOrderDataMap(order);
+			upointData.put("uppoint_use", order.getUppointUse());
+			pointMemberMinusOrderUppointsService.minusOrderUppoints(upointData);
+		}
+
+		orderProcessLogPublishPort.publish(buildScheduleCancelNormalOrderProcessLogEntities(order));
+		publishNormalOrderCancelMarketingDispatch(orderId, companyId);
+
+		try {
+			orderCancelResourceReleaseService.cancelRemainingAndRelease(committedCanceledOrder(order));
+		} catch (RuntimeException e) {
+			log.warn(
+					"[{}] release failed, cancel kept, orderId={}",
+					cancelInvoice ? "scheduleCancelOrders" : "scheduleOfflinePayCancelOrders",
+					orderId,
+					e);
+		}
+	}
+
+	private void runPerOrderCancelTransaction(Runnable action) {
+		if (transactionManager == null) {
+			action.run();
+			return;
+		}
+		new TransactionTemplate(transactionManager).executeWithoutResult(status -> action.run());
 	}
 
 	private NormalOrders committedCanceledOrder(NormalOrders order) {
