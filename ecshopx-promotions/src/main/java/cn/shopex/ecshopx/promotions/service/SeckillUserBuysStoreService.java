@@ -36,6 +36,27 @@ public class SeckillUserBuysStoreService {
 		this.companysRedisTemplate = companysRedisTemplate;
 	}
 
+	/** 下单占坑：累加用户已购件数与金额。 */
+	public void reserveUserBuys(long seckillId, long companyId, long userId, long itemId, int store, long priceFen) {
+		setUserBuysStore(seckillId, companyId, userId, itemId, store, priceFen);
+	}
+
+	/** 支付确认：限时特惠 Redis 占坑无需额外动作。 */
+	public void confirmUserBuys(long companyId, long orderId) {
+		if (companyId <= 0L || orderId <= 0L) {
+			return;
+		}
+	}
+
+	/** 取消释放：按数量与金额回退（传正数，内部取负增量）。 */
+	public void releaseUserBuys(
+			long seckillId, long companyId, long userId, long itemId, int cancelStore, long cancelPriceFen) {
+		if (cancelStore == 0 && cancelPriceFen == 0L) {
+			return;
+		}
+		setUserBuysStore(seckillId, companyId, userId, itemId, -cancelStore, -cancelPriceFen);
+	}
+
 	public void setUserBuysStore(long seckillId, long companyId, long userId, long itemId, int store, long price) {
 		if (store == 0 && price == 0L) {
 			return;

@@ -21,6 +21,7 @@ import cn.shopex.ecshopx.promotions.domain.LimitPromotions;
 import cn.shopex.ecshopx.promotions.mapper.LimitPersonPromotionsMapper;
 import cn.shopex.ecshopx.promotions.mapper.LimitPromotionsMapper;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import java.util.Calendar;
 import java.util.List;
 import java.util.Map;
@@ -32,6 +33,10 @@ import org.springframework.stereotype.Service;
  */
 @Service
 public class LimitPersonBuyService {
+
+	public static final String RESERVE_RESERVED = "RESERVED";
+	public static final String RESERVE_CONFIRMED = "CONFIRMED";
+	public static final String RESERVE_RELEASED = "RELEASED";
 
 	private final LimitPersonPromotionsMapper limitPersonPromotionsMapper;
 	private final LimitPromotionsMapper limitPromotionsMapper;
@@ -102,6 +107,117 @@ public class LimitPersonBuyService {
 		limitPersonPromotionsMapper.updateById(existing);
 	}
 
+	/** 下单占坑：按订单写入一行 {@link #RESERVE_RESERVED}，不复用 createLimitPerson 的累加语义。 */
+	public void reserveForOrder(
+			long companyId,
+			long userId,
+			long orderId,
+			long limitId,
+			long itemId,
+			long distributorId,
+			int number,
+			int day) {
+		if (limitId <= 0L || userId <= 0L || itemId <= 0L || companyId <= 0L || number <= 0 || orderId <= 0L) {
+			return;
+		}
+		LimitPersonPromotions existing =
+				limitPersonPromotionsMapper.selectOne(
+						new LambdaQueryWrapper<LimitPersonPromotions>()
+								.eq(LimitPersonPromotions::getCompanyId, companyId)
+								.eq(LimitPersonPromotions::getOrderId, orderId)
+								.eq(LimitPersonPromotions::getLimitId, limitId)
+								.eq(LimitPersonPromotions::getItemId, itemId)
+								.eq(LimitPersonPromotions::getDistributorId, distributorId)
+								.in(
+										LimitPersonPromotions::getReserveStatus,
+										RESERVE_RESERVED,
+										RESERVE_CONFIRMED)
+								.last("LIMIT 1"));
+		if (existing != null) {
+			return;
+		}
+		int now = (int) (System.currentTimeMillis() / 1000L);
+		LimitPromotions limit = limitPromotionsMapper.selectById(limitId);
+		if (limit == null) {
+			return;
+		}
+		LimitPersonPromotions row = new LimitPersonPromotions();
+		row.setLimitId(limitId);
+		row.setUserId(userId);
+		row.setItemId(itemId);
+		row.setCompanyId(companyId);
+		row.setNumber((long) number);
+		row.setDistributorId(distributorId);
+		row.setOrderId(orderId);
+		row.setReserveStatus(RESERVE_RESERVED);
+		if (day == 0) {
+			row.setStartTime(limit.getStartTime() != null ? limit.getStartTime() : now);
+			row.setEndTime(limit.getEndTime() != null ? limit.getEndTime() : now);
+		} else {
+			int dayStart = startOfTodayEpochSeconds();
+			row.setStartTime(dayStart);
+			row.setEndTime(dayStart + day * 24 * 3600);
+		}
+		row.setCreated(now);
+		row.setUpdated(now);
+		limitPersonPromotionsMapper.insert(row);
+	}
+
+	/** 支付成功：该订单下占坑行 {@link #RESERVE_RESERVED} → {@link #RESERVE_CONFIRMED}。 */
+	public void confirmForOrder(long companyId, long orderId) {
+		if (companyId <= 0L || orderId <= 0L) {
+			return;
+		}
+		int now = (int) (System.currentTimeMillis() / 1000L);
+		limitPersonPromotionsMapper.update(
+				null,
+				new LambdaUpdateWrapper<LimitPersonPromotions>()
+						.eq(LimitPersonPromotions::getCompanyId, companyId)
+						.eq(LimitPersonPromotions::getOrderId, orderId)
+						.eq(LimitPersonPromotions::getReserveStatus, RESERVE_RESERVED)
+						.set(LimitPersonPromotions::getReserveStatus, RESERVE_CONFIRMED)
+						.set(LimitPersonPromotions::getUpdated, now));
+	}
+
+	/** 取消释放：按取消数量回退，用尽则 {@link #RESERVE_RELEASED}。 */
+	public void releaseForOrder(
+			long companyId,
+			long userId,
+			long orderId,
+			long limitId,
+			long itemId,
+			long distributorId,
+			int cancelQty) {
+		if (companyId <= 0L || orderId <= 0L || cancelQty <= 0 || limitId <= 0L || itemId <= 0L) {
+			return;
+		}
+		LimitPersonPromotions row =
+				limitPersonPromotionsMapper.selectOne(
+						new LambdaQueryWrapper<LimitPersonPromotions>()
+								.eq(LimitPersonPromotions::getCompanyId, companyId)
+								.eq(LimitPersonPromotions::getOrderId, orderId)
+								.eq(LimitPersonPromotions::getLimitId, limitId)
+								.eq(LimitPersonPromotions::getItemId, itemId)
+								.eq(LimitPersonPromotions::getDistributorId, distributorId)
+								.in(
+										LimitPersonPromotions::getReserveStatus,
+										RESERVE_RESERVED,
+										RESERVE_CONFIRMED)
+								.last("LIMIT 1"));
+		if (row == null) {
+			return;
+		}
+		long cur = row.getNumber() != null ? row.getNumber() : 0L;
+		long next = Math.max(0L, cur - cancelQty);
+		int now = (int) (System.currentTimeMillis() / 1000L);
+		row.setNumber(next);
+		row.setUpdated(now);
+		if (next == 0L) {
+			row.setReserveStatus(RESERVE_RELEASED);
+		}
+		limitPersonPromotionsMapper.updateById(row);
+	}
+
 	/** 查询用户在有效限购活动窗口内的累计已购数量（跨店铺累加，对齐 PHP getLimitPersonInfo）。 */
 	public long getLimitPersonBuyNumber(long companyId, long userId, long itemId) {
 		return getLimitPersonBuyNumber(companyId, userId, itemId, null);
@@ -133,6 +249,9 @@ public class LimitPersonBuyService {
 		}
 		long number = 0L;
 		for (LimitPersonPromotions row : rows) {
+			if (RESERVE_RELEASED.equalsIgnoreCase(row.getReserveStatus())) {
+				continue;
+			}
 			Long limitId = row.getLimitId();
 			if (limitId == null || limitId <= 0L) {
 				continue;

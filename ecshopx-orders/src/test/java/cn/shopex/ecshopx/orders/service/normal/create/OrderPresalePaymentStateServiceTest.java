@@ -3,6 +3,7 @@ package cn.shopex.ecshopx.orders.service.normal.create;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -44,6 +45,8 @@ class OrderPresalePaymentStateServiceTest {
 
 	@Mock ObjectProvider<cn.shopex.ecshopx.common.port.order.PresaleLimitReservationPort> limitReservationPort;
 
+	@Mock cn.shopex.ecshopx.common.port.order.PresaleLimitReservationPort presaleLimitPort;
+
 	@Mock PresaleTailPayNoticeSchedulePort schedulePort;
 
 	OrderPresalePaymentStateService service;
@@ -73,6 +76,32 @@ class OrderPresalePaymentStateServiceTest {
 		n.setDepositFee(depositFee);
 		n.setPayStatus(payStatus);
 		return n;
+	}
+
+	@Test
+	void completeDepositDoesNotConsumePresaleLimitWhenAdvancePayRemains() {
+		when(limitReservationPort.getIfAvailable()).thenReturn(presaleLimitPort);
+		OrderPresalePaymentNode deposit = node("deposit", 6000, 0, 0, "NOTPAY");
+		OrderPresalePaymentNode tail = node("tail", 14000, 0, 0, "NOTPAY");
+		when(nodeMapper.selectOne(any())).thenReturn(deposit, tail);
+		NormalOrders order = new NormalOrders();
+		order.setPayStatus("ADVANCE_PAY");
+		when(orderMapper.selectOne(any())).thenReturn(order);
+
+		service.completeDeposit(COMPANY_ID, ORDER_ID, "tid-deposit");
+
+		verify(presaleLimitPort, never()).consume(anyLong(), anyLong());
+	}
+
+	@Test
+	void completeTailConsumesPresaleLimit() {
+		when(limitReservationPort.getIfAvailable()).thenReturn(presaleLimitPort);
+		OrderPresalePaymentNode tail = node("tail", 14000, 0, 0, "NOTPAY");
+		when(nodeMapper.selectOne(any())).thenReturn(tail);
+
+		service.completeTail(COMPANY_ID, ORDER_ID, "tid-tail");
+
+		verify(presaleLimitPort).consume(COMPANY_ID, ORDER_ID);
 	}
 
 	/** AC-004：定金支付成功 → 节点 PAYED + 订单 ADVANCE_PAY（尾款仍有现金，不联动）。 */

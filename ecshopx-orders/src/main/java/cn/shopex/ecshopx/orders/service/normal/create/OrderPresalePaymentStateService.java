@@ -62,11 +62,12 @@ public class OrderPresalePaymentStateService {
 		if (!markNodePayed(node, tradeId)) {
 			return;
 		}
-		consumeLimitReservationIfPresent(companyId, orderId);
+		// 预售限购 consume 延后至尾款/全款付清（定金阶段不占额度终态）
 		// 0 元节点由 10824 分摊产生：不建渠道支付单（AC-003），直接流转
 		updateOrderPayStatus(orderId, "ADVANCE_PAY");
 		completeTailIfFullyCovered(companyId, orderId);
 		scheduleTailPayNoticeIfNeeded(companyId, orderId);
+		maybeConsumeLimitWhenFullyPaid(companyId, orderId);
 	}
 
 	/** ECX-11315：定金完成且仍待付尾款时，按快照 tail_start 调度尾款支付通知。 */
@@ -123,6 +124,7 @@ public class OrderPresalePaymentStateService {
 		if (!markNodePayed(node, tradeId)) {
 			return;
 		}
+		consumeLimitReservationIfPresent(companyId, orderId);
 		updateOrderPayStatus(orderId, "PAYED");
 	}
 
@@ -392,6 +394,23 @@ public class OrderPresalePaymentStateService {
 		PresaleLimitReservationPort port = limitReservationPort.getIfAvailable();
 		if (port != null) {
 			port.consume(companyId, orderId);
+		}
+	}
+
+	/** 定金阶段仅当主单已全额付清（尾款 0 元覆盖等）时消耗预售限购占坑。 */
+	private void maybeConsumeLimitWhenFullyPaid(long companyId, long orderId) {
+		NormalOrders order =
+				orderMapper.selectOne(
+						new LambdaQueryWrapper<NormalOrders>()
+								.eq(NormalOrders::getCompanyId, companyId)
+								.eq(NormalOrders::getOrderId, orderId)
+								.last("LIMIT 1"));
+		if (order == null) {
+			return;
+		}
+		String payStatus = order.getPayStatus() == null ? "" : order.getPayStatus().trim();
+		if ("PAYED".equals(payStatus)) {
+			consumeLimitReservationIfPresent(companyId, orderId);
 		}
 	}
 
