@@ -27,13 +27,18 @@ import cn.shopex.ecshopx.orders.mapper.OrderPromotionsMapper;
 import cn.shopex.ecshopx.promotions.service.LimitPersonBuyService;
 import cn.shopex.ecshopx.promotions.service.SeckillUserBuysStoreService;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.util.CollectionUtils;
 
 /**
@@ -47,6 +52,8 @@ import org.springframework.util.CollectionUtils;
  */
 @Service
 public class OrderQuotaResourcePortImpl implements OrderQuotaResourcePort {
+
+	private static final Logger log = LoggerFactory.getLogger(OrderQuotaResourcePortImpl.class);
 
 	private static final Set<String> STOCK_POOL_TYPES =
 			Set.of(
@@ -255,6 +262,7 @@ public class OrderQuotaResourcePortImpl implements OrderQuotaResourcePort {
 		if (orderId <= 0L) {
 			return;
 		}
+		List<OrderResourceLine> seckillLines = new ArrayList<>();
 		if (!CollectionUtils.isEmpty(lines)) {
 			for (OrderResourceLine line : lines) {
 				if (line == null || line.getQty() <= 0) {
@@ -273,15 +281,7 @@ public class OrderQuotaResourcePortImpl implements OrderQuotaResourcePort {
 							line.getQty());
 				} else if (requiresSeckillQuota(line)) {
 					requireSeckillLineIds(line);
-					long priceFen = Math.max(0, line.getStorePoolNum());
-					seckillUserBuysStoreService.releaseUserBuys(
-							line.getSupplierId(),
-							companyId,
-							userId,
-							orderId,
-							line.getItemId(),
-							line.getQty(),
-							priceFen);
+					seckillLines.add(line);
 				}
 			}
 		}
@@ -292,6 +292,50 @@ public class OrderQuotaResourcePortImpl implements OrderQuotaResourcePort {
 			} else {
 				presaleLimitReservationPort.releaseToRemainingQty(companyId, orderId, remaining);
 			}
+		}
+		releaseSeckillQuotaAfterCommit(companyId, userId, orderId, seckillLines);
+	}
+
+	private void releaseSeckillQuotaAfterCommit(
+			long companyId, long userId, long orderId, List<OrderResourceLine> seckillLines) {
+		if (seckillLines == null || seckillLines.isEmpty()) {
+			return;
+		}
+		Runnable release = () -> releaseSeckillQuotaNow(companyId, userId, orderId, seckillLines);
+		if (TransactionSynchronizationManager.isSynchronizationActive()
+				&& TransactionSynchronizationManager.isActualTransactionActive()) {
+			TransactionSynchronizationManager.registerSynchronization(
+					new TransactionSynchronization() {
+						@Override
+						public void afterCommit() {
+							try {
+								release.run();
+							} catch (RuntimeException e) {
+								log.error(
+										"[quotaRelease] seckill Redis release failed after cancel commit, leftover will retry companyId={} orderId={}",
+										companyId,
+										orderId,
+										e);
+							}
+						}
+					});
+			return;
+		}
+		release.run();
+	}
+
+	private void releaseSeckillQuotaNow(
+			long companyId, long userId, long orderId, List<OrderResourceLine> seckillLines) {
+		for (OrderResourceLine line : seckillLines) {
+			long priceFen = Math.max(0, line.getStorePoolNum());
+			seckillUserBuysStoreService.releaseUserBuys(
+					line.getSupplierId(),
+					companyId,
+					userId,
+					orderId,
+					line.getItemId(),
+					line.getQty(),
+					priceFen);
 		}
 	}
 

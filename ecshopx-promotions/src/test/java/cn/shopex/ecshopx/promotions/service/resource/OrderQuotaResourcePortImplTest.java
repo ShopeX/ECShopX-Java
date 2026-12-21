@@ -207,6 +207,78 @@ class OrderQuotaResourcePortImplTest {
 	}
 
 	@Test
+	void seckillRedisReleaseWaitsUntilCancelCommitsAndSkipsIfCancelRollsBack() {
+		OrderResourceLine seckillQuota =
+				new OrderResourceLine(2L, 16L, 1, "SECKILL_QUOTA", 0L, 501L, 500, "logistics", "seckill", false, false);
+
+		org.springframework.transaction.support.TransactionSynchronizationManager.initSynchronization();
+		org.springframework.transaction.support.TransactionSynchronizationManager.setActualTransactionActive(true);
+		try {
+			port.releaseQuota(1L, 9L, 100L, List.of(seckillQuota));
+			verify(companysRedisTemplate, never())
+					.execute(any(RedisScript.class), anyList(), any(), any(), any(), any(), any(), any(), any());
+
+			for (org.springframework.transaction.support.TransactionSynchronization synchronization :
+					org.springframework.transaction.support.TransactionSynchronizationManager
+							.getSynchronizations()) {
+				synchronization.afterCompletion(
+						org.springframework.transaction.support.TransactionSynchronization.STATUS_ROLLED_BACK);
+			}
+			verify(companysRedisTemplate, never())
+					.execute(any(RedisScript.class), anyList(), any(), any(), any(), any(), any(), any(), any());
+		} finally {
+			org.springframework.transaction.support.TransactionSynchronizationManager.setActualTransactionActive(
+					false);
+			org.springframework.transaction.support.TransactionSynchronizationManager.clearSynchronization();
+		}
+
+		when(companysRedisTemplate.execute(
+						any(RedisScript.class), anyList(), any(), any(), any(), any(), any(), any(), any()))
+				.thenReturn(1L);
+		org.springframework.transaction.support.TransactionSynchronizationManager.initSynchronization();
+		org.springframework.transaction.support.TransactionSynchronizationManager.setActualTransactionActive(true);
+		try {
+			port.releaseQuota(1L, 9L, 100L, List.of(seckillQuota));
+			verify(companysRedisTemplate, never())
+					.execute(any(RedisScript.class), anyList(), any(), any(), any(), any(), any(), any(), any());
+			org.springframework.transaction.support.TransactionSynchronizationManager.setActualTransactionActive(
+					false);
+			for (org.springframework.transaction.support.TransactionSynchronization synchronization :
+					org.springframework.transaction.support.TransactionSynchronizationManager
+							.getSynchronizations()) {
+				synchronization.afterCommit();
+			}
+			verify(companysRedisTemplate)
+					.execute(any(RedisScript.class), anyList(), any(), any(), any(), any(), any(), any(), any());
+		} finally {
+			org.springframework.transaction.support.TransactionSynchronizationManager.setActualTransactionActive(
+					false);
+			org.springframework.transaction.support.TransactionSynchronizationManager.clearSynchronization();
+		}
+	}
+
+	@Test
+	void limitReleaseStillRunsInsideCancelTransaction() {
+		LimitPersonPromotions existing = new LimitPersonPromotions();
+		existing.setId(7L);
+		existing.setNumber(2L);
+		existing.setReserveStatus("RESERVED");
+		when(limitPersonPromotionsMapper.selectOne(any())).thenReturn(existing);
+		when(limitPersonPromotionsMapper.updateById(any(LimitPersonPromotions.class))).thenReturn(1);
+
+		org.springframework.transaction.support.TransactionSynchronizationManager.initSynchronization();
+		org.springframework.transaction.support.TransactionSynchronizationManager.setActualTransactionActive(true);
+		try {
+			port.releaseQuota(1L, 9L, 100L, List.of(limitLine()));
+			verify(limitPersonPromotionsMapper).updateById(any(LimitPersonPromotions.class));
+		} finally {
+			org.springframework.transaction.support.TransactionSynchronizationManager.setActualTransactionActive(
+					false);
+			org.springframework.transaction.support.TransactionSynchronizationManager.clearSynchronization();
+		}
+	}
+
+	@Test
 	void seckillReleaseIsIdempotentForSameOrder() {
 		when(companysRedisTemplate.execute(
 						any(RedisScript.class), anyList(), any(), any(), any(), any(), any(), any(), any()))
