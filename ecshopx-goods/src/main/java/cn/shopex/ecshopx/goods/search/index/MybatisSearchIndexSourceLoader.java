@@ -288,32 +288,38 @@ public class MybatisSearchIndexSourceLoader implements SearchIndexSourceLoader {
 			Map<Long, DistributorItems> distByItemId,
 			long distributorId) {
 		Map<Long, Long> localByItemId = new HashMap<>();
+		Map<Long, Long> frozenByItemId = new HashMap<>();
 		List<Items> indexedRows = new ArrayList<>(skuRows.size());
 		for (Items item : skuRows) {
 			if (item.getItemId() == null) {
 				continue;
 			}
 			long localStore;
+			long localFrozen;
 			if (distributorId > 0) {
 				DistributorItems dist = distByItemId.get(item.getItemId());
 				if (dist != null) {
 					localStore = dist.getStore() != null ? dist.getStore() : 0L;
+					localFrozen = dist.getStoreFrozen() != null ? dist.getStoreFrozen() : 0L;
 				} else if (item.getDistributorId() != null
 						&& item.getDistributorId().longValue() == distributorId) {
 					localStore = item.getStore() != null ? item.getStore().longValue() : 0L;
+					localFrozen = item.getStoreFrozen() != null ? item.getStoreFrozen().longValue() : 0L;
 				} else {
 					continue;
 				}
 			} else {
 				localStore = item.getStore() != null ? item.getStore().longValue() : 0L;
+				localFrozen = item.getStoreFrozen() != null ? item.getStoreFrozen().longValue() : 0L;
 			}
 			localByItemId.put(item.getItemId(), localStore);
+			frozenByItemId.put(item.getItemId(), localFrozen);
 			indexedRows.add(item);
 		}
 		Map<Long, Long> displayByItemId =
 				searchIndexSkuDisplayStoreResolver != null
 						? searchIndexSkuDisplayStoreResolver.resolveAll(
-								companyId, distributorId, indexedRows, localByItemId)
+								companyId, distributorId, indexedRows, localByItemId, frozenByItemId)
 						: Map.of();
 		if (displayByItemId == null) {
 			displayByItemId = Map.of();

@@ -44,7 +44,7 @@ class SearchIndexSkuDisplayStoreResolverTest {
 		item.setItemId(100L);
 		item.setSupplierItemId(282);
 		item.setDistributorId(0);
-		when(itemLogisticsStoreEnricher.resolveLogisticsStore(38L, item)).thenReturn(30);
+		when(itemLogisticsStoreEnricher.resolveLogisticsAvailable(38L, item)).thenReturn(30);
 		when(itemLogisticsStoreEnricher.combineEffectiveStore(38L, 9L, 10, 30)).thenReturn(40);
 
 		assertThat(resolver.resolve(38L, 9L, item, 10L)).isEqualTo(40L);
@@ -63,8 +63,23 @@ class SearchIndexSkuDisplayStoreResolverTest {
 		when(onlineRuleInventoryService.mergedSellable(src, 38L, 9L, 100L)).thenReturn(55);
 
 		assertThat(resolver.resolve(38L, 9L, item, 3L)).isEqualTo(55L);
-		verify(itemLogisticsStoreEnricher, never()).resolveLogisticsStore(anyLong(), org.mockito.ArgumentMatchers.any());
+		verify(itemLogisticsStoreEnricher, never()).resolveLogisticsAvailable(anyLong(), org.mockito.ArgumentMatchers.any());
 		verify(itemLogisticsStoreEnricher, never()).combineEffectiveStore(anyLong(), anyLong(), anyInt(), anyInt());
+	}
+
+	@Test
+	void nonStandardLocalStore_fullyFrozenBookIsNotSellable() {
+		when(itemsCategoryDistributorIdResolver.isOnlineInventoryRuleConsumerEnabled(38L)).thenReturn(false);
+		Items item = new Items();
+		item.setItemId(100L);
+		item.setSupplierItemId(0);
+		item.setSupplierId(0);
+		item.setStore(10);
+		item.setStoreFrozen(10);
+
+		assertThat(resolver.resolve(38L, 0L, item, 10L)).isEqualTo(0L);
+		verify(onlineRuleInventoryService, never())
+				.mergedSellable(org.mockito.ArgumentMatchers.any(), anyLong(), anyLong(), anyLong());
 	}
 
 	@Test

@@ -29,9 +29,9 @@ import org.springframework.stereotype.Component;
  * ES 索引 SKU 有效库存：对齐详情可售口径（忽略 {@code is_market}）。
  *
  * <ul>
- *   <li>standard 且非供应商：线上规则 {@code warehouse + store} 合并可售
- *   <li>供应商：本地店存 + 供应商共享库存，按索引文档门店配送能力合成
- *   <li>其余：本地店存
+ *   <li>standard：线上规则 {@code warehouse + store} 合并可售（账面 − 冻结）
+ *   <li>供应商：本地可用 + 供应商可用，按索引文档门店配送能力合成
+ *   <li>其余：本地可用 = 账面 − 冻结
  * </ul>
  */
 @Component
@@ -51,18 +51,29 @@ public class SearchIndexSkuDisplayStoreResolver {
 	}
 
 	/**
-	 * @param localStore 索引上下文已解析的本地店存（总店 items.store / 门店 distributor_items.store）
+	 * @param localStore 索引上下文已解析的本地店存账面（总店 items.store / 门店 distributor_items.store）
 	 */
 	public long resolve(long companyId, long documentDistributorId, Items item, long localStore) {
+		long frozen = item != null && item.getStoreFrozen() != null ? item.getStoreFrozen().longValue() : 0L;
+		return resolve(companyId, documentDistributorId, item, localStore, frozen);
+	}
+
+	/**
+	 * @param localStore 本地店存账面
+	 * @param localFrozen 与 {@code localStore} 同一池的冻结数量
+	 */
+	public long resolve(
+			long companyId, long documentDistributorId, Items item, long localStore, long localFrozen) {
+		long localAvailable = available(localStore, localFrozen);
 		if (item == null) {
-			return Math.max(localStore, 0L);
+			return localAvailable;
 		}
 		boolean supplier = isSupplier(item);
 		boolean standard = itemsCategoryDistributorIdResolver.isOnlineInventoryRuleConsumerEnabled(companyId);
 		if (standard) {
 			long itemId = item.getItemId() != null ? item.getItemId() : 0L;
 			if (itemId <= 0L) {
-				return Math.max(localStore, 0L);
+				return localAvailable;
 			}
 			return onlineRuleInventoryService.mergedSellable(
 					onlineRuleInventoryService.effectiveSource(companyId, documentDistributorId, itemId),
@@ -71,20 +82,33 @@ public class SearchIndexSkuDisplayStoreResolver {
 					itemId);
 		}
 		if (supplier) {
-			int logistics = itemLogisticsStoreEnricher.resolveLogisticsStore(companyId, item);
+			int logistics = itemLogisticsStoreEnricher.resolveLogisticsAvailable(companyId, item);
 			long capDistributorId =
 					documentDistributorId > 0L
 							? documentDistributorId
 							: (item.getDistributorId() != null ? Math.max(0L, item.getDistributorId()) : 0L);
 			return itemLogisticsStoreEnricher.combineEffectiveStore(
-					companyId, capDistributorId, (int) Math.min(Math.max(localStore, 0L), Integer.MAX_VALUE), logistics);
+					companyId,
+					capDistributorId,
+					(int) Math.min(localAvailable, Integer.MAX_VALUE),
+					logistics);
 		}
-		return Math.max(localStore, 0L);
+		return localAvailable;
 	}
 
-	/** 批量解析：standard 非供应商走 {@link OnlineRuleInventoryService#mergedSellableBatch}。 */
+	/** 批量解析：standard 走 {@link OnlineRuleInventoryService#mergedSellableBatch}。 */
 	public Map<Long, Long> resolveAll(
 			long companyId, long documentDistributorId, List<Items> skuRows, Map<Long, Long> localStoreByItemId) {
+		return resolveAll(companyId, documentDistributorId, skuRows, localStoreByItemId, Map.of());
+	}
+
+	/** 批量解析：非规则路径按本地账面减对应冻结；供应商再合成供应商可用库存。 */
+	public Map<Long, Long> resolveAll(
+			long companyId,
+			long documentDistributorId,
+			List<Items> skuRows,
+			Map<Long, Long> localStoreByItemId,
+			Map<Long, Long> localFrozenByItemId) {
 		Map<Long, Long> out = new HashMap<>();
 		if (skuRows == null || skuRows.isEmpty()) {
 			return out;
@@ -99,6 +123,7 @@ public class SearchIndexSkuDisplayStoreResolver {
 		if (standard && !itemIds.isEmpty()) {
 			merged = onlineRuleInventoryService.mergedSellableBatch(companyId, documentDistributorId, itemIds);
 		}
+		Map<Long, Long> frozenByItemId = localFrozenByItemId != null ? localFrozenByItemId : Map.of();
 		for (Items item : skuRows) {
 			if (item.getItemId() == null) {
 				continue;
@@ -108,10 +133,18 @@ public class SearchIndexSkuDisplayStoreResolver {
 			if (standard && merged.containsKey(itemId)) {
 				out.put(itemId, merged.get(itemId).longValue());
 			} else {
-				out.put(itemId, resolve(companyId, documentDistributorId, item, local));
+				long frozen =
+						frozenByItemId.containsKey(itemId)
+								? frozenByItemId.get(itemId)
+								: (item.getStoreFrozen() != null ? item.getStoreFrozen().longValue() : 0L);
+				out.put(itemId, resolve(companyId, documentDistributorId, item, local, frozen));
 			}
 		}
 		return out;
+	}
+
+	private static long available(long book, long frozen) {
+		return Math.max(0L, Math.max(book, 0L) - Math.max(frozen, 0L));
 	}
 
 	private static boolean isSupplier(Items item) {
