@@ -62,30 +62,48 @@ public class OrderStockFreezeMigrationRunner implements ApplicationRunner {
 		int companiesTouched = 0;
 		int poolsTouched = 0;
 		int unitsMigrated = 0;
+		int bucketsSkippedUnreadable = 0;
 		if (companies != null) {
 			for (Companys company : companies) {
 				if (company == null || company.getCompanyId() == null || company.getCompanyId() <= 0L) {
 					continue;
 				}
+				long companyId = company.getCompanyId();
 				try {
-					MigrationSummary summary = migrationService.migrateCompany(company.getCompanyId());
+					MigrationSummary summary = migrationService.migrateCompany(companyId);
 					if (summary.poolsTouched() > 0) {
 						companiesTouched++;
 					}
 					poolsTouched += summary.poolsTouched();
 					unitsMigrated += summary.unitsMigrated();
+					bucketsSkippedUnreadable += summary.bucketsSkippedUnreadable();
+					log.info(
+							"[stock-freeze-migration] companyId={} poolsTouched={} unitsMigrated={} bucketsSkippedUnreadable={}",
+							companyId,
+							summary.poolsTouched(),
+							summary.unitsMigrated(),
+							summary.bucketsSkippedUnreadable());
+					if (summary.bucketsSkippedUnreadable() > 0) {
+						log.error(
+								"[stock-freeze-migration] companyId={} bucketsSkippedUnreadable={} unreadable buckets skipped",
+								companyId,
+								summary.bucketsSkippedUnreadable());
+					}
 				} catch (RuntimeException ex) {
-					log.error(
-							"[stock-freeze-migration] companyId={} failed, continue next",
-							company.getCompanyId(),
-							ex);
+					log.error("[stock-freeze-migration] companyId={} failed, continue next", companyId, ex);
 				}
 			}
 		}
 		log.info(
-				"[stock-freeze-migration] finished companiesTouched={} poolsTouched={} unitsMigrated={}",
+				"[stock-freeze-migration] finished companiesTouched={} poolsTouched={} unitsMigrated={} bucketsSkippedUnreadable={}",
 				companiesTouched,
 				poolsTouched,
-				unitsMigrated);
+				unitsMigrated,
+				bucketsSkippedUnreadable);
+		if (bucketsSkippedUnreadable > 0) {
+			log.error(
+					"[stock-freeze-migration] finished with bucketsSkippedUnreadable={} unreadable buckets skipped",
+					bucketsSkippedUnreadable);
+		}
 	}
 }
