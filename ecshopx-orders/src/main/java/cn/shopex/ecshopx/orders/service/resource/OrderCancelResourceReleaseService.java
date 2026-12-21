@@ -152,6 +152,20 @@ public class OrderCancelResourceReleaseService {
 		if (cancelQtyByItemId.isEmpty()) {
 			return;
 		}
+		Map<Long, Integer> previousUnreleasedByItemId = new LinkedHashMap<>();
+		for (NormalOrdersItems item : items) {
+			if (item.getId() == null) {
+				continue;
+			}
+			int previousQty =
+					Math.max(0, nz(item.getCancelItemNum()) - cancelQtyByItemId.getOrDefault(item.getId(), 0));
+			if (previousQty > 0) {
+				previousUnreleasedByItemId.put(item.getId(), previousQty);
+			}
+		}
+		if (!previousUnreleasedByItemId.isEmpty()) {
+			releaseLeftoverStock(order, items, previousUnreleasedByItemId);
+		}
 		releaseLines(order, items, cancelQtyByItemId, fullyCanceledRemaining, true);
 	}
 
@@ -360,6 +374,48 @@ public class OrderCancelResourceReleaseService {
 		releaseLeftoverLines(order, items, qtyByItemId, true);
 	}
 
+	private void releaseLeftoverStock(
+			NormalOrders order, List<NormalOrdersItems> items, Map<Long, Integer> qtyByItemId) {
+		long companyId = order.getCompanyId();
+		long orderId = order.getOrderId();
+		List<OrderPromotions> promotions = orderPromotionsMapper.selectList(
+				new LambdaQueryWrapper<OrderPromotions>().eq(OrderPromotions::getMoid, orderId));
+		boolean shareStore = "employee_purchase".equalsIgnoreCase(safe(order.getOrderClass()))
+				&& employeePurchaseOrderCancelRestorePort != null
+				&& employeePurchaseOrderCancelRestorePort.isShareStore(companyId, orderId);
+		List<NormalOrdersItems> scoped = new ArrayList<>();
+		for (NormalOrdersItems item : items) {
+			if (item.getId() != null && qtyByItemId.containsKey(item.getId())) {
+				scoped.add(item);
+			}
+		}
+		List<OrderResourceLine> lines =
+				orderResourceLineFactory.fromPersistedOrder(
+						order,
+						scoped,
+						promotions == null ? List.of() : promotions,
+						shareStore,
+						item -> qtyByItemId.getOrDefault(item.getId(), 0),
+						false,
+						true);
+		List<OrderResourceLine> stockLines =
+				leftoverRetry.leftoverStockLines(companyId, OrderCancelLeftoverRetry.stockLinesOf(lines));
+		if (stockLines.isEmpty()) {
+			return;
+		}
+		try {
+			orderStockResourcePort.releaseStock(companyId, orderId, stockLines);
+			leftoverRetry.consumeLeftoverStock(stockLines);
+		} catch (RuntimeException e) {
+			log.error(
+					"[cancelResourceRelease] leftover stock retry failed, cancel kept companyId={} orderId={}",
+					companyId,
+					orderId,
+					e);
+			throw e;
+		}
+	}
+
 	private void releaseLeftoverLines(
 			NormalOrders order,
 			List<NormalOrdersItems> items,
@@ -389,7 +445,9 @@ public class OrderCancelResourceReleaseService {
 								scoped,
 								promotions == null ? List.of() : promotions,
 								shareStore,
-								item -> qtyByItemId.getOrDefault(item.getId(), 0)),
+								item -> qtyByItemId.getOrDefault(item.getId(), 0),
+								false,
+								true),
 						items);
 		List<OrderResourceLine> stockLines =
 				leftoverRetry.leftoverStockLines(companyId, OrderCancelLeftoverRetry.stockLinesOf(lines));

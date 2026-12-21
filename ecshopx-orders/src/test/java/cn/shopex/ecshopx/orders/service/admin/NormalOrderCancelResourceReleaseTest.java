@@ -174,6 +174,106 @@ class NormalOrderCancelResourceReleaseTest {
 	}
 
 	@Test
+	void failedDualPartialCancelLeftoverKeepsOriginalSplitThenNextCancelUsesPostSuccessSplit() {
+		NormalOrders order = unpaidOrder();
+		order.setPayStatus("PAYED");
+		order.setOrderStatus("PAYED");
+		NormalOrdersItems item = unpaidItem(3, 0, 1);
+		item.setDistributorId(5L);
+		item.setStorePoolNum(1);
+		when(normalOrdersMapper.selectOne(any())).thenReturn(order);
+		when(normalOrdersItemsMapper.selectList(any())).thenReturn(List.of(item));
+		when(orderPromotionsMapper.selectList(any())).thenReturn(List.of());
+		when(onlineInventoryRuleConsumerPort.isOnlineInventoryRuleConsumerEnabled(1L)).thenReturn(true);
+		doThrow(new RuntimeException("stock failed")).when(stockPort).releaseStock(eq(1L), eq(100L), anyList());
+
+		try {
+			releaseService.releaseAlreadyCanceledQty(1L, 100L, Map.of(11L, 1));
+		} catch (RuntimeException ignored) {
+			// first partial cancel keeps cancel qty
+		}
+
+		org.mockito.Mockito.doNothing().when(stockPort).releaseStock(eq(1L), eq(100L), anyList());
+		when(stockPort.leftoverReleaseQty(eq(1L), any(), anyInt())).thenReturn(1);
+
+		releaseService.retryReleaseFromCancelQty(order);
+
+		@SuppressWarnings("unchecked")
+		ArgumentCaptor<List<cn.shopex.ecshopx.common.resource.OrderResourceLine>> leftoverCap =
+				ArgumentCaptor.forClass(List.class);
+		verify(stockPort, org.mockito.Mockito.atLeastOnce())
+				.releaseStock(eq(1L), eq(100L), leftoverCap.capture());
+		cn.shopex.ecshopx.common.resource.OrderResourceLine leftoverLine =
+				leftoverCap.getAllValues().get(leftoverCap.getAllValues().size() - 1).get(0);
+		org.junit.jupiter.api.Assertions.assertEquals(1, leftoverLine.getQty());
+		org.junit.jupiter.api.Assertions.assertEquals(1, leftoverLine.getStorePoolNum());
+		org.junit.jupiter.api.Assertions.assertEquals("DUAL", leftoverLine.getPoolType());
+
+		when(stockPort.leftoverReleaseQty(eq(1L), any(), anyInt())).thenReturn(0);
+		item.setCancelItemNum(2);
+		releaseService.releaseAlreadyCanceledQty(1L, 100L, Map.of(11L, 1));
+
+		@SuppressWarnings("unchecked")
+		ArgumentCaptor<List<cn.shopex.ecshopx.common.resource.OrderResourceLine>> nextCap =
+				ArgumentCaptor.forClass(List.class);
+		verify(stockPort, org.mockito.Mockito.atLeastOnce())
+				.releaseStock(eq(1L), eq(100L), nextCap.capture());
+		cn.shopex.ecshopx.common.resource.OrderResourceLine nextLine =
+				nextCap.getAllValues().get(nextCap.getAllValues().size() - 1).get(0);
+		org.junit.jupiter.api.Assertions.assertEquals(1, nextLine.getQty());
+		org.junit.jupiter.api.Assertions.assertEquals(0, nextLine.getStorePoolNum());
+		org.junit.jupiter.api.Assertions.assertEquals("DUAL", nextLine.getPoolType());
+	}
+
+	@Test
+	void laterDualPartialCancelRetriesFailedPreviousReleaseBeforeUsingRemainingSplit() {
+		NormalOrders order = unpaidOrder();
+		order.setPayStatus("PAYED");
+		order.setOrderStatus("PAYED");
+		NormalOrdersItems item = unpaidItem(3, 0, 1);
+		item.setDistributorId(5L);
+		item.setStorePoolNum(1);
+		when(normalOrdersMapper.selectOne(any())).thenReturn(order);
+		when(normalOrdersItemsMapper.selectList(any())).thenReturn(List.of(item));
+		when(orderPromotionsMapper.selectList(any())).thenReturn(List.of());
+		when(onlineInventoryRuleConsumerPort.isOnlineInventoryRuleConsumerEnabled(1L)).thenReturn(true);
+		doThrow(new RuntimeException("stock failed")).when(stockPort).releaseStock(eq(1L), eq(100L), anyList());
+
+		try {
+			releaseService.releaseAlreadyCanceledQty(1L, 100L, Map.of(11L, 1));
+		} catch (RuntimeException ignored) {
+			// first partial cancel keeps cancel qty
+		}
+
+		org.mockito.Mockito.doNothing().when(stockPort).releaseStock(eq(1L), eq(100L), anyList());
+		when(stockPort.leftoverReleaseQty(eq(1L), any(), anyInt())).thenReturn(1);
+		org.mockito.Mockito.clearInvocations(stockPort);
+		item.setCancelItemNum(2);
+
+		releaseService.releaseAlreadyCanceledQty(1L, 100L, Map.of(11L, 1));
+
+		org.mockito.InOrder inOrder = org.mockito.Mockito.inOrder(stockPort);
+		inOrder.verify(stockPort)
+				.releaseStock(
+						eq(1L),
+						eq(100L),
+						argThat(
+								lines ->
+										lines.size() == 1
+												&& lines.get(0).getQty() == 1
+												&& lines.get(0).getStorePoolNum() == 1));
+		inOrder.verify(stockPort)
+				.releaseStock(
+						eq(1L),
+						eq(100L),
+						argThat(
+								lines ->
+										lines.size() == 1
+												&& lines.get(0).getQty() == 1
+												&& lines.get(0).getStorePoolNum() == 0));
+	}
+
+	@Test
 	void leftoverClippedDualQtyDoesNotReuseOriginalStorePoolNum() {
 		NormalOrders order = unpaidOrder();
 		order.setOrderStatus("CANCEL");
@@ -873,7 +973,7 @@ class NormalOrderCancelResourceReleaseTest {
 		NormalOrders order = unpaidOrder();
 		order.setPayStatus("PAYED");
 		order.setOrderStatus("PAYED");
-		NormalOrdersItems item = unpaidItem(3, 0, 2);
+		NormalOrdersItems item = unpaidItem(3, 0, 1);
 		when(normalOrdersMapper.selectOne(any())).thenReturn(order);
 		when(normalOrdersItemsMapper.selectList(any())).thenReturn(List.of(item));
 		when(orderPromotionsMapper.selectList(any())).thenReturn(List.of());

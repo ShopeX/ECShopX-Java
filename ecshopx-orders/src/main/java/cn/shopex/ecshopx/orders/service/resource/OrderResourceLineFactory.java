@@ -162,7 +162,7 @@ public class OrderResourceLineFactory {
 			List<OrderPromotions> promotions,
 			boolean employeeShareStore,
 			ToIntFunction<NormalOrdersItems> qtyOf) {
-		return fromPersistedOrder(order, items, promotions, employeeShareStore, qtyOf, false);
+		return fromPersistedOrder(order, items, promotions, employeeShareStore, qtyOf, false, false);
 	}
 
 	public List<OrderResourceLine> fromPersistedOrder(
@@ -172,6 +172,18 @@ public class OrderResourceLineFactory {
 			boolean employeeShareStore,
 			ToIntFunction<NormalOrdersItems> qtyOf,
 			boolean liveRemainingFreeze) {
+		return fromPersistedOrder(
+				order, items, promotions, employeeShareStore, qtyOf, liveRemainingFreeze, false);
+	}
+
+	public List<OrderResourceLine> fromPersistedOrder(
+			NormalOrders order,
+			List<NormalOrdersItems> items,
+			List<OrderPromotions> promotions,
+			boolean employeeShareStore,
+			ToIntFunction<NormalOrdersItems> qtyOf,
+			boolean liveRemainingFreeze,
+			boolean cancelQtyUnreleased) {
 		if (order == null || items == null || items.isEmpty() || qtyOf == null) {
 			return List.of();
 		}
@@ -231,7 +243,7 @@ public class OrderResourceLineFactory {
 			boolean dualPoolType = "DUAL".equalsIgnoreCase(poolType) || "MERGED".equalsIgnoreCase(poolType);
 			int storePoolNum =
 					dualPoolType
-							? remainingStoreSplit(item, qty, liveRemainingFreeze)
+							? remainingStoreSplit(item, qty, liveRemainingFreeze, cancelQtyUnreleased)
 							: (item.getStorePoolNum() == null ? 0 : item.getStorePoolNum());
 			String orderItemType = stringVal(item.getOrderItemType());
 			if (orderItemType.isEmpty()) {
@@ -315,13 +327,22 @@ public class OrderResourceLineFactory {
 	}
 
 	static int remainingStoreSplit(NormalOrdersItems item, int thisQty, boolean liveRemainingFreeze) {
+		return remainingStoreSplit(item, thisQty, liveRemainingFreeze, false);
+	}
+
+	static int remainingStoreSplit(
+			NormalOrdersItems item, int thisQty, boolean liveRemainingFreeze, boolean cancelQtyUnreleased) {
 		int originalStore = item == null || item.getStorePoolNum() == null ? 0 : Math.max(0, item.getStorePoolNum());
 		int delivered = item == null || item.getDeliveryItemNum() == null ? 0 : Math.max(0, item.getDeliveryItemNum());
 		int cancelled = item == null || item.getCancelItemNum() == null ? 0 : Math.max(0, item.getCancelItemNum());
-		int consumed =
-				liveRemainingFreeze
-						? delivered + cancelled
-						: delivered + Math.max(0, cancelled - Math.max(0, thisQty));
+		int consumed;
+		if (liveRemainingFreeze) {
+			consumed = delivered + cancelled;
+		} else if (cancelQtyUnreleased) {
+			consumed = delivered;
+		} else {
+			consumed = delivered + Math.max(0, cancelled - Math.max(0, thisQty));
+		}
 		int storeConsumed = Math.min(consumed, originalStore);
 		return Math.max(0, originalStore - storeConsumed);
 	}
