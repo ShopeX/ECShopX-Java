@@ -293,17 +293,15 @@ public class OfflinePaymentDoCheckService {
 		}
 		long userId = order.getUserId() == null ? 0L : order.getUserId();
 		int point = order.getPointUse() == null ? 0 : Math.max(0, order.getPointUse());
-		if (pendingOnly
-				&& !(orderCouponResourcePort.hasUnconfirmedCoupon(companyId, userId, orderId)
-						|| (point > 0
-								&& orderPointResourcePort.hasUnconfirmedPoint(
-										companyId, userId, orderId, point))
-						|| orderQuotaResourcePort.hasUnconfirmedQuota(companyId, orderId))) {
-			return;
+		if (orderCouponResourcePort.hasUnconfirmedCoupon(companyId, userId, orderId)) {
+			orderCouponResourcePort.confirmCoupon(companyId, userId, orderId);
 		}
-		orderCouponResourcePort.confirmCoupon(companyId, userId, orderId);
-		orderPointResourcePort.confirmPoint(companyId, userId, orderId, point);
-		orderQuotaResourcePort.confirmQuota(companyId, orderId);
+		if (point > 0 && orderPointResourcePort.hasUnconfirmedPoint(companyId, userId, orderId, point)) {
+			orderPointResourcePort.confirmPoint(companyId, userId, orderId, point);
+		}
+		if (orderQuotaResourcePort.hasUnconfirmedQuota(companyId, orderId)) {
+			orderQuotaResourcePort.confirmQuota(companyId, orderId);
+		}
 	}
 
 	/** 审核已通过但资产仍待确认时允许重试确认。 */

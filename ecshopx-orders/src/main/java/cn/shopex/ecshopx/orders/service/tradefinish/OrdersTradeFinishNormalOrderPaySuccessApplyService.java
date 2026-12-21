@@ -159,9 +159,15 @@ public class OrdersTradeFinishNormalOrderPaySuccessApplyService {
 								.set(NormalOrders::getOrderStatus, targetOrderStatus)
 								.set(NormalOrders::getPayStatus, "PAYED"));
 		if (updatedNormal <= 0) {
-			if (isFullyPaidOrder(existing)) {
+			NormalOrders reloaded =
+					normalOrdersMapper.selectOne(
+							new LambdaQueryWrapper<NormalOrders>()
+									.eq(NormalOrders::getCompanyId, companyId)
+									.eq(NormalOrders::getOrderId, orderId)
+									.last("LIMIT 1"));
+			if (isFullyPaidOrder(reloaded)) {
 				scheduleConfirmPaidOrderAssetsAfterCommit(
-						companyId, orderId, existing, tradeFinishPayload, true);
+						companyId, orderId, reloaded, tradeFinishPayload, true);
 			}
 			return Optional.empty();
 		}
@@ -566,6 +572,9 @@ public class OrdersTradeFinishNormalOrderPaySuccessApplyService {
 		if (order == null) {
 			return;
 		}
+		if (pendingOnly && !isFullyPaidOrder(order)) {
+			return;
+		}
 		if ("offline_pay".equals(trim(tradeFinishPayload.get("pay_type")))) {
 			return;
 		}
@@ -577,18 +586,19 @@ public class OrdersTradeFinishNormalOrderPaySuccessApplyService {
 		}
 		long userId = order.getUserId() == null ? 0L : order.getUserId();
 		int point = order.getPointUse() == null ? 0 : Math.max(0, order.getPointUse());
-		if (pendingOnly && !hasUnconfirmedPaidOrderAssets(companyId, userId, orderId, point)) {
-			return;
-		}
-		orderCouponResourcePort.confirmCoupon(companyId, userId, orderId);
-		orderPointResourcePort.confirmPoint(companyId, userId, orderId, point);
-		orderQuotaResourcePort.confirmQuota(companyId, orderId);
+		confirmUnconfirmedPaidOrderAssets(companyId, userId, orderId, point);
 	}
 
-	private boolean hasUnconfirmedPaidOrderAssets(long companyId, long userId, long orderId, int point) {
-		return orderCouponResourcePort.hasUnconfirmedCoupon(companyId, userId, orderId)
-				|| (point > 0 && orderPointResourcePort.hasUnconfirmedPoint(companyId, userId, orderId, point))
-				|| orderQuotaResourcePort.hasUnconfirmedQuota(companyId, orderId);
+	private void confirmUnconfirmedPaidOrderAssets(long companyId, long userId, long orderId, int point) {
+		if (orderCouponResourcePort.hasUnconfirmedCoupon(companyId, userId, orderId)) {
+			orderCouponResourcePort.confirmCoupon(companyId, userId, orderId);
+		}
+		if (point > 0 && orderPointResourcePort.hasUnconfirmedPoint(companyId, userId, orderId, point)) {
+			orderPointResourcePort.confirmPoint(companyId, userId, orderId, point);
+		}
+		if (orderQuotaResourcePort.hasUnconfirmedQuota(companyId, orderId)) {
+			orderQuotaResourcePort.confirmQuota(companyId, orderId);
+		}
 	}
 
 	private static boolean isFullyPaidOrder(NormalOrders order) {

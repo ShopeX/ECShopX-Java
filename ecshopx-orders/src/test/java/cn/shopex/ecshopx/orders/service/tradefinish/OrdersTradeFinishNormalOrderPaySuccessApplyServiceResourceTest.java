@@ -3,6 +3,9 @@ package cn.shopex.ecshopx.orders.service.tradefinish;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -28,6 +31,7 @@ import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.junit.jupiter.api.BeforeAll;
@@ -59,6 +63,9 @@ class OrdersTradeFinishNormalOrderPaySuccessApplyServiceResourceTest {
 	private OrdersTradeFinishNormalOrderPaySuccessApplyService service;
 
 	private final AtomicInteger paidUpdates = new AtomicInteger();
+	private final AtomicBoolean couponUnconfirmed = new AtomicBoolean(true);
+	private final AtomicBoolean pointUnconfirmed = new AtomicBoolean(true);
+	private final AtomicBoolean quotaUnconfirmed = new AtomicBoolean(true);
 
 	@BeforeAll
 	static void initMybatisPlusTableMetadata() {
@@ -73,10 +80,39 @@ class OrdersTradeFinishNormalOrderPaySuccessApplyServiceResourceTest {
 	@BeforeEach
 	void stubPaidOrderTransition() {
 		paidUpdates.set(0);
+		couponUnconfirmed.set(true);
+		pointUnconfirmed.set(true);
+		quotaUnconfirmed.set(true);
 		when(normalOrdersMapper.update(any(), any())).thenAnswer(invocation -> paidUpdates.getAndIncrement() == 0 ? 1 : 0);
 		when(orderAssociationsMapper.update(any(), any())).thenReturn(1);
 		when(supplierOrderMapper.update(any(), any())).thenReturn(1);
 		when(normalOrdersItemsMapper.selectList(any())).thenReturn(java.util.List.of());
+		when(couponPort.hasUnconfirmedCoupon(anyLong(), anyLong(), anyLong()))
+				.thenAnswer(invocation -> couponUnconfirmed.get());
+		when(pointPort.hasUnconfirmedPoint(anyLong(), anyLong(), anyLong(), anyInt()))
+				.thenAnswer(invocation -> pointUnconfirmed.get());
+		when(quotaPort.hasUnconfirmedQuota(anyLong(), anyLong())).thenAnswer(invocation -> quotaUnconfirmed.get());
+		doAnswer(
+						invocation -> {
+							couponUnconfirmed.set(false);
+							return null;
+						})
+				.when(couponPort)
+				.confirmCoupon(anyLong(), anyLong(), anyLong());
+		doAnswer(
+						invocation -> {
+							pointUnconfirmed.set(false);
+							return null;
+						})
+				.when(pointPort)
+				.confirmPoint(anyLong(), anyLong(), anyLong(), anyInt());
+		doAnswer(
+						invocation -> {
+							quotaUnconfirmed.set(false);
+							return null;
+						})
+				.when(quotaPort)
+				.confirmQuota(anyLong(), anyLong());
 	}
 
 	@Test
@@ -149,6 +185,74 @@ class OrdersTradeFinishNormalOrderPaySuccessApplyServiceResourceTest {
 		verify(couponPort, times(2)).confirmCoupon(1L, 9L, 100L);
 		verify(pointPort, times(1)).confirmPoint(1L, 9L, 100L, 20);
 		verify(quotaPort, times(1)).confirmQuota(1L, 100L);
+	}
+
+	@Test
+	void retryPartialConfirmSkipsConfirmedPointAndFinishesQuota() {
+		NormalOrders paid = unpaidOrder();
+		paid.setOrderStatus("PAYED");
+		paid.setPayStatus("PAYED");
+		when(normalOrdersMapper.selectOne(any())).thenReturn(paid);
+		when(normalOrdersMapper.update(any(), any())).thenReturn(0);
+		when(couponPort.hasUnconfirmedCoupon(1L, 9L, 100L)).thenReturn(false);
+		when(pointPort.hasUnconfirmedPoint(1L, 9L, 100L, 20)).thenReturn(false);
+		when(quotaPort.hasUnconfirmedQuota(1L, 100L)).thenReturn(true);
+
+		service.markPayedIfNeeded(successPayload(100L, "PAYED"));
+
+		verify(couponPort, never()).confirmCoupon(1L, 9L, 100L);
+		verify(pointPort, never()).confirmPoint(1L, 9L, 100L, 20);
+		verify(quotaPort).confirmQuota(1L, 100L);
+	}
+
+	@Test
+	void confirmFailureKeepsPayedAndRetryConfirmsRemainingAssets() {
+		NormalOrders order = unpaidOrder();
+		when(normalOrdersMapper.selectOne(any())).thenReturn(order);
+		when(normalOrdersMapper.update(any(), any()))
+				.thenAnswer(
+						invocation -> {
+							if ("PAYED".equals(order.getPayStatus()) || "PAYED".equals(order.getOrderStatus())) {
+								return 0;
+							}
+							order.setOrderStatus("PAYED");
+							order.setPayStatus("PAYED");
+							return 1;
+						});
+		when(couponPort.hasUnconfirmedCoupon(1L, 9L, 100L)).thenReturn(true, false);
+		when(pointPort.hasUnconfirmedPoint(1L, 9L, 100L, 20)).thenReturn(true, false);
+		when(quotaPort.hasUnconfirmedQuota(1L, 100L)).thenReturn(true);
+		doThrow(new ResourceException("quota confirm failed"))
+				.doNothing()
+				.when(quotaPort)
+				.confirmQuota(1L, 100L);
+
+		assertThrows(ResourceException.class, () -> service.markPayedIfNeeded(successPayload(100L, "PAYED")));
+		assertEquals("PAYED", order.getPayStatus());
+		assertEquals("PAYED", order.getOrderStatus());
+
+		service.markPayedIfNeeded(successPayload(100L, "PAYED"));
+		verify(couponPort, times(1)).confirmCoupon(1L, 9L, 100L);
+		verify(pointPort, times(1)).confirmPoint(1L, 9L, 100L, 20);
+		verify(quotaPort, times(2)).confirmQuota(1L, 100L);
+	}
+
+	@Test
+	void casMissReloadsPaidOrderAndRetriesPendingConfirm() {
+		NormalOrders stale = unpaidOrder();
+		NormalOrders paid = unpaidOrder();
+		paid.setOrderStatus("PAYED");
+		paid.setPayStatus("PAYED");
+		when(normalOrdersMapper.selectOne(any())).thenReturn(stale, paid);
+		when(normalOrdersMapper.update(any(), any())).thenReturn(0);
+		when(couponPort.hasUnconfirmedCoupon(1L, 9L, 100L)).thenReturn(false);
+		when(pointPort.hasUnconfirmedPoint(1L, 9L, 100L, 20)).thenReturn(false);
+		when(quotaPort.hasUnconfirmedQuota(1L, 100L)).thenReturn(true);
+
+		service.markPayedIfNeeded(successPayload(100L, "PAYED"));
+
+		verify(quotaPort).confirmQuota(1L, 100L);
+		verify(pointPort, never()).confirmPoint(1L, 9L, 100L, 20);
 	}
 
 	private void stubNormalUnpaidOrder() {

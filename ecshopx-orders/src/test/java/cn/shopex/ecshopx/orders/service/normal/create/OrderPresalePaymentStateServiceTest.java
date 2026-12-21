@@ -50,6 +50,12 @@ class OrderPresalePaymentStateServiceTest {
 
 	@Mock PresaleTailPayNoticeSchedulePort schedulePort;
 
+	@Mock cn.shopex.ecshopx.common.resource.OrderCouponResourcePort couponPort;
+
+	@Mock cn.shopex.ecshopx.common.resource.OrderPointResourcePort pointPort;
+
+	@Mock cn.shopex.ecshopx.common.resource.OrderQuotaResourcePort quotaPort;
+
 	OrderPresalePaymentStateService service;
 
 	@BeforeEach
@@ -62,11 +68,21 @@ class OrderPresalePaymentStateServiceTest {
 		service =
 				new OrderPresalePaymentStateService(
 						nodeMapper, orderMapper, tailPayNoticeSchedulePort, limitReservationPort,
-						mock(cn.shopex.ecshopx.common.resource.OrderCouponResourcePort.class),
-						mock(cn.shopex.ecshopx.common.resource.OrderPointResourcePort.class),
-						mock(cn.shopex.ecshopx.common.resource.OrderQuotaResourcePort.class));
+						couponPort, pointPort, quotaPort);
 		when(nodeMapper.update(any(), any(LambdaUpdateWrapper.class))).thenReturn(1);
 		when(orderMapper.update(any(), any(LambdaUpdateWrapper.class))).thenReturn(1);
+	}
+
+	private static NormalOrders paidPresaleOrder() {
+		NormalOrders order = new NormalOrders();
+		order.setCompanyId(COMPANY_ID);
+		order.setOrderId(ORDER_ID);
+		order.setUserId(9L);
+		order.setPointUse(20);
+		order.setPayStatus("PAYED");
+		order.setOrderStatus("PAYED");
+		order.setPayType("wxpay");
+		return order;
 	}
 
 	private OrderPresalePaymentNode node(String type, int amount, int pointFee, int depositFee, String payStatus) {
@@ -120,6 +136,59 @@ class OrderPresalePaymentStateServiceTest {
 		assertThat(service.cashPayable(tail)).isGreaterThan(0);
 		verify(nodeMapper).update(any(), any(LambdaUpdateWrapper.class));
 		verify(orderMapper, times(1)).update(any(), any(LambdaUpdateWrapper.class));
+		verify(couponPort, never()).confirmCoupon(anyLong(), anyLong(), anyLong());
+		verify(pointPort, never()).confirmPoint(anyLong(), anyLong(), anyLong(), org.mockito.ArgumentMatchers.anyInt());
+		verify(quotaPort, never()).confirmQuota(anyLong(), anyLong());
+	}
+
+	@Test
+	void completeFullConfirmsAssetsAfterPayed() {
+		OrderPresalePaymentNode full = node("full", 17000, 0, 0, "NOTPAY");
+		when(nodeMapper.selectOne(any())).thenReturn(full);
+		when(orderMapper.selectOne(any())).thenReturn(paidPresaleOrder());
+		when(couponPort.hasUnconfirmedCoupon(COMPANY_ID, 9L, ORDER_ID)).thenReturn(true);
+		when(pointPort.hasUnconfirmedPoint(COMPANY_ID, 9L, ORDER_ID, 20)).thenReturn(true);
+		when(quotaPort.hasUnconfirmedQuota(COMPANY_ID, ORDER_ID)).thenReturn(true);
+
+		service.completeFull(COMPANY_ID, ORDER_ID, "tid-full");
+
+		verify(couponPort).confirmCoupon(COMPANY_ID, 9L, ORDER_ID);
+		verify(pointPort).confirmPoint(COMPANY_ID, 9L, ORDER_ID, 20);
+		verify(quotaPort).confirmQuota(COMPANY_ID, ORDER_ID);
+	}
+
+	@Test
+	void completeTailConfirmsAssetsAfterPayed() {
+		OrderPresalePaymentNode tail = node("tail", 14000, 0, 0, "NOTPAY");
+		when(nodeMapper.selectOne(any())).thenReturn(tail);
+		when(orderMapper.selectOne(any())).thenReturn(paidPresaleOrder());
+		when(couponPort.hasUnconfirmedCoupon(COMPANY_ID, 9L, ORDER_ID)).thenReturn(true);
+		when(pointPort.hasUnconfirmedPoint(COMPANY_ID, 9L, ORDER_ID, 20)).thenReturn(true);
+		when(quotaPort.hasUnconfirmedQuota(COMPANY_ID, ORDER_ID)).thenReturn(true);
+
+		service.completeTail(COMPANY_ID, ORDER_ID, "tid-tail");
+
+		verify(couponPort).confirmCoupon(COMPANY_ID, 9L, ORDER_ID);
+		verify(pointPort).confirmPoint(COMPANY_ID, 9L, ORDER_ID, 20);
+		verify(quotaPort).confirmQuota(COMPANY_ID, ORDER_ID);
+	}
+
+	@Test
+	void completeFullSkipsConfirmWhenOfflinePay() {
+		OrderPresalePaymentNode full = node("full", 17000, 0, 0, "NOTPAY");
+		when(nodeMapper.selectOne(any())).thenReturn(full);
+		NormalOrders order = paidPresaleOrder();
+		order.setPayType("offline_pay");
+		when(orderMapper.selectOne(any())).thenReturn(order);
+		when(couponPort.hasUnconfirmedCoupon(COMPANY_ID, 9L, ORDER_ID)).thenReturn(true);
+		when(pointPort.hasUnconfirmedPoint(COMPANY_ID, 9L, ORDER_ID, 20)).thenReturn(true);
+		when(quotaPort.hasUnconfirmedQuota(COMPANY_ID, ORDER_ID)).thenReturn(true);
+
+		service.completeFull(COMPANY_ID, ORDER_ID, "tid-full");
+
+		verify(couponPort, never()).confirmCoupon(anyLong(), anyLong(), anyLong());
+		verify(pointPort, never()).confirmPoint(anyLong(), anyLong(), anyLong(), org.mockito.ArgumentMatchers.anyInt());
+		verify(quotaPort, never()).confirmQuota(anyLong(), anyLong());
 	}
 
 	/** ECX-11315：定金完成仍 ADVANCE_PAY 时按快照 tail_start 调度尾款通知。 */

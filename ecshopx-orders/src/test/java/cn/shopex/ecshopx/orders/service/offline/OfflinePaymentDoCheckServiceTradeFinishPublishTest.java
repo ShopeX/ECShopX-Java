@@ -6,6 +6,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -121,6 +122,15 @@ class OfflinePaymentDoCheckServiceTradeFinishPublishTest {
 	@Captor
 	private ArgumentCaptor<Map<String, Object>> tradeRowCaptor;
 
+	@Mock
+	private cn.shopex.ecshopx.common.resource.OrderCouponResourcePort couponPort;
+
+	@Mock
+	private cn.shopex.ecshopx.common.resource.OrderPointResourcePort pointPort;
+
+	@Mock
+	private cn.shopex.ecshopx.common.resource.OrderQuotaResourcePort quotaPort;
+
 	private OfflinePaymentDoCheckService service;
 
 	@BeforeEach
@@ -157,9 +167,9 @@ class OfflinePaymentDoCheckServiceTradeFinishPublishTest {
 				ordersTradeFinishDispatchPublisher,
 				objectMapper,
 				transactionTemplate,
-				mock(cn.shopex.ecshopx.common.resource.OrderCouponResourcePort.class),
-				mock(cn.shopex.ecshopx.common.resource.OrderPointResourcePort.class),
-				mock(cn.shopex.ecshopx.common.resource.OrderQuotaResourcePort.class));
+				couponPort,
+				pointPort,
+				quotaPort);
 	}
 
 	@Test
@@ -258,6 +268,49 @@ class OfflinePaymentDoCheckServiceTradeFinishPublishTest {
 		assertTradeFinishSendOmeProducerKeys(published, companyId, orderIdNum, 9001L);
 		assertTradeFinishPrinterOrderProducerKeys(
 				published, companyId, String.valueOf(orderIdNum), 0L, 10_000, 0);
+	}
+
+	@Test
+	@DisplayName("Already approved with pending quota retries confirm without confirming points again")
+	void doCheck_whenAlreadyApprovedAndQuotaPending_retriesConfirmWithoutDoubleConfirmingPoints() {
+		long paymentId = 10L;
+		long companyId = 88L;
+		long orderIdNum = 42L;
+
+		when(companysValueOps.get("offline_pay_check:" + paymentId)).thenReturn("");
+
+		OfflinePayment approved = new OfflinePayment();
+		approved.setId(paymentId);
+		approved.setCompanyId(companyId);
+		approved.setOrderId(orderIdNum);
+		approved.setCheckStatus(1);
+		when(offlinePaymentMapper.selectById(paymentId)).thenReturn(approved);
+
+		NormalOrders order = new NormalOrders();
+		order.setCompanyId(companyId);
+		order.setOrderId(orderIdNum);
+		order.setUserId(9001L);
+		order.setPointUse(20);
+		order.setPayStatus("PAYED");
+		order.setOrderStatus("PAYED");
+		when(normalOrdersMapper.selectOne(any())).thenReturn(order);
+		when(couponPort.hasUnconfirmedCoupon(companyId, 9001L, orderIdNum)).thenReturn(false);
+		when(pointPort.hasUnconfirmedPoint(companyId, 9001L, orderIdNum, 20)).thenReturn(false);
+		when(quotaPort.hasUnconfirmedQuota(companyId, orderIdNum)).thenReturn(true);
+
+		Map<String, Object> body = new LinkedHashMap<>();
+		body.put("id", paymentId);
+		body.put("order_id", String.valueOf(orderIdNum));
+		body.put("check_status", 1);
+		body.put("bank_account_id", 7L);
+		body.put("pay_fee", "100.00");
+
+		service.doCheck(companyId, 1L, "admin", "op", body);
+
+		verify(couponPort, never()).confirmCoupon(companyId, 9001L, orderIdNum);
+		verify(pointPort, never()).confirmPoint(companyId, 9001L, orderIdNum, 20);
+		verify(quotaPort).confirmQuota(companyId, orderIdNum);
+		verifyNoInteractions(ordersTradeFinishDispatchPublisher);
 	}
 
 	@Test

@@ -468,19 +468,20 @@ public class OrderPresalePaymentStateService {
 		if (order == null) {
 			return;
 		}
-		long userId = order.getUserId() == null ? 0L : order.getUserId();
-		int point = order.getPointUse() == null ? 0 : Math.max(0, order.getPointUse());
-		if (pendingOnly
-				&& !(orderCouponResourcePort.hasUnconfirmedCoupon(companyId, userId, orderId)
-						|| (point > 0
-								&& orderPointResourcePort.hasUnconfirmedPoint(
-										companyId, userId, orderId, point))
-						|| orderQuotaResourcePort.hasUnconfirmedQuota(companyId, orderId))) {
+		if ("offline_pay".equals(order.getPayType() == null ? "" : order.getPayType().trim())) {
 			return;
 		}
-		orderCouponResourcePort.confirmCoupon(companyId, userId, orderId);
-		orderPointResourcePort.confirmPoint(companyId, userId, orderId, point);
-		orderQuotaResourcePort.confirmQuota(companyId, orderId);
+		long userId = order.getUserId() == null ? 0L : order.getUserId();
+		int point = order.getPointUse() == null ? 0 : Math.max(0, order.getPointUse());
+		if (orderCouponResourcePort.hasUnconfirmedCoupon(companyId, userId, orderId)) {
+			orderCouponResourcePort.confirmCoupon(companyId, userId, orderId);
+		}
+		if (point > 0 && orderPointResourcePort.hasUnconfirmedPoint(companyId, userId, orderId, point)) {
+			orderPointResourcePort.confirmPoint(companyId, userId, orderId, point);
+		}
+		if (orderQuotaResourcePort.hasUnconfirmedQuota(companyId, orderId)) {
+			orderQuotaResourcePort.confirmQuota(companyId, orderId);
+		}
 	}
 
 	/** 定金阶段仅当主单已全额付清（尾款 0 元覆盖等）时消耗预售限购占坑。 */
