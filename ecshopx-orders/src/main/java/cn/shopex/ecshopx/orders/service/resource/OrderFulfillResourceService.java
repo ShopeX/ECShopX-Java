@@ -70,6 +70,9 @@ public class OrderFulfillResourceService {
 		}
 		NormalOrders order = loadOrder(companyId, orderId);
 		List<NormalOrdersItems> before = loadItems(companyId, orderId);
+		if (before.isEmpty()) {
+			throw new ResourceException("订单号为" + orderId + "的订单商品明细不存在");
+		}
 		Map<Long, Integer> claimed = new LinkedHashMap<>();
 		for (NormalOrdersItems item : before) {
 			if (item == null || item.getId() == null) {
@@ -95,11 +98,11 @@ public class OrderFulfillResourceService {
 	 * {@code itemRowIds} 为空时处理整单。
 	 */
 	public void fulfillRemaining(long companyId, long orderId, Set<Long> itemRowIds) {
-		NormalOrders order = loadOrderOrNull(companyId, orderId);
-		if (order == null) {
-			return;
-		}
+		NormalOrders order = loadOrder(companyId, orderId);
 		List<NormalOrdersItems> before = loadItems(companyId, orderId);
+		if (before.isEmpty()) {
+			throw new ResourceException("订单号为" + orderId + "的订单商品明细不存在");
+		}
 		Map<Long, Integer> claimed = new LinkedHashMap<>();
 		for (NormalOrdersItems item : before) {
 			if (item == null || item.getId() == null) {
@@ -120,8 +123,11 @@ public class OrderFulfillResourceService {
 
 	private void fulfillClaimed(
 			NormalOrders order, List<NormalOrdersItems> beforeItems, Map<Long, Integer> claimed) {
-		if (order == null || claimed == null || claimed.isEmpty() || orderStockResourcePort == null) {
+		if (order == null || claimed == null || claimed.isEmpty()) {
 			return;
+		}
+		if (orderStockResourcePort == null) {
+			throw new ResourceException("库存履约端口未配置，无法扣账面");
 		}
 		long companyId = order.getCompanyId() == null ? 0L : order.getCompanyId();
 		long orderId = order.getOrderId() == null ? 0L : order.getOrderId();

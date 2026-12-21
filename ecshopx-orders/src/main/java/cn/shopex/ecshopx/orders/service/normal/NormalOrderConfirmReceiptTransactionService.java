@@ -23,11 +23,13 @@ import cn.shopex.ecshopx.orders.domain.OrderAssociations;
 import cn.shopex.ecshopx.orders.mapper.NormalOrdersItemsMapper;
 import cn.shopex.ecshopx.orders.mapper.NormalOrdersMapper;
 import cn.shopex.ecshopx.orders.mapper.OrderAssociationsMapper;
+import cn.shopex.ecshopx.orders.service.resource.OrderFulfillResourceService;
 import cn.shopex.ecshopx.supplier.domain.SupplierOrder;
 import cn.shopex.ecshopx.supplier.mapper.SupplierOrderMapper;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import java.util.List;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -45,6 +47,7 @@ public class NormalOrderConfirmReceiptTransactionService {
 	private final SupplierOrderMapper supplierOrderMapper;
 	private final OrderAssociationsMapper orderAssociationsMapper;
 	private final NormalOrdersMapper normalOrdersMapper;
+	private OrderFulfillResourceService orderFulfillResourceService;
 
 	public NormalOrderConfirmReceiptTransactionService(
 			NormalOrdersItemsMapper normalOrdersItemsMapper,
@@ -55,6 +58,11 @@ public class NormalOrderConfirmReceiptTransactionService {
 		this.supplierOrderMapper = supplierOrderMapper;
 		this.orderAssociationsMapper = orderAssociationsMapper;
 		this.normalOrdersMapper = normalOrdersMapper;
+	}
+
+	@Autowired
+	public void setOrderFulfillResourceService(OrderFulfillResourceService orderFulfillResourceService) {
+		this.orderFulfillResourceService = orderFulfillResourceService;
 	}
 
 	@Transactional(rollbackFor = Exception.class)
@@ -130,6 +138,7 @@ public class NormalOrderConfirmReceiptTransactionService {
 		if (fresh == null) {
 			throw new ResourceException("订单号为" + trimmed + "的订单不存在");
 		}
+		orderFulfillResourceService.fulfillRemaining(companyId, orderIdNum);
 		return fresh;
 	}
 }

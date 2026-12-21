@@ -648,18 +648,15 @@ public class AdminNormalOrderDeliveryCoreService {
 				int num = it.getNum() == null ? 0 : it.getNum();
 				int sent = it.getDeliveryItemNum() == null ? 0 : it.getDeliveryItemNum();
 				int cancelled = it.getCancelItemNum() == null ? 0 : it.getCancelItemNum();
-				int shipQty = num;
-				if (uploadRemaining) {
-					shipQty = Math.max(0, num - sent - cancelled);
-					if (shipQty <= 0) {
-						continue;
-					}
+				int shipQty = Math.max(0, num - sent - cancelled);
+				if (shipQty <= 0) {
+					continue;
 				}
 				OrdersDeliveryItems di = baseDeliveryItem(companyId, orderId, supplierId, now, it);
 				di.setNum(shipQty);
 				deliveryItems.add(di);
-				int newSent = uploadRemaining ? sent + shipQty : num;
-				if (!uploadRemaining || newSent + cancelled >= num) {
+				int newSent = sent + shipQty;
+				if (newSent + cancelled >= num) {
 					fullyShipped.add(it.getId());
 				}
 				itemNums.add(new DeliveryItemNum(it.getId(), sent, newSent));

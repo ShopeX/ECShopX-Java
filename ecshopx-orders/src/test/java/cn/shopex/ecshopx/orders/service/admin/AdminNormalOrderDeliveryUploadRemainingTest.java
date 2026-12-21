@@ -277,10 +277,10 @@ class AdminNormalOrderDeliveryUploadRemainingTest {
 
 		ArgumentCaptor<OrdersDeliveryItems> captor = ArgumentCaptor.forClass(OrdersDeliveryItems.class);
 		verify(ordersDeliveryItemsMapper).insert(captor.capture());
-		assertThat(captor.getValue().getNum()).isEqualTo(5);
+		assertThat(captor.getValue().getNum()).isEqualTo(2);
 
 		String itemUpdates = String.join("|", itemLineUpdateSql);
-		assertThat(itemUpdates).contains("=5}");
+		assertThat(itemUpdates).contains("=4}");
 	}
 
 	@Test

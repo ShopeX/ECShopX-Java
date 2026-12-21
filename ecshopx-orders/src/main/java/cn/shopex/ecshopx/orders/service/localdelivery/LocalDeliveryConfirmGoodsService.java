@@ -21,13 +21,10 @@ import cn.shopex.ecshopx.common.port.localdelivery.DadaLocalDeliveryConfirmGoods
 import cn.shopex.ecshopx.common.port.localdelivery.ShansongLocalDeliveryConfirmGoodsPort;
 import cn.shopex.ecshopx.orders.domain.NormalOrdersRelDada;
 import cn.shopex.ecshopx.orders.mapper.NormalOrdersRelDadaMapper;
-import cn.shopex.ecshopx.orders.service.resource.OrderFulfillResourceService;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import java.util.Locale;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class LocalDeliveryConfirmGoodsService {
@@ -36,7 +33,6 @@ public class LocalDeliveryConfirmGoodsService {
 	private final DadaLocalDeliveryConfirmGoodsPort dadaLocalDeliveryConfirmGoodsPort;
 	private final ShansongLocalDeliveryConfirmGoodsPort shansongLocalDeliveryConfirmGoodsPort;
 	private final String localDeliveryDriver;
-	private OrderFulfillResourceService orderFulfillResourceService;
 
 	public LocalDeliveryConfirmGoodsService(
 			NormalOrdersRelDadaMapper normalOrdersRelDadaMapper,
@@ -49,12 +45,6 @@ public class LocalDeliveryConfirmGoodsService {
 		this.localDeliveryDriver = localDeliveryDriver;
 	}
 
-	@Autowired
-	public void setOrderFulfillResourceService(OrderFulfillResourceService orderFulfillResourceService) {
-		this.orderFulfillResourceService = orderFulfillResourceService;
-	}
-
-	@Transactional(rollbackFor = Exception.class)
 	public void confirmGoods(long companyId, String orderIdParam) {
 		String oid = orderIdParam == null ? "" : orderIdParam.trim();
 		String driver =
@@ -98,7 +88,5 @@ public class LocalDeliveryConfirmGoodsService {
 			}
 			shansongLocalDeliveryConfirmGoodsPort.confirmGoodsReturn(companyId, no);
 		}
-
-		orderFulfillResourceService.fulfillRemaining(companyId, row.getOrderId());
 	}
 }

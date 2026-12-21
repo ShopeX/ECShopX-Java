@@ -25,6 +25,7 @@ import cn.shopex.ecshopx.orders.domain.OrdersDelivery;
 import cn.shopex.ecshopx.orders.mapper.CompanyRelLogisticsMapper;
 import cn.shopex.ecshopx.orders.mapper.NormalOrdersMapper;
 import cn.shopex.ecshopx.orders.mapper.OrdersDeliveryMapper;
+import cn.shopex.ecshopx.orders.service.resource.OrderFulfillResourceService;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import java.nio.charset.StandardCharsets;
@@ -34,6 +35,7 @@ import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataAccessException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
@@ -53,6 +55,7 @@ public class AdminOrderUpdateDeliveryService {
 	private final StringRedisTemplate stringRedisTemplate;
 	private final AdminSelfDeliveryStaffFeeService adminSelfDeliveryStaffFeeService;
 	private final OrderProcessLogPublishPort orderProcessLogPublishPort;
+	private OrderFulfillResourceService orderFulfillResourceService;
 
 	public AdminOrderUpdateDeliveryService(
 			OrdersDeliveryMapper ordersDeliveryMapper,
@@ -67,6 +70,11 @@ public class AdminOrderUpdateDeliveryService {
 		this.stringRedisTemplate = stringRedisTemplate;
 		this.adminSelfDeliveryStaffFeeService = adminSelfDeliveryStaffFeeService;
 		this.orderProcessLogPublishPort = orderProcessLogPublishPort;
+	}
+
+	@Autowired
+	public void setOrderFulfillResourceService(OrderFulfillResourceService orderFulfillResourceService) {
+		this.orderFulfillResourceService = orderFulfillResourceService;
 	}
 
 	@Transactional(rollbackFor = Exception.class)
@@ -161,6 +169,9 @@ public class AdminOrderUpdateDeliveryService {
 		int n = normalOrdersMapper.update(null, uw);
 		if (n != 1) {
 			throw new ResourceException("未查询到更新数据");
+		}
+		if ("DONE".equals(status)) {
+			orderFulfillResourceService.fulfillRemaining(companyId, order.getOrderId());
 		}
 
 		LinkedHashMap<String, Object> logParams = new LinkedHashMap<>(params);
