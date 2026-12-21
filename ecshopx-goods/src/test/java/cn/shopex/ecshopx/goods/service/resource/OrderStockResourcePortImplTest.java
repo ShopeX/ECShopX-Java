@@ -101,6 +101,15 @@ class OrderStockResourcePortImplTest {
 	}
 
 	@Test
+	void migrateLegacyOpenFreezeIncreasesBookAndFrozen() {
+		when(itemsMapper.selectOne(any())).thenReturn(item(16L, 7, 1));
+		when(itemsMapper.update(any(), any())).thenReturn(1);
+		port.migrateLegacyOpenFreeze(1L, line(16L, 2), 2);
+		assertEquals(9, port.lastBook());
+		assertEquals(3, port.lastFrozen());
+	}
+
+	@Test
 	void cacheReadFailureDoesNotReportReleaseCacheAsSynced() {
 		when(itemsMapper.selectOne(any())).thenThrow(new RuntimeException("pool read failed"));
 

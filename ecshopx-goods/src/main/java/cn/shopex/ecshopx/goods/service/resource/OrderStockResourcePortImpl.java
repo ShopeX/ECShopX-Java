@@ -61,7 +61,8 @@ public class OrderStockResourcePortImpl implements OrderStockResourcePort {
 	private enum StockAction {
 		FREEZE,
 		FULFILL,
-		RELEASE
+		RELEASE,
+		MIGRATE_LEGACY
 	}
 
 	private final ItemsMapper itemsMapper;
@@ -336,6 +337,36 @@ public class OrderStockResourcePortImpl implements OrderStockResourcePort {
 	}
 
 	@Override
+	public String stockFreezeBucketKey(long companyId, OrderResourceLine line) {
+		if (line == null) {
+			return "";
+		}
+		return frozenPoolKey(companyId, line);
+	}
+
+	@Override
+	public int readFrozen(long companyId, OrderResourceLine line) {
+		if (line == null || line.getItemId() <= 0L) {
+			return 0;
+		}
+		try {
+			return frozenOf(companyId, line);
+		} catch (RuntimeException ex) {
+			return 0;
+		}
+	}
+
+	@Override
+	@Transactional
+	public void migrateLegacyOpenFreeze(long companyId, OrderResourceLine line, int gapQty) {
+		if (line == null || gapQty <= 0 || line.getItemId() <= 0L) {
+			return;
+		}
+		OrderResourceLine gapLine = copyLine(line, gapQty, line.getPoolType());
+		applyLines(companyId, 0L, List.of(gapLine), StockAction.MIGRATE_LEGACY);
+	}
+
+	@Override
 	public boolean hasFrozenCovering(long companyId, long orderId, List<OrderResourceLine> lines) {
 		if (lines == null || lines.isEmpty()) {
 			return false;
@@ -556,6 +587,16 @@ public class OrderStockResourcePortImpl implements OrderStockResourcePort {
 				lastFrozen = frozen - qty;
 				scheduleReleaseCache(() -> adjustPlatformRedis(line.getItemId(), qty, 0L));
 			}
+			case MIGRATE_LEGACY -> {
+				assertUpdated(itemsMapper.update(
+						null,
+						new LambdaUpdateWrapper<Items>()
+								.eq(Items::getCompanyId, companyId)
+								.eq(Items::getItemId, line.getItemId())
+								.setSql("store = store + " + qty + ", store_frozen = store_frozen + " + qty)));
+				lastBook = book + qty;
+				lastFrozen = frozen + qty;
+			}
 			default -> throw new IllegalStateException("unexpected action");
 		}
 	}
@@ -611,6 +652,17 @@ public class OrderStockResourcePortImpl implements OrderStockResourcePort {
 				lastFrozen = frozen - qty;
 				scheduleReleaseCache(() -> adjustPlatformRedis(line.getItemId(), qty, distributorId));
 			}
+			case MIGRATE_LEGACY -> {
+				assertUpdated(distributorItemsMapper.update(
+						null,
+						new LambdaUpdateWrapper<DistributorItems>()
+								.eq(DistributorItems::getCompanyId, companyId)
+								.eq(DistributorItems::getDistributorId, distributorId)
+								.eq(DistributorItems::getItemId, line.getItemId())
+								.setSql("store = store + " + qty + ", store_frozen = store_frozen + " + qty)));
+				lastBook = book + qty;
+				lastFrozen = frozen + qty;
+			}
 			default -> throw new IllegalStateException("unexpected action");
 		}
 	}
@@ -660,6 +712,16 @@ public class OrderStockResourcePortImpl implements OrderStockResourcePort {
 				lastFrozen = frozen - qty;
 				scheduleReleaseCache(() -> adjustSupplierRedis(supplierItemId, qty));
 			}
+			case MIGRATE_LEGACY -> {
+				assertUpdated(supplierItemsMapper.update(
+						null,
+						new LambdaUpdateWrapper<SupplierItems>()
+								.eq(SupplierItems::getCompanyId, companyId)
+								.eq(SupplierItems::getItemId, supplierItemId)
+								.setSql("store = store + " + qty + ", store_frozen = store_frozen + " + qty)));
+				lastBook = book + qty;
+				lastFrozen = frozen + qty;
+			}
 			default -> throw new IllegalStateException("unexpected action");
 		}
 	}
@@ -670,7 +732,10 @@ public class OrderStockResourcePortImpl implements OrderStockResourcePort {
 		}
 		long distributorId = line.getDistributorId();
 		int need = line.getQty();
-		if (action != StockAction.FREEZE && need > 0 && !line.isStorePoolSplitPersisted()) {
+		if (action != StockAction.FREEZE
+				&& action != StockAction.MIGRATE_LEGACY
+				&& need > 0
+				&& !line.isStorePoolSplitPersisted()) {
 			throw new ResourceException("双来源库存分摊未回写");
 		}
 		int storeQty;
@@ -787,6 +852,20 @@ public class OrderStockResourcePortImpl implements OrderStockResourcePort {
 				lastBook = book;
 				lastFrozen = frozen - qty;
 			}
+			case MIGRATE_LEGACY -> {
+				assertUpdated(supplierItemsMapper.update(
+						null,
+						new LambdaUpdateWrapper<SupplierItems>()
+								.eq(SupplierItems::getCompanyId, companyId)
+								.eq(SupplierItems::getItemId, supplierItemId)
+								.setSql(
+										"presale_stock = presale_stock + "
+												+ qty
+												+ ", presale_stock_frozen = presale_stock_frozen + "
+												+ qty)));
+				lastBook = book + qty;
+				lastFrozen = frozen + qty;
+			}
 			default -> throw new IllegalStateException("unexpected action");
 		}
 	}
@@ -829,6 +908,20 @@ public class OrderStockResourcePortImpl implements OrderStockResourcePort {
 								.setSql("presale_stock_frozen = presale_stock_frozen - " + qty)));
 				lastBook = book;
 				lastFrozen = frozen - qty;
+			}
+			case MIGRATE_LEGACY -> {
+				assertUpdated(itemsMapper.update(
+						null,
+						new LambdaUpdateWrapper<Items>()
+								.eq(Items::getCompanyId, companyId)
+								.eq(Items::getItemId, itemId)
+								.setSql(
+										"presale_stock = presale_stock + "
+												+ qty
+												+ ", presale_stock_frozen = presale_stock_frozen + "
+												+ qty)));
+				lastBook = book + qty;
+				lastFrozen = frozen + qty;
 			}
 			default -> throw new IllegalStateException("unexpected action");
 		}
@@ -883,6 +976,16 @@ public class OrderStockResourcePortImpl implements OrderStockResourcePort {
 				lastBook = book;
 				lastFrozen = frozen - qty;
 				scheduleReleaseCache(() -> adjustRedisCounter("pointsmall_item_store:" + line.getItemId(), qty));
+			}
+			case MIGRATE_LEGACY -> {
+				assertUpdated(pointsmallItemsMapper.update(
+						null,
+						new LambdaUpdateWrapper<PointsmallItems>()
+								.eq(PointsmallItems::getCompanyId, companyId)
+								.eq(PointsmallItems::getItemId, line.getItemId())
+								.setSql("store = store + " + qty + ", store_frozen = store_frozen + " + qty)));
+				lastBook = book + qty;
+				lastFrozen = frozen + qty;
 			}
 			default -> throw new IllegalStateException("unexpected action");
 		}
@@ -949,6 +1052,21 @@ public class OrderStockResourcePortImpl implements OrderStockResourcePort {
 				lastFrozen = frozen - qty;
 				scheduleReleaseCache(() -> adjustRedisHash(redisKey, field, qty));
 			}
+			case MIGRATE_LEGACY -> {
+				assertUpdated(seckillRelGoodsMapper.update(
+						null,
+						new LambdaUpdateWrapper<SeckillRelGoods>()
+								.eq(SeckillRelGoods::getCompanyId, companyId)
+								.eq(SeckillRelGoods::getSeckillId, seckillId)
+								.eq(SeckillRelGoods::getItemId, line.getItemId())
+								.setSql(
+										"activity_store = activity_store + "
+												+ qty
+												+ ", activity_store_frozen = activity_store_frozen + "
+												+ qty)));
+				lastBook = book + qty;
+				lastFrozen = frozen + qty;
+			}
 			default -> throw new IllegalStateException("unexpected action");
 		}
 	}
@@ -1012,6 +1130,21 @@ public class OrderStockResourcePortImpl implements OrderStockResourcePort {
 				lastBook = book;
 				lastFrozen = frozen - qty;
 				scheduleReleaseCache(() -> adjustRedisCounter(redisKey, qty));
+			}
+			case MIGRATE_LEGACY -> {
+				assertUpdated(promotionGroupsRelGoodsMapper.update(
+						null,
+						new LambdaUpdateWrapper<PromotionGroupsRelGoods>()
+								.eq(PromotionGroupsRelGoods::getCompanyId, companyId)
+								.eq(PromotionGroupsRelGoods::getGroupsActivityId, actId)
+								.eq(PromotionGroupsRelGoods::getItemId, line.getItemId())
+								.setSql(
+										"activity_store = activity_store + "
+												+ qty
+												+ ", activity_store_frozen = activity_store_frozen + "
+												+ qty)));
+				lastBook = book + qty;
+				lastFrozen = frozen + qty;
 			}
 			default -> throw new IllegalStateException("unexpected action");
 		}
@@ -1087,6 +1220,16 @@ public class OrderStockResourcePortImpl implements OrderStockResourcePort {
 								line.getItemId(),
 								qty);
 					}
+					case MIGRATE_LEGACY ->
+							jdbcTemplate.update(
+									"UPDATE employee_purchase_activity_items SET "
+											+ "activity_store = activity_store + ?, activity_store_frozen = activity_store_frozen + ? "
+											+ "WHERE company_id = ? AND activity_id = ? AND item_id = ?",
+									qty,
+									qty,
+									companyId,
+									activityId,
+									line.getItemId());
 				};
 		assertUpdated(rows);
 		final int releaseBook = book;
@@ -1104,7 +1247,7 @@ public class OrderStockResourcePortImpl implements OrderStockResourcePort {
 												line.getItemId(),
 												releaseBook - releaseFrozen + qty,
 												qty));
-				case FULFILL -> {
+				case FULFILL, MIGRATE_LEGACY -> {
 					/* Redis 可售缓存不变 */
 				}
 			}
@@ -1132,6 +1275,10 @@ public class OrderStockResourcePortImpl implements OrderStockResourcePort {
 			case RELEASE -> {
 				lastBook = book;
 				lastFrozen = frozen - qty;
+			}
+			case MIGRATE_LEGACY -> {
+				lastBook = book + qty;
+				lastFrozen = frozen + qty;
 			}
 		}
 	}

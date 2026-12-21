@@ -83,4 +83,19 @@ public interface OrderStockResourcePort {
 				&& leftover.getItemId() > 0L
 				&& leftover.getItemId() == open.getItemId();
 	}
+
+	/** 读取订单行路由到的库存池当前冻结量。 */
+	default int readFrozen(long companyId, OrderResourceLine line) {
+		return 0;
+	}
+
+	/** 与冻结路由一致的库存池键，用于迁移/对账汇总。 */
+	default String stockFreezeBucketKey(long companyId, OrderResourceLine line) {
+		return line == null ? "" : String.valueOf(line.getItemId());
+	}
+
+	/**
+	 * 上线迁移：把尚未入账的剩余占用同时加回账面并写入冻结（可用不变）。{@code gapQty} 须为正。
+	 */
+	default void migrateLegacyOpenFreeze(long companyId, OrderResourceLine line, int gapQty) {}
 }
