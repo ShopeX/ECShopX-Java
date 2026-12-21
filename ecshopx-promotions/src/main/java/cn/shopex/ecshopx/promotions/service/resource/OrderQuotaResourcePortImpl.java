@@ -17,15 +17,20 @@
 package cn.shopex.ecshopx.promotions.service.resource;
 
 import cn.shopex.ecshopx.common.exception.ResourceException;
+import cn.shopex.ecshopx.common.port.order.PresaleLimitReservationPort;
 import cn.shopex.ecshopx.common.resource.OrderQuotaResourcePort;
 import cn.shopex.ecshopx.common.resource.OrderResourceLine;
 import cn.shopex.ecshopx.orders.domain.NormalOrdersItems;
+import cn.shopex.ecshopx.orders.domain.OrderPromotions;
 import cn.shopex.ecshopx.orders.mapper.NormalOrdersItemsMapper;
+import cn.shopex.ecshopx.orders.mapper.OrderPromotionsMapper;
 import cn.shopex.ecshopx.promotions.service.LimitPersonBuyService;
 import cn.shopex.ecshopx.promotions.service.SeckillUserBuysStoreService;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -57,21 +62,61 @@ public class OrderQuotaResourcePortImpl implements OrderQuotaResourcePort {
 	private final LimitPersonBuyService limitPersonBuyService;
 	private final SeckillUserBuysStoreService seckillUserBuysStoreService;
 	private final NormalOrdersItemsMapper normalOrdersItemsMapper;
+	private final OrderPromotionsMapper orderPromotionsMapper;
+	private final PresaleLimitReservationPort presaleLimitReservationPort;
 
 	public OrderQuotaResourcePortImpl(
 			LimitPersonBuyService limitPersonBuyService,
 			SeckillUserBuysStoreService seckillUserBuysStoreService) {
-		this(limitPersonBuyService, seckillUserBuysStoreService, null);
+		this(
+				limitPersonBuyService,
+				seckillUserBuysStoreService,
+				null,
+				null,
+				(PresaleLimitReservationPort) null);
+	}
+
+	public OrderQuotaResourcePortImpl(
+			LimitPersonBuyService limitPersonBuyService,
+			SeckillUserBuysStoreService seckillUserBuysStoreService,
+			NormalOrdersItemsMapper normalOrdersItemsMapper) {
+		this(
+				limitPersonBuyService,
+				seckillUserBuysStoreService,
+				normalOrdersItemsMapper,
+				null,
+				(PresaleLimitReservationPort) null);
+	}
+
+	public OrderQuotaResourcePortImpl(
+			LimitPersonBuyService limitPersonBuyService,
+			SeckillUserBuysStoreService seckillUserBuysStoreService,
+			NormalOrdersItemsMapper normalOrdersItemsMapper,
+			OrderPromotionsMapper orderPromotionsMapper,
+			PresaleLimitReservationPort presaleLimitReservationPort) {
+		this.limitPersonBuyService = limitPersonBuyService;
+		this.seckillUserBuysStoreService = seckillUserBuysStoreService;
+		this.normalOrdersItemsMapper = normalOrdersItemsMapper;
+		this.orderPromotionsMapper = orderPromotionsMapper;
+		this.presaleLimitReservationPort = presaleLimitReservationPort;
 	}
 
 	@org.springframework.beans.factory.annotation.Autowired
 	public OrderQuotaResourcePortImpl(
 			LimitPersonBuyService limitPersonBuyService,
 			SeckillUserBuysStoreService seckillUserBuysStoreService,
-			NormalOrdersItemsMapper normalOrdersItemsMapper) {
-		this.limitPersonBuyService = limitPersonBuyService;
-		this.seckillUserBuysStoreService = seckillUserBuysStoreService;
-		this.normalOrdersItemsMapper = normalOrdersItemsMapper;
+			NormalOrdersItemsMapper normalOrdersItemsMapper,
+			OrderPromotionsMapper orderPromotionsMapper,
+			org.springframework.beans.factory.ObjectProvider<PresaleLimitReservationPort>
+					presaleLimitReservationPort) {
+		this(
+				limitPersonBuyService,
+				seckillUserBuysStoreService,
+				normalOrdersItemsMapper,
+				orderPromotionsMapper,
+				presaleLimitReservationPort == null
+						? null
+						: presaleLimitReservationPort.getIfAvailable());
 	}
 
 	@Override
@@ -144,11 +189,15 @@ public class OrderQuotaResourcePortImpl implements OrderQuotaResourcePort {
 		if (items == null || items.isEmpty()) {
 			return false;
 		}
+		Map<Long, Long> activityByItemId = seckillActivityIdByItemId(orderId);
 		for (NormalOrdersItems item : items) {
 			if (item == null || item.getItemId() == null || item.getItemId() <= 0L) {
 				continue;
 			}
-			long seckillId = item.getActId() == null ? 0L : item.getActId();
+			long seckillId = activityByItemId.getOrDefault(item.getItemId(), 0L);
+			if (seckillId <= 0L) {
+				seckillId = item.getActId() == null ? 0L : item.getActId();
+			}
 			int cancelQty = item.getCancelItemNum() == null ? 0 : Math.max(0, item.getCancelItemNum());
 			if (seckillId <= 0L || cancelQty <= 0) {
 				continue;
@@ -164,38 +213,74 @@ public class OrderQuotaResourcePortImpl implements OrderQuotaResourcePort {
 	}
 
 	@Override
-	@Transactional(rollbackFor = Exception.class)
-	public void releaseQuota(long companyId, long userId, long orderId, List<OrderResourceLine> lines) {
-		if (orderId <= 0L || CollectionUtils.isEmpty(lines)) {
-			return;
+	public boolean hasUnreleasedPresaleLimit(long companyId, long orderId) {
+		return presaleLimitReservationPort != null
+				&& presaleLimitReservationPort.hasUnreleased(companyId, orderId);
+	}
+
+	private Map<Long, Long> seckillActivityIdByItemId(long orderId) {
+		Map<Long, Long> activityByItemId = new LinkedHashMap<>();
+		if (orderPromotionsMapper == null || orderId <= 0L) {
+			return activityByItemId;
 		}
-		for (OrderResourceLine line : lines) {
-			if (line == null || line.getQty() <= 0) {
+		List<OrderPromotions> promotions =
+				orderPromotionsMapper.selectList(
+						new LambdaQueryWrapper<OrderPromotions>()
+								.eq(OrderPromotions::getMoid, orderId)
+								.eq(OrderPromotions::getActivityType, "limited_time_sale"));
+		if (promotions == null) {
+			return activityByItemId;
+		}
+		for (OrderPromotions promo : promotions) {
+			if (promo == null || promo.getItemId() == null || promo.getItemId() <= 0L) {
 				continue;
 			}
-			String pool = upperPool(line);
-			if ("LIMIT".equals(pool)) {
-				requireLimitLineIds(line);
-				limitPersonBuyService.releaseForOrder(
-						companyId,
-						userId,
-						orderId,
-						line.getSupplierId(),
-						line.getItemId(),
-						line.getDistributorId(),
-						line.getQty());
-			} else if (requiresSeckillQuota(line)) {
-				requireSeckillLineIds(line);
-				long priceFen = Math.max(0, line.getStorePoolNum());
-				seckillUserBuysStoreService.releaseUserBuys(
-						line.getSupplierId(),
-						companyId,
-						userId,
-						orderId,
-						line.getItemId(),
-						line.getQty(),
-						priceFen);
+			long activityId = promo.getActivityId() == null ? 0L : promo.getActivityId();
+			if (activityId > 0L) {
+				activityByItemId.putIfAbsent(promo.getItemId(), activityId);
 			}
+		}
+		return activityByItemId;
+	}
+
+	@Override
+	@Transactional(rollbackFor = Exception.class)
+	public void releaseQuota(long companyId, long userId, long orderId, List<OrderResourceLine> lines) {
+		if (orderId <= 0L) {
+			return;
+		}
+		if (!CollectionUtils.isEmpty(lines)) {
+			for (OrderResourceLine line : lines) {
+				if (line == null || line.getQty() <= 0) {
+					continue;
+				}
+				String pool = upperPool(line);
+				if ("LIMIT".equals(pool)) {
+					requireLimitLineIds(line);
+					limitPersonBuyService.releaseForOrder(
+							companyId,
+							userId,
+							orderId,
+							line.getSupplierId(),
+							line.getItemId(),
+							line.getDistributorId(),
+							line.getQty());
+				} else if (requiresSeckillQuota(line)) {
+					requireSeckillLineIds(line);
+					long priceFen = Math.max(0, line.getStorePoolNum());
+					seckillUserBuysStoreService.releaseUserBuys(
+							line.getSupplierId(),
+							companyId,
+							userId,
+							orderId,
+							line.getItemId(),
+							line.getQty(),
+							priceFen);
+				}
+			}
+		}
+		if (presaleLimitReservationPort != null) {
+			presaleLimitReservationPort.release(companyId, orderId);
 		}
 	}
 

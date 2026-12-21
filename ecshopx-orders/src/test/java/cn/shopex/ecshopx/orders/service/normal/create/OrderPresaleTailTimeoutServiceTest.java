@@ -156,6 +156,16 @@ class OrderPresaleTailTimeoutServiceTest {
 		verify(presaleStockReleasePort, org.mockito.Mockito.never()).release(org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.anyInt());
 	}
 
+	@Test
+	void timeoutCancelReleasesPresaleLimitThroughCancelSideEffects() {
+		when(nodeMapper.selectOne(any())).thenReturn(
+				node("deposit", "PAYED", 6000, 300), node("tail", "NOTPAY", 14000, 700));
+
+		service.handleTimeout(order(SNAPSHOT_REFUNDABLE), 1790000001);
+
+		verify(normalOrderCronService).applyPresaleTimeoutCancelSideEffects(org.mockito.ArgumentMatchers.any());
+	}
+
 	/** 周期判断（可复用）：窗口内 true；快照缺失 false。 */
 	@Test
 	void inTailWindowBoundaryCheck() {

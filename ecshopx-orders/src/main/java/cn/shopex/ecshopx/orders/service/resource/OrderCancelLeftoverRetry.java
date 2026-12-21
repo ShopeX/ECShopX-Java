@@ -139,6 +139,7 @@ final class OrderCancelLeftoverRetry {
 		Map<Long, Integer> remainingFreezeByItemId = remainingFreezeByItemId(items);
 		boolean limitLeft = orderQuotaResourcePort.hasUnreleasedQuota(companyId, orderId);
 		boolean seckillLeft = orderQuotaResourcePort.hasUnreleasedSeckillQuota(companyId, orderId);
+		boolean presaleLeft = orderQuotaResourcePort.hasUnreleasedPresaleLimit(companyId, orderId);
 		for (OrderResourceLine line : lines) {
 			if (line == null) {
 				continue;
@@ -163,6 +164,11 @@ final class OrderCancelLeftoverRetry {
 			} else if ("SECKILL_QUOTA".equalsIgnoreCase(pool) && seckillLeft) {
 				quota.add(line);
 			}
+		}
+		if (presaleLeft) {
+			quota.add(
+					new OrderResourceLine(
+							0L, 0L, 1, "PRESALE_LIMIT", 0L, 0L, 0, "", "normal", true, false));
 		}
 		return quota;
 	}

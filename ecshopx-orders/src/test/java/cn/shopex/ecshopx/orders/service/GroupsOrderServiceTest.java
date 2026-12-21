@@ -110,12 +110,12 @@ class GroupsOrderServiceTest {
 		when(normalOrdersMapper.selectCount(any(LambdaQueryWrapper.class))).thenReturn(0L);
 		service.scheduleCancelOrders();
 		ArgumentCaptor<LambdaQueryWrapper<NormalOrders>> cap = ArgumentCaptor.forClass(LambdaQueryWrapper.class);
-		verify(normalOrdersMapper, org.mockito.Mockito.atLeastOnce()).selectCount(cap.capture());
+		verify(orderCancelResourceReleaseService).retryCanceledLeftoverReleases(cap.capture());
 		String leftoverSql =
-				String.valueOf(cap.getAllValues().get(cap.getAllValues().size() - 1).getSqlSegment())
-						+ String.valueOf(
-								cap.getAllValues().get(cap.getAllValues().size() - 1).getParamNameValuePairs());
+				String.valueOf(cap.getValue().getSqlSegment())
+						+ String.valueOf(cap.getValue().getParamNameValuePairs());
 		assertThat(leftoverSql).contains("cancel_resource_pending");
+		assertThat(leftoverSql).contains("groups");
 		assertThat(leftoverSql).doesNotContain("update_time");
 	}
 

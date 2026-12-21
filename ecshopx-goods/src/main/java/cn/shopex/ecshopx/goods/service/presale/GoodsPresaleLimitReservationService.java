@@ -98,6 +98,22 @@ public class GoodsPresaleLimitReservationService {
 						.set(GoodsPresaleLimitReservation::getUpdated, now));
 	}
 
+	public boolean hasUnreleased(long companyId, long orderId) {
+		if (companyId <= 0L || orderId <= 0L) {
+			return false;
+		}
+		Long count =
+				mapper.selectCount(
+						new LambdaQueryWrapper<GoodsPresaleLimitReservation>()
+								.eq(GoodsPresaleLimitReservation::getCompanyId, companyId)
+								.eq(GoodsPresaleLimitReservation::getOrderId, orderId)
+								.in(
+										GoodsPresaleLimitReservation::getStatus,
+										GoodsPresaleLimitReservation.STATUS_RESERVED,
+										GoodsPresaleLimitReservation.STATUS_CONSUMED));
+		return count != null && count > 0L;
+	}
+
 	@Transactional(rollbackFor = Exception.class)
 	public void release(long companyId, long orderId) {
 		if (orderId <= 0) {

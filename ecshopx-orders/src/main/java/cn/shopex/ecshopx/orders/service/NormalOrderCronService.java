@@ -146,7 +146,8 @@ public class NormalOrderCronService {
 			normalOrdersMapper.update(null,
 					new LambdaUpdateWrapper<NormalOrders>()
 							.in(NormalOrders::getOrderId, orderIds)
-							.set(NormalOrders::getOrderStatus, "CANCEL"));
+							.set(NormalOrders::getOrderStatus, "CANCEL")
+							.set(NormalOrders::getCancelResourcePending, 1));
 			orderAssociationsMapper.update(null,
 					new LambdaUpdateWrapper<OrderAssociations>()
 							.in(OrderAssociations::getOrderId, orderIds)
@@ -291,7 +292,8 @@ public class NormalOrderCronService {
 			normalOrdersMapper.update(null,
 					new LambdaUpdateWrapper<NormalOrders>()
 							.in(NormalOrders::getOrderId, orderIds)
-							.set(NormalOrders::getOrderStatus, "CANCEL"));
+							.set(NormalOrders::getOrderStatus, "CANCEL")
+							.set(NormalOrders::getCancelResourcePending, 1));
 			orderAssociationsMapper.update(null,
 					new LambdaUpdateWrapper<OrderAssociations>()
 							.in(OrderAssociations::getOrderId, orderIds)
@@ -414,45 +416,18 @@ public class NormalOrderCronService {
 	}
 
 	private static LambdaQueryWrapper<NormalOrders> canceledNormalRetryQuery() {
-		return new LambdaQueryWrapper<NormalOrders>()
-				.eq(NormalOrders::getOrderStatus, "CANCEL")
-				.eq(NormalOrders::getCancelResourcePending, 1)
+		return OrderCancelResourceReleaseService.canceledLeftoverRetryQuery()
 				.in(NormalOrders::getOrderClass, List.of("normal", "shopguide", "employee_purchase", "shopadmin"))
 				.notIn(NormalOrders::getPayType, List.of("offline_pay"));
 	}
 
 	private static LambdaQueryWrapper<NormalOrders> canceledOfflinePayRetryQuery() {
-		return new LambdaQueryWrapper<NormalOrders>()
-				.eq(NormalOrders::getOrderStatus, "CANCEL")
-				.eq(NormalOrders::getCancelResourcePending, 1)
+		return OrderCancelResourceReleaseService.canceledLeftoverRetryQuery()
 				.eq(NormalOrders::getPayType, "offline_pay");
 	}
 
 	private void retryCanceledLeftoverReleases(LambdaQueryWrapper<NormalOrders> countQuery) {
-		long totalCount = normalOrdersMapper.selectCount(countQuery);
-		if (totalCount <= 0L) {
-			return;
-		}
-		int totalPage = (int) Math.ceil((double) totalCount / PAGE_SIZE);
-		for (int i = 1; i <= totalPage; i++) {
-			int offset = (i - 1) * PAGE_SIZE;
-			LambdaQueryWrapper<NormalOrders> pageQuery =
-					countQuery.clone().orderByAsc(NormalOrders::getOrderId).last("LIMIT " + offset + "," + PAGE_SIZE);
-			List<NormalOrders> result = normalOrdersMapper.selectList(pageQuery);
-			if (result == null || result.isEmpty()) {
-				continue;
-			}
-			for (NormalOrders order : result) {
-				try {
-					orderCancelResourceReleaseService.retryReleaseFromCancelQty(order);
-				} catch (RuntimeException e) {
-					log.warn(
-							"[scheduleCancelOrders] leftover retry failed, cancel kept, orderId={}",
-							order.getOrderId(),
-							e);
-				}
-			}
-		}
+		orderCancelResourceReleaseService.retryCanceledLeftoverReleases(countQuery);
 	}
 
 	private Map<String, Object> buildScheduleCancelNormalOrderProcessLogEntities(NormalOrders order) {

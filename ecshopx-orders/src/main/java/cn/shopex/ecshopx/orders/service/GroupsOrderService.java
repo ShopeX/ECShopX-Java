@@ -100,7 +100,8 @@ public class GroupsOrderService {
 			normalOrdersMapper.update(null,
 					new LambdaUpdateWrapper<NormalOrders>()
 							.in(NormalOrders::getOrderId, orderIds)
-							.set(NormalOrders::getOrderStatus, "CANCEL"));
+							.set(NormalOrders::getOrderStatus, "CANCEL")
+							.set(NormalOrders::getCancelResourcePending, 1));
 
 			// 3-4-B: 批量更新关联单状态为 CANCEL
 			orderAssociationsMapper.update(null,
@@ -136,37 +137,9 @@ public class GroupsOrderService {
 	}
 
 	private void retryCanceledLeftoverReleases() {
-		LambdaQueryWrapper<NormalOrders> query =
-				new LambdaQueryWrapper<NormalOrders>()
-						.eq(NormalOrders::getOrderStatus, "CANCEL")
-						.eq(NormalOrders::getCancelResourcePending, 1)
-						.eq(NormalOrders::getOrderClass, "groups");
-		long totalCount = normalOrdersMapper.selectCount(query);
-		if (totalCount <= 0L) {
-			return;
-		}
-		int totalPage = (int) Math.ceil((double) totalCount / PAGE_SIZE);
-		for (int i = 1; i <= totalPage; i++) {
-			int offset = (i - 1) * PAGE_SIZE;
-			List<NormalOrders> result =
-					normalOrdersMapper.selectList(
-							query.clone()
-									.orderByAsc(NormalOrders::getOrderId)
-									.last("LIMIT " + offset + "," + PAGE_SIZE));
-			if (result == null || result.isEmpty()) {
-				continue;
-			}
-			for (NormalOrders order : result) {
-				try {
-					orderCancelResourceReleaseService.retryReleaseFromCancelQty(order);
-				} catch (RuntimeException e) {
-					log.warn(
-							"[groupsScheduleCancel] leftover retry failed, cancel kept, orderId={}",
-							order.getOrderId(),
-							e);
-				}
-			}
-		}
+		orderCancelResourceReleaseService.retryCanceledLeftoverReleases(
+				OrderCancelResourceReleaseService.canceledLeftoverRetryQuery()
+						.eq(NormalOrders::getOrderClass, "groups"));
 	}
 
 	private Map<String, Object> buildOrderDataMap(NormalOrders order) {

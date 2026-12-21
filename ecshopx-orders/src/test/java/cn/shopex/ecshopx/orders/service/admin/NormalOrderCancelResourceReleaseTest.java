@@ -1475,6 +1475,114 @@ class NormalOrderCancelResourceReleaseTest {
 		org.junit.jupiter.api.Assertions.assertTrue(sawCleared);
 	}
 
+	@Test
+	void unpaidPresaleCancelReleasesPresaleLimit() {
+		NormalOrders order = unpaidOrder();
+		order.setIsPresale(true);
+		stubUnpaidCancel(order, unpaidItem(2, 0, 0));
+
+		cronService.scheduleCancelOrders();
+
+		verify(quotaPort).releaseQuota(eq(1L), eq(9L), eq(100L), anyList());
+	}
+
+	@Test
+	void presaleTailTimeoutCancelReleasesPresaleLimit() {
+		NormalOrders order = unpaidOrder();
+		order.setIsPresale(true);
+		order.setPayStatus("ADVANCE_PAY");
+		order.setOrderStatus("CANCEL");
+		NormalOrdersItems item = unpaidItem(2, 0, 0);
+		when(normalOrdersItemsMapper.selectList(any())).thenReturn(List.of(item));
+		when(orderPromotionsMapper.selectList(any())).thenReturn(List.of());
+
+		releaseService.cancelRemainingAndRelease(order);
+
+		verify(quotaPort).releaseQuota(eq(1L), eq(9L), eq(100L), anyList());
+	}
+
+	@Test
+	void leftoverRetryFinishesFailedPresaleLimitRelease() {
+		NormalOrders order = unpaidOrder();
+		order.setIsPresale(true);
+		order.setOrderStatus("CANCEL");
+		order.setCancelResourcePending(1);
+		NormalOrdersItems item = unpaidItem(2, 0, 2);
+		when(normalOrdersItemsMapper.selectList(any())).thenReturn(List.of(item));
+		when(orderPromotionsMapper.selectList(any())).thenReturn(List.of());
+		when(stockPort.leftoverReleaseQty(eq(1L), any(), anyInt())).thenReturn(0);
+		when(quotaPort.hasUnreleasedPresaleLimit(1L, 100L)).thenReturn(true);
+
+		releaseService.retryReleaseFromCancelQty(order);
+
+		verify(quotaPort).releaseQuota(eq(1L), eq(9L), eq(100L), anyList());
+	}
+
+	@Test
+	void cancelOrderWithRemainingFreezeAndZeroPendingIsLeftoverRetried() {
+		NormalOrders order = unpaidOrder();
+		order.setOrderStatus("CANCEL");
+		order.setCancelResourcePending(0);
+		NormalOrdersItems item = unpaidItem(2, 0, 0);
+		when(normalOrdersMapper.selectCount(any())).thenReturn(0L, 1L);
+		when(normalOrdersMapper.selectList(any())).thenReturn(List.of(order));
+		when(normalOrdersItemsMapper.selectList(any())).thenReturn(List.of(item));
+		when(orderPromotionsMapper.selectList(any())).thenReturn(List.of());
+
+		cronService.scheduleCancelOrders();
+
+		@SuppressWarnings("unchecked")
+		ArgumentCaptor<LambdaQueryWrapper<NormalOrders>> cap =
+				ArgumentCaptor.forClass(LambdaQueryWrapper.class);
+		verify(normalOrdersMapper, times(2)).selectCount(cap.capture());
+		String leftoverSql =
+				String.valueOf(cap.getAllValues().get(1).getSqlSegment())
+						+ String.valueOf(cap.getAllValues().get(1).getParamNameValuePairs());
+		org.junit.jupiter.api.Assertions.assertTrue(
+				leftoverSql.contains("IFNULL(num,0)")
+						|| leftoverSql.contains("delivery_item_num")
+						|| leftoverSql.contains("cancel_item_num"),
+				"CANCEL leftover scan must still pick remaining freeze when pending was never set");
+		verify(normalOrdersItemsMapper).update(eq(null), any());
+		verify(stockPort).releaseStock(eq(1L), eq(100L), anyList());
+	}
+
+	@Test
+	void leftoverSeckillUsesPromotionActivityIdWhenItemActIdMissing() {
+		NormalOrders order = unpaidOrder();
+		order.setOrderStatus("CANCEL");
+		order.setOrderClass("seckill");
+		order.setCancelResourcePending(1);
+		NormalOrdersItems item = unpaidItem(2, 0, 2);
+		item.setActId(0L);
+		OrderPromotions promo = new OrderPromotions();
+		promo.setMoid(100L);
+		promo.setItemId(200L);
+		promo.setActivityId(77L);
+		promo.setActivityType("limited_time_sale");
+		when(normalOrdersItemsMapper.selectList(any())).thenReturn(List.of(item));
+		when(orderPromotionsMapper.selectList(any())).thenReturn(List.of(promo));
+		when(stockPort.leftoverReleaseQty(eq(1L), any(), anyInt())).thenReturn(0);
+		when(quotaPort.hasUnreleasedSeckillQuota(1L, 100L)).thenReturn(true);
+
+		releaseService.retryReleaseFromCancelQty(order);
+
+		verify(quotaPort)
+				.releaseQuota(
+						eq(1L),
+						eq(9L),
+						eq(100L),
+						argThat(
+								lines ->
+										lines.stream()
+												.anyMatch(
+														line ->
+																"SECKILL_QUOTA"
+																				.equalsIgnoreCase(
+																						line.getPoolType())
+																		&& line.getSupplierId() == 77L)));
+	}
+
 	private void stubDualLeftoverAgainstOpen(
 			NormalOrders leftover,
 			NormalOrdersItems leftoverItem,

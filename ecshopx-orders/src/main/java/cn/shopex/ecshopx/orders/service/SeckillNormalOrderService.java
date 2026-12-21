@@ -91,7 +91,8 @@ public class SeckillNormalOrderService {
 			normalOrdersMapper.update(null,
 					new LambdaUpdateWrapper<NormalOrders>()
 							.in(NormalOrders::getOrderId, orderIds)
-							.set(NormalOrders::getOrderStatus, "CANCEL"));
+							.set(NormalOrders::getOrderStatus, "CANCEL")
+							.set(NormalOrders::getCancelResourcePending, 1));
 			orderAssociationsMapper.update(null,
 					new LambdaUpdateWrapper<OrderAssociations>()
 							.in(OrderAssociations::getOrderId, orderIds)
@@ -118,38 +119,10 @@ public class SeckillNormalOrderService {
 	}
 
 	private void retryCanceledLeftoverReleases() {
-		LambdaQueryWrapper<NormalOrders> query =
-				new LambdaQueryWrapper<NormalOrders>()
-						.eq(NormalOrders::getOrderStatus, "CANCEL")
-						.eq(NormalOrders::getCancelResourcePending, 1)
+		orderCancelResourceReleaseService.retryCanceledLeftoverReleases(
+				OrderCancelResourceReleaseService.canceledLeftoverRetryQuery()
 						.eq(NormalOrders::getOrderClass, "seckill")
-						.eq(NormalOrders::getOrderType, "normal");
-		long totalCount = normalOrdersMapper.selectCount(query);
-		if (totalCount <= 0L) {
-			return;
-		}
-		int totalPage = (int) Math.ceil((double) totalCount / PAGE_SIZE);
-		for (int i = 1; i <= totalPage; i++) {
-			int offset = (i - 1) * PAGE_SIZE;
-			List<NormalOrders> result =
-					normalOrdersMapper.selectList(
-							query.clone()
-									.orderByAsc(NormalOrders::getOrderId)
-									.last("LIMIT " + offset + "," + PAGE_SIZE));
-			if (result == null || result.isEmpty()) {
-				continue;
-			}
-			for (NormalOrders order : result) {
-				try {
-					orderCancelResourceReleaseService.retryReleaseFromCancelQty(order);
-				} catch (RuntimeException e) {
-					log.warn(
-							"[seckillScheduleCancel] leftover retry failed, cancel kept, orderId={}",
-							order.getOrderId(),
-							e);
-				}
-			}
-		}
+						.eq(NormalOrders::getOrderType, "normal"));
 	}
 
 	private LambdaQueryWrapper<NormalOrders> baseCancelQuery(long autoCancelThreshold) {

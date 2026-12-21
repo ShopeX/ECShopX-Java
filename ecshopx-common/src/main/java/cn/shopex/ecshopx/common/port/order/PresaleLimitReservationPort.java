@@ -37,4 +37,9 @@ public interface PresaleLimitReservationPort {
 
 	/** 关单/取消：RESERVED 或 CONSUMED → RELEASED。 */
 	void release(long companyId, long orderId);
+
+	/** 该订单仍有 RESERVED/CONSUMED 预售限购占坑。 */
+	default boolean hasUnreleased(long companyId, long orderId) {
+		return false;
+	}
 }

@@ -63,6 +63,15 @@ class OrderQuotaResourcePortImplTest {
 	@Mock
 	private HashOperations<String, Object, Object> hashOperations;
 
+	@Mock
+	private cn.shopex.ecshopx.orders.mapper.NormalOrdersItemsMapper normalOrdersItemsMapper;
+
+	@Mock
+	private cn.shopex.ecshopx.orders.mapper.OrderPromotionsMapper orderPromotionsMapper;
+
+	@Mock
+	private cn.shopex.ecshopx.common.port.order.PresaleLimitReservationPort presaleLimitReservationPort;
+
 	private OrderQuotaResourcePortImpl port;
 
 	@BeforeEach
@@ -70,11 +79,20 @@ class OrderQuotaResourcePortImplTest {
 		MybatisConfiguration cfg = new MybatisConfiguration();
 		MapperBuilderAssistant assistant = new MapperBuilderAssistant(cfg, "");
 		TableInfoHelper.initTableInfo(assistant, LimitPersonPromotions.class);
+		TableInfoHelper.initTableInfo(
+				assistant, cn.shopex.ecshopx.orders.domain.NormalOrdersItems.class);
+		TableInfoHelper.initTableInfo(assistant, cn.shopex.ecshopx.orders.domain.OrderPromotions.class);
 		LimitPersonBuyService limitPersonBuyService =
 				new LimitPersonBuyService(limitPersonPromotionsMapper, limitPromotionsMapper);
 		SeckillUserBuysStoreService seckillUserBuysStoreService =
 				new SeckillUserBuysStoreService(companysRedisTemplate);
-		port = new OrderQuotaResourcePortImpl(limitPersonBuyService, seckillUserBuysStoreService);
+		port =
+				new OrderQuotaResourcePortImpl(
+						limitPersonBuyService,
+						seckillUserBuysStoreService,
+						normalOrdersItemsMapper,
+						orderPromotionsMapper,
+						presaleLimitReservationPort);
 	}
 
 	@Test
@@ -242,6 +260,36 @@ class OrderQuotaResourcePortImplTest {
 		port.releaseQuota(1L, 9L, 100L, List.of(seckillQuota));
 
 		verify(hashOperations, never()).increment("seckill_buy_data:1", "user_buy_store:501:9:16", -1L);
+	}
+
+	@Test
+	void releaseQuotaAlsoReleasesPresaleLimitReservation() {
+		port.releaseQuota(1L, 9L, 100L, List.of());
+
+		verify(presaleLimitReservationPort).release(1L, 100L);
+	}
+
+	@Test
+	void hasUnreleasedSeckillQuotaUsesPromotionActivityIdWhenItemActIdMissing() {
+		cn.shopex.ecshopx.orders.domain.NormalOrdersItems item =
+				new cn.shopex.ecshopx.orders.domain.NormalOrdersItems();
+		item.setCompanyId(1L);
+		item.setOrderId(100L);
+		item.setItemId(16L);
+		item.setActId(0L);
+		item.setCancelItemNum(2);
+		when(normalOrdersItemsMapper.selectList(any())).thenReturn(List.of(item));
+		cn.shopex.ecshopx.orders.domain.OrderPromotions promo =
+				new cn.shopex.ecshopx.orders.domain.OrderPromotions();
+		promo.setMoid(100L);
+		promo.setItemId(16L);
+		promo.setActivityId(501L);
+		promo.setActivityType("limited_time_sale");
+		when(orderPromotionsMapper.selectList(any())).thenReturn(List.of(promo));
+		when(companysRedisTemplate.opsForHash()).thenReturn(hashOperations);
+		when(hashOperations.get("seckill_buy_data:1", "order_quota_released:100:501:16")).thenReturn("0");
+
+		assertThat(port.hasUnreleasedSeckillQuota(1L, 100L)).isTrue();
 	}
 
 	private static OrderResourceLine limitLine() {

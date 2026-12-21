@@ -138,6 +138,7 @@ public class OrderPresaleTailTimeoutService {
 		ou.eq(NormalOrders::getOrderId, order.getOrderId())
 				.in(NormalOrders::getPayStatus, "ADVANCE_PAY", "TAIL_PAY");
 		ou.set(NormalOrders::getOrderStatus, "CANCEL");
+		ou.set(NormalOrders::getCancelResourcePending, 1);
 		ou.set(NormalOrders::getPayStatus, "CLOSED");
 		ou.set(NormalOrders::getTailPayDeadline, null);
 		ou.set(NormalOrders::getUpdateTime, now);

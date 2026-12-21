@@ -47,4 +47,9 @@ public interface OrderQuotaResourcePort {
 	default boolean hasUnreleasedSeckillQuota(long companyId, long orderId) {
 		return false;
 	}
+
+	/** 该订单仍有未释放的预售会员限购占坑。 */
+	default boolean hasUnreleasedPresaleLimit(long companyId, long orderId) {
+		return false;
+	}
 }

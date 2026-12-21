@@ -743,9 +743,8 @@ public class OrderCancelResourceReleaseService {
 			progress.pointDone = true;
 		}
 		if (!progress.quotaDone) {
-			if (!quotaLines.isEmpty()) {
-				orderQuotaResourcePort.releaseQuota(companyId, userId, orderId, quotaLines);
-			}
+			orderQuotaResourcePort.releaseQuota(
+					companyId, userId, orderId, quotaLines == null ? List.of() : quotaLines);
 			progress.quotaDone = true;
 		}
 	}
@@ -900,6 +899,52 @@ public class OrderCancelResourceReleaseService {
 			return order.getPoint();
 		}
 		return order.getPointUse() == null ? 0 : Math.max(0, order.getPointUse());
+	}
+
+	/** CANCEL leftover 分页重试。调用方保留 orderClass / payType 过滤。 */
+	public void retryCanceledLeftoverReleases(LambdaQueryWrapper<NormalOrders> countQuery) {
+		if (countQuery == null) {
+			return;
+		}
+		long totalCount = normalOrdersMapper.selectCount(countQuery);
+		if (totalCount <= 0L) {
+			return;
+		}
+		int totalPage = (int) Math.ceil((double) totalCount / 20.0d);
+		for (int i = 1; i <= totalPage; i++) {
+			int offset = (i - 1) * 20;
+			LambdaQueryWrapper<NormalOrders> pageQuery =
+					countQuery.clone().orderByAsc(NormalOrders::getOrderId).last("LIMIT " + offset + "," + 20);
+			List<NormalOrders> result = normalOrdersMapper.selectList(pageQuery);
+			if (result == null || result.isEmpty()) {
+				continue;
+			}
+			for (NormalOrders order : result) {
+				try {
+					retryReleaseFromCancelQty(order);
+				} catch (RuntimeException e) {
+					log.warn(
+							"[cancelResourceRelease] leftover retry failed, cancel kept, orderId={}",
+							order == null ? null : order.getOrderId(),
+							e);
+				}
+			}
+		}
+	}
+
+	public static LambdaQueryWrapper<NormalOrders> canceledLeftoverRetryQuery() {
+		return new LambdaQueryWrapper<NormalOrders>()
+				.eq(NormalOrders::getOrderStatus, "CANCEL")
+				.and(
+						w ->
+								w.eq(NormalOrders::getCancelResourcePending, 1)
+										.or()
+										.apply(
+												"EXISTS (SELECT 1 FROM orders_normal_orders_items i"
+														+ " WHERE i.order_id = orders_normal_orders.order_id"
+														+ " AND i.company_id = orders_normal_orders.company_id"
+														+ " AND IFNULL(i.num,0) - IFNULL(i.delivery_item_num,0)"
+														+ " - IFNULL(i.cancel_item_num,0) > 0)"));
 	}
 
 	/** 部分取消失败后，PAYED 且已写入取消数量的订单继续 leftover 释放。 */
