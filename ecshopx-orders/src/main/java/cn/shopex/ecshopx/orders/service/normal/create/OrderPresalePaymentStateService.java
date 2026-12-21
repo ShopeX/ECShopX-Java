@@ -3,6 +3,9 @@ package cn.shopex.ecshopx.orders.service.normal.create;
 import cn.shopex.ecshopx.common.dispatch.PresaleTailPayNoticeSchedulePort;
 import cn.shopex.ecshopx.common.exception.ResourceException;
 import cn.shopex.ecshopx.common.port.order.PresaleLimitReservationPort;
+import cn.shopex.ecshopx.common.resource.OrderCouponResourcePort;
+import cn.shopex.ecshopx.common.resource.OrderPointResourcePort;
+import cn.shopex.ecshopx.common.resource.OrderQuotaResourcePort;
 import cn.shopex.ecshopx.orders.domain.NormalOrders;
 import cn.shopex.ecshopx.orders.domain.OrderPresalePaymentNode;
 import cn.shopex.ecshopx.orders.mapper.NormalOrdersMapper;
@@ -39,15 +42,27 @@ public class OrderPresalePaymentStateService {
 
 	private final ObjectProvider<PresaleLimitReservationPort> limitReservationPort;
 
+	private final OrderCouponResourcePort orderCouponResourcePort;
+
+	private final OrderPointResourcePort orderPointResourcePort;
+
+	private final OrderQuotaResourcePort orderQuotaResourcePort;
+
 	public OrderPresalePaymentStateService(
 			OrderPresalePaymentNodeMapper nodeMapper,
 			NormalOrdersMapper orderMapper,
 			ObjectProvider<PresaleTailPayNoticeSchedulePort> tailPayNoticeSchedulePort,
-			ObjectProvider<PresaleLimitReservationPort> limitReservationPort) {
+			ObjectProvider<PresaleLimitReservationPort> limitReservationPort,
+			OrderCouponResourcePort orderCouponResourcePort,
+			OrderPointResourcePort orderPointResourcePort,
+			OrderQuotaResourcePort orderQuotaResourcePort) {
 		this.nodeMapper = nodeMapper;
 		this.orderMapper = orderMapper;
 		this.tailPayNoticeSchedulePort = tailPayNoticeSchedulePort;
 		this.limitReservationPort = limitReservationPort;
+		this.orderCouponResourcePort = orderCouponResourcePort;
+		this.orderPointResourcePort = orderPointResourcePort;
+		this.orderQuotaResourcePort = orderQuotaResourcePort;
 	}
 
 	/** 定金节点支付完成：PAYED + 订单流转（全额覆盖时联动完成尾款，C5 边界）。 */
@@ -104,8 +119,9 @@ public class OrderPresalePaymentStateService {
 		if (!markNodePayed(node, tradeId)) {
 			return;
 		}
-		consumeLimitReservationIfPresent(companyId, orderId);
 		updateOrderPayStatus(orderId, "PAYED");
+		confirmPaidOrderAssets(companyId, orderId);
+		consumeLimitReservationIfPresent(companyId, orderId);
 	}
 
 	/** 尾款节点支付完成：PAYED + 订单 PAYED（尾款窗口校验由创建支付单处负责）。 */
@@ -124,8 +140,9 @@ public class OrderPresalePaymentStateService {
 		if (!markNodePayed(node, tradeId)) {
 			return;
 		}
-		consumeLimitReservationIfPresent(companyId, orderId);
 		updateOrderPayStatus(orderId, "PAYED");
+		confirmPaidOrderAssets(companyId, orderId);
+		consumeLimitReservationIfPresent(companyId, orderId);
 	}
 
 	/**
@@ -343,6 +360,7 @@ public class OrderPresalePaymentStateService {
 		ou.set(NormalOrders::getTailPayDeadline, null);
 		ou.set(NormalOrders::getUpdateTime, now);
 		orderMapper.update(null, ou);
+		confirmPaidOrderAssets(companyId, orderId);
 	}
 
 	/**
@@ -395,6 +413,24 @@ public class OrderPresalePaymentStateService {
 		if (port != null) {
 			port.consume(companyId, orderId);
 		}
+	}
+
+	/** 预售仅在全款或尾款完成后确认券/积分/限购；确认失败抛错，允许重试。 */
+	private void confirmPaidOrderAssets(long companyId, long orderId) {
+		NormalOrders order =
+				orderMapper.selectOne(
+						new LambdaQueryWrapper<NormalOrders>()
+								.eq(NormalOrders::getCompanyId, companyId)
+								.eq(NormalOrders::getOrderId, orderId)
+								.last("LIMIT 1"));
+		if (order == null) {
+			return;
+		}
+		long userId = order.getUserId() == null ? 0L : order.getUserId();
+		int point = order.getPointUse() == null ? 0 : Math.max(0, order.getPointUse());
+		orderCouponResourcePort.confirmCoupon(companyId, userId, orderId);
+		orderPointResourcePort.confirmPoint(companyId, userId, orderId, point);
+		orderQuotaResourcePort.confirmQuota(companyId, orderId);
 	}
 
 	/** 定金阶段仅当主单已全额付清（尾款 0 元覆盖等）时消耗预售限购占坑。 */

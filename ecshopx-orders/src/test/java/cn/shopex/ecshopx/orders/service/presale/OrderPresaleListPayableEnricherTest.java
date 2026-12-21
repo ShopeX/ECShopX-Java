@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import cn.shopex.ecshopx.common.dispatch.PresaleTailPayNoticeSchedulePort;
@@ -45,7 +46,10 @@ class OrderPresaleListPayableEnricherTest {
 	@BeforeEach
 	void setUp() {
 		paymentStateService =
-				new OrderPresalePaymentStateService(nodeMapper, null, tailPayNoticeSchedulePort, limitReservationPort);
+				new OrderPresalePaymentStateService(nodeMapper, null, tailPayNoticeSchedulePort, limitReservationPort,
+						mock(cn.shopex.ecshopx.common.resource.OrderCouponResourcePort.class),
+						mock(cn.shopex.ecshopx.common.resource.OrderPointResourcePort.class),
+						mock(cn.shopex.ecshopx.common.resource.OrderQuotaResourcePort.class));
 		enricher = new OrderPresaleListPayableEnricher(nodeMapper, paymentStateService, tailTimeoutService);
 	}
 

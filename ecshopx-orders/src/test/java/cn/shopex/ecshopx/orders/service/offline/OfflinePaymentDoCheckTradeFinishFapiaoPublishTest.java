@@ -140,7 +140,10 @@ class OfflinePaymentDoCheckTradeFinishFapiaoPublishTest {
 				orderProcessLogPublishPort,
 				ordersTradeFinishDispatchPublisher,
 				objectMapper,
-				transactionTemplate);
+				transactionTemplate,
+				mock(cn.shopex.ecshopx.common.resource.OrderCouponResourcePort.class),
+				mock(cn.shopex.ecshopx.common.resource.OrderPointResourcePort.class),
+				mock(cn.shopex.ecshopx.common.resource.OrderQuotaResourcePort.class));
 	}
 
 	@Test

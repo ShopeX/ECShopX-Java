@@ -249,14 +249,6 @@ class OrdersPaymentDoPaymentServicePaymentSubjectTest {
 							return 1;
 						});
 		when(tradeMapper.update(any(), any())).thenReturn(1);
-		doNothing()
-				.when(pointMemberAddPointService)
-				.addPointForManualAdjustment(
-						anyLong(),
-						anyLong(),
-						org.mockito.ArgumentMatchers.anyInt(),
-						org.mockito.ArgumentMatchers.anyBoolean(),
-						org.mockito.ArgumentMatchers.anyString());
 
 		Map<String, Object> data = new LinkedHashMap<>();
 		data.put("company_id", 101L);

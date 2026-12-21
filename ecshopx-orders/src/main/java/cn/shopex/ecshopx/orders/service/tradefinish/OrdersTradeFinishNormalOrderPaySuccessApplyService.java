@@ -17,6 +17,9 @@
 package cn.shopex.ecshopx.orders.service.tradefinish;
 
 import cn.shopex.ecshopx.common.dispatch.ThirdPartyTradeUpdateDispatchPublisher;
+import cn.shopex.ecshopx.common.resource.OrderCouponResourcePort;
+import cn.shopex.ecshopx.common.resource.OrderPointResourcePort;
+import cn.shopex.ecshopx.common.resource.OrderQuotaResourcePort;
 import cn.shopex.ecshopx.orders.domain.NormalOrders;
 import cn.shopex.ecshopx.orders.domain.NormalOrdersItems;
 import cn.shopex.ecshopx.orders.domain.OrderAssociations;
@@ -30,6 +33,7 @@ import cn.shopex.ecshopx.supplier.domain.SupplierOrder;
 import cn.shopex.ecshopx.supplier.mapper.SupplierOrderMapper;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import java.math.BigDecimal;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -68,6 +72,9 @@ public class OrdersTradeFinishNormalOrderPaySuccessApplyService {
 	private final OrderValiditySettingRedisReadService orderValiditySettingRedisReadService;
 	private final OrderPresalePaymentStateService presalePaymentStateService;
 	private final ThirdPartyTradeUpdateDispatchPublisher thirdPartyTradeUpdateDispatchPublisher;
+	private final OrderCouponResourcePort orderCouponResourcePort;
+	private final OrderPointResourcePort orderPointResourcePort;
+	private final OrderQuotaResourcePort orderQuotaResourcePort;
 
 	public OrdersTradeFinishNormalOrderPaySuccessApplyService(
 			NormalOrdersMapper normalOrdersMapper,
@@ -76,7 +83,10 @@ public class OrdersTradeFinishNormalOrderPaySuccessApplyService {
 			SupplierOrderMapper supplierOrderMapper,
 			OrderValiditySettingRedisReadService orderValiditySettingRedisReadService,
 			OrderPresalePaymentStateService presalePaymentStateService,
-			ThirdPartyTradeUpdateDispatchPublisher thirdPartyTradeUpdateDispatchPublisher) {
+			ThirdPartyTradeUpdateDispatchPublisher thirdPartyTradeUpdateDispatchPublisher,
+			OrderCouponResourcePort orderCouponResourcePort,
+			OrderPointResourcePort orderPointResourcePort,
+			OrderQuotaResourcePort orderQuotaResourcePort) {
 		this.normalOrdersMapper = normalOrdersMapper;
 		this.normalOrdersItemsMapper = normalOrdersItemsMapper;
 		this.orderAssociationsMapper = orderAssociationsMapper;
@@ -84,6 +94,9 @@ public class OrdersTradeFinishNormalOrderPaySuccessApplyService {
 		this.orderValiditySettingRedisReadService = orderValiditySettingRedisReadService;
 		this.presalePaymentStateService = presalePaymentStateService;
 		this.thirdPartyTradeUpdateDispatchPublisher = thirdPartyTradeUpdateDispatchPublisher;
+		this.orderCouponResourcePort = orderCouponResourcePort;
+		this.orderPointResourcePort = orderPointResourcePort;
+		this.orderQuotaResourcePort = orderQuotaResourcePort;
 	}
 
 	/**
@@ -172,6 +185,7 @@ public class OrdersTradeFinishNormalOrderPaySuccessApplyService {
 		existing.setOrderStatus(targetOrderStatus);
 		existing.setPayStatus("PAYED");
 		maybeAutoCompleteShopadminOrShopscreenZiti(companyId, orderId, existing);
+		confirmPaidOrderAssetsIfNeeded(companyId, orderId, existing, tradeFinishPayload);
 		scheduleSaasErpTradeUpdateAfterCommit(companyId, orderId, existing);
 
 		return Optional.of(buildPaySuccessPayload(tradeFinishPayload, companyId, orderId));
@@ -498,6 +512,43 @@ public class OrdersTradeFinishNormalOrderPaySuccessApplyService {
 			sum += item.getNum();
 		}
 		return sum;
+	}
+
+	/**
+	 * 全额支付成功后确认券/积分/限购。零元创单与店务落库已在 Task 6 确认；线下收款由
+	 * {@code OfflinePaymentDoCheckService} 确认。重复通知因订单已非 NOTPAY/PART_PAYMENT 不会再次进入本方法成功分支。
+	 * 确认失败向上抛出，由调用方重试。
+	 */
+	private void confirmPaidOrderAssetsIfNeeded(
+			long companyId, long orderId, NormalOrders order, Map<String, Object> tradeFinishPayload) {
+		if (order == null) {
+			return;
+		}
+		if ("offline_pay".equals(trim(tradeFinishPayload.get("pay_type")))) {
+			return;
+		}
+		if ("shopadmin".equals(trim(order.getOrderClass()))) {
+			return;
+		}
+		if (isZeroFee(order.getTotalFee())) {
+			return;
+		}
+		long userId = order.getUserId() == null ? 0L : order.getUserId();
+		int point = order.getPointUse() == null ? 0 : Math.max(0, order.getPointUse());
+		orderCouponResourcePort.confirmCoupon(companyId, userId, orderId);
+		orderPointResourcePort.confirmPoint(companyId, userId, orderId, point);
+		orderQuotaResourcePort.confirmQuota(companyId, orderId);
+	}
+
+	private static boolean isZeroFee(String totalFee) {
+		if (totalFee == null || totalFee.isBlank()) {
+			return false;
+		}
+		try {
+			return new BigDecimal(totalFee.trim()).compareTo(BigDecimal.ZERO) == 0;
+		} catch (NumberFormatException e) {
+			return false;
+		}
 	}
 
 	private static Map<String, Object> buildPaySuccessPayload(

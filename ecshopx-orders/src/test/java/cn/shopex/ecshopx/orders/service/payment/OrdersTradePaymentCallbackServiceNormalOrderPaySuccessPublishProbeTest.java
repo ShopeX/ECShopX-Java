@@ -95,7 +95,10 @@ class OrdersTradePaymentCallbackServiceNormalOrderPaySuccessPublishProbeTest {
 						mock(cn.shopex.ecshopx.supplier.mapper.SupplierOrderMapper.class),
 						mock(cn.shopex.ecshopx.orders.service.setting.OrderValiditySettingRedisReadService.class),
 						mock(cn.shopex.ecshopx.orders.service.normal.create.OrderPresalePaymentStateService.class),
-						mock(cn.shopex.ecshopx.common.dispatch.ThirdPartyTradeUpdateDispatchPublisher.class));
+						mock(cn.shopex.ecshopx.common.dispatch.ThirdPartyTradeUpdateDispatchPublisher.class),
+                        mock(cn.shopex.ecshopx.common.resource.OrderCouponResourcePort.class),
+                        mock(cn.shopex.ecshopx.common.resource.OrderPointResourcePort.class),
+                        mock(cn.shopex.ecshopx.common.resource.OrderQuotaResourcePort.class));
 		NormalOrders existing = new NormalOrders();
 		existing.setCompanyId(9L);
 		existing.setOrderId(501L);

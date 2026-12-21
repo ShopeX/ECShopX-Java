@@ -98,7 +98,10 @@ class OrdersTradeFinishNormalOrderPaySuccessApplyServiceTest {
 						supplierOrderMapper,
 						orderValiditySettingRedisReadService,
 						presalePaymentStateService,
-						tradeUpdatePublisher);
+						tradeUpdatePublisher,
+						mock(cn.shopex.ecshopx.common.resource.OrderCouponResourcePort.class),
+						mock(cn.shopex.ecshopx.common.resource.OrderPointResourcePort.class),
+						mock(cn.shopex.ecshopx.common.resource.OrderQuotaResourcePort.class));
 
 		Map<String, Object> payload = new LinkedHashMap<>();
 		payload.put("trade_state", "SUCCESS");
@@ -148,7 +151,10 @@ class OrdersTradeFinishNormalOrderPaySuccessApplyServiceTest {
 						supplierOrderMapper,
 						orderValiditySettingRedisReadService,
 						presalePaymentStateService,
-						tradeUpdatePublisher);
+						tradeUpdatePublisher,
+						mock(cn.shopex.ecshopx.common.resource.OrderCouponResourcePort.class),
+						mock(cn.shopex.ecshopx.common.resource.OrderPointResourcePort.class),
+						mock(cn.shopex.ecshopx.common.resource.OrderQuotaResourcePort.class));
 
 		Map<String, Object> payload = successPayload(1L, 600L, "normal_normal");
 
@@ -180,7 +186,10 @@ class OrdersTradeFinishNormalOrderPaySuccessApplyServiceTest {
 						supplierOrderMapper,
 						orderValiditySettingRedisReadService,
 						presalePaymentStateService,
-						tradeUpdatePublisher);
+						tradeUpdatePublisher,
+						mock(cn.shopex.ecshopx.common.resource.OrderCouponResourcePort.class),
+						mock(cn.shopex.ecshopx.common.resource.OrderPointResourcePort.class),
+						mock(cn.shopex.ecshopx.common.resource.OrderQuotaResourcePort.class));
 
 		assertTrue(service.markPayedIfNeeded(successPayload(1L, 700L, "normal_normal")).isEmpty());
 		verify(normalOrdersMapper).update(any(), any());
@@ -202,7 +211,10 @@ class OrdersTradeFinishNormalOrderPaySuccessApplyServiceTest {
 						supplierOrderMapper,
 						orderValiditySettingRedisReadService,
 						presalePaymentStateService,
-						tradeUpdatePublisher);
+						tradeUpdatePublisher,
+						mock(cn.shopex.ecshopx.common.resource.OrderCouponResourcePort.class),
+						mock(cn.shopex.ecshopx.common.resource.OrderPointResourcePort.class),
+						mock(cn.shopex.ecshopx.common.resource.OrderQuotaResourcePort.class));
 
 		Map<String, Object> payload = new LinkedHashMap<>();
 		payload.put("trade_state", "SUCCESS");
@@ -243,7 +255,10 @@ class OrdersTradeFinishNormalOrderPaySuccessApplyServiceTest {
 						supplierOrderMapper,
 						orderValiditySettingRedisReadService,
 						presalePaymentStateService,
-						tradeUpdatePublisher);
+						tradeUpdatePublisher,
+						mock(cn.shopex.ecshopx.common.resource.OrderCouponResourcePort.class),
+						mock(cn.shopex.ecshopx.common.resource.OrderPointResourcePort.class),
+						mock(cn.shopex.ecshopx.common.resource.OrderQuotaResourcePort.class));
 
 		Map<String, Object> payload = new LinkedHashMap<>();
 		payload.put("trade_state", "SUCCESS");
@@ -288,7 +303,10 @@ class OrdersTradeFinishNormalOrderPaySuccessApplyServiceTest {
 						mock(SupplierOrderMapper.class),
 						orderValiditySettingRedisReadService,
 						presalePaymentStateService,
-						mock(ThirdPartyTradeUpdateDispatchPublisher.class));
+						mock(ThirdPartyTradeUpdateDispatchPublisher.class),
+					mock(cn.shopex.ecshopx.common.resource.OrderCouponResourcePort.class),
+					mock(cn.shopex.ecshopx.common.resource.OrderPointResourcePort.class),
+					mock(cn.shopex.ecshopx.common.resource.OrderQuotaResourcePort.class));
 
 		Map<String, Object> payload = new LinkedHashMap<>();
 		payload.put("trade_state", "SUCCESS");
@@ -329,7 +347,10 @@ class OrdersTradeFinishNormalOrderPaySuccessApplyServiceTest {
 						mock(SupplierOrderMapper.class),
 						orderValiditySettingRedisReadService,
 						presalePaymentStateService,
-						mock(ThirdPartyTradeUpdateDispatchPublisher.class));
+						mock(ThirdPartyTradeUpdateDispatchPublisher.class),
+					mock(cn.shopex.ecshopx.common.resource.OrderCouponResourcePort.class),
+					mock(cn.shopex.ecshopx.common.resource.OrderPointResourcePort.class),
+					mock(cn.shopex.ecshopx.common.resource.OrderQuotaResourcePort.class));
 
 		Map<String, Object> payload = new LinkedHashMap<>();
 		payload.put("trade_state", "SUCCESS");
@@ -366,7 +387,10 @@ class OrdersTradeFinishNormalOrderPaySuccessApplyServiceTest {
 						mock(SupplierOrderMapper.class),
 						orderValiditySettingRedisReadService,
 						presalePaymentStateService,
-						mock(ThirdPartyTradeUpdateDispatchPublisher.class));
+						mock(ThirdPartyTradeUpdateDispatchPublisher.class),
+					mock(cn.shopex.ecshopx.common.resource.OrderCouponResourcePort.class),
+					mock(cn.shopex.ecshopx.common.resource.OrderPointResourcePort.class),
+					mock(cn.shopex.ecshopx.common.resource.OrderQuotaResourcePort.class));
 
 		Map<String, Object> payload = new LinkedHashMap<>();
 		payload.put("trade_state", "SUCCESS");
@@ -400,7 +424,10 @@ class OrdersTradeFinishNormalOrderPaySuccessApplyServiceTest {
 						supplierOrderMapper,
 						orderValiditySettingRedisReadService,
 						presalePaymentStateService,
-						tradeUpdatePublisher);
+						tradeUpdatePublisher,
+						mock(cn.shopex.ecshopx.common.resource.OrderCouponResourcePort.class),
+						mock(cn.shopex.ecshopx.common.resource.OrderPointResourcePort.class),
+						mock(cn.shopex.ecshopx.common.resource.OrderQuotaResourcePort.class));
 
 		Map<String, Object> payload = new LinkedHashMap<>();
 		payload.put("trade_state", "SUCCESS");
@@ -412,7 +439,10 @@ class OrdersTradeFinishNormalOrderPaySuccessApplyServiceTest {
 		verify(presalePaymentStateService).completeDeposit(eq(1L), eq(5435620000250002L), any());
 		verify(presalePaymentStateService, never()).completeTailAfterChannelSuccess(anyLong(), anyLong(), any());
 		verify(normalOrdersMapper, never()).update(any(), any());
-		verifyNoInteractions(orderAssociationsMapper, supplierOrderMapper, tradeUpdatePublisher);
+		verifyNoInteractions(orderAssociationsMapper, supplierOrderMapper, tradeUpdatePublisher,
+						mock(cn.shopex.ecshopx.common.resource.OrderCouponResourcePort.class),
+						mock(cn.shopex.ecshopx.common.resource.OrderPointResourcePort.class),
+						mock(cn.shopex.ecshopx.common.resource.OrderQuotaResourcePort.class));
 	}
 
 	@Test
@@ -435,7 +465,10 @@ class OrdersTradeFinishNormalOrderPaySuccessApplyServiceTest {
 						supplierOrderMapper,
 						orderValiditySettingRedisReadService,
 						presalePaymentStateService,
-						publisher);
+						publisher,
+						mock(cn.shopex.ecshopx.common.resource.OrderCouponResourcePort.class),
+						mock(cn.shopex.ecshopx.common.resource.OrderPointResourcePort.class),
+						mock(cn.shopex.ecshopx.common.resource.OrderQuotaResourcePort.class));
 		Map<String, Object> payload = successPayload(1L, 9010L, "normal_normal");
 		payload.put("trade_id", "trade-deposit");
 
@@ -444,7 +477,10 @@ class OrdersTradeFinishNormalOrderPaySuccessApplyServiceTest {
 		verify(presalePaymentStateService).completeDeposit(1L, 9010L, "trade-deposit");
 		verify(presalePaymentStateService, never()).completeTailAfterChannelSuccess(anyLong(), anyLong(), any());
 		verify(normalOrdersMapper, never()).update(any(), any());
-		verifyNoInteractions(orderAssociationsMapper, normalOrdersItemsMapper, publisher);
+		verifyNoInteractions(orderAssociationsMapper, normalOrdersItemsMapper, publisher,
+						mock(cn.shopex.ecshopx.common.resource.OrderCouponResourcePort.class),
+						mock(cn.shopex.ecshopx.common.resource.OrderPointResourcePort.class),
+						mock(cn.shopex.ecshopx.common.resource.OrderQuotaResourcePort.class));
 		LambdaUpdateWrapper<SupplierOrder> update =
 				assertSupplierPaymentUpdate(supplierOrderMapper, "ADVANCE_PAY", null);
 		assertThat(update.getSqlSegment()).contains("order_status =", "pay_status IN");
@@ -473,7 +509,10 @@ class OrdersTradeFinishNormalOrderPaySuccessApplyServiceTest {
 						supplierOrderMapper,
 						orderValiditySettingRedisReadService,
 						presalePaymentStateService,
-						mock(ThirdPartyTradeUpdateDispatchPublisher.class));
+						mock(ThirdPartyTradeUpdateDispatchPublisher.class),
+					mock(cn.shopex.ecshopx.common.resource.OrderCouponResourcePort.class),
+					mock(cn.shopex.ecshopx.common.resource.OrderPointResourcePort.class),
+					mock(cn.shopex.ecshopx.common.resource.OrderQuotaResourcePort.class));
 		Map<String, Object> payload = successPayload(1L, 9011L, "normal_normal");
 		payload.put("trade_id", "trade-full");
 
@@ -615,7 +654,10 @@ class OrdersTradeFinishNormalOrderPaySuccessApplyServiceTest {
 		var service = new OrdersTradeFinishNormalOrderPaySuccessApplyService(normalOrdersMapper,
 				normalOrdersItemsMapper, orderAssociationsMapper, mock(SupplierOrderMapper.class),
 				orderValiditySettingRedisReadService, presalePaymentStateService,
-				mock(ThirdPartyTradeUpdateDispatchPublisher.class));
+				mock(ThirdPartyTradeUpdateDispatchPublisher.class),
+					mock(cn.shopex.ecshopx.common.resource.OrderCouponResourcePort.class),
+					mock(cn.shopex.ecshopx.common.resource.OrderPointResourcePort.class),
+					mock(cn.shopex.ecshopx.common.resource.OrderQuotaResourcePort.class));
 		Map<String, Object> payload = successPayload(1L, 9012L, "normal_normal");
 		payload.put("presale_node_type", "tail");
 		payload.put("trade_id", tradeId);
@@ -667,7 +709,10 @@ class OrdersTradeFinishNormalOrderPaySuccessApplyServiceTest {
 						supplierOrderMapper,
 						orderValiditySettingRedisReadService,
 						presalePaymentStateService,
-						mock(ThirdPartyTradeUpdateDispatchPublisher.class));
+						mock(ThirdPartyTradeUpdateDispatchPublisher.class),
+					mock(cn.shopex.ecshopx.common.resource.OrderCouponResourcePort.class),
+					mock(cn.shopex.ecshopx.common.resource.OrderPointResourcePort.class),
+					mock(cn.shopex.ecshopx.common.resource.OrderQuotaResourcePort.class));
 		Map<String, Object> payload = successPayload(1L, 9012L, "normal_normal");
 		payload.put("pay_fee", payFee);
 		payload.put("trade_id", tradeId);
@@ -751,6 +796,9 @@ class OrdersTradeFinishNormalOrderPaySuccessApplyServiceTest {
 				supplierOrderMapper,
 				orderValiditySettingRedisReadService,
 				presalePaymentStateService,
-				lastTradeUpdatePublisher);
+				lastTradeUpdatePublisher,
+				mock(cn.shopex.ecshopx.common.resource.OrderCouponResourcePort.class),
+				mock(cn.shopex.ecshopx.common.resource.OrderPointResourcePort.class),
+				mock(cn.shopex.ecshopx.common.resource.OrderQuotaResourcePort.class));
 	}
 }

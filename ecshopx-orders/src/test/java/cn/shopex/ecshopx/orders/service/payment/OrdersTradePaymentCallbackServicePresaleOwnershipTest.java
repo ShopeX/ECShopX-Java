@@ -89,7 +89,10 @@ class OrdersTradePaymentCallbackServicePresaleOwnershipTest {
         });
 
         OrderPresalePaymentStateService state = new OrderPresalePaymentStateService(
-                nodes, orders, mock(ObjectProvider.class), mock(ObjectProvider.class));
+                nodes, orders, mock(ObjectProvider.class), mock(ObjectProvider.class),
+                mock(cn.shopex.ecshopx.common.resource.OrderCouponResourcePort.class),
+                mock(cn.shopex.ecshopx.common.resource.OrderPointResourcePort.class),
+                mock(cn.shopex.ecshopx.common.resource.OrderQuotaResourcePort.class));
         SupplierOrder supplier = new SupplierOrder();
         supplier.setOrderStatus("NOTPAY");
         supplier.setPayStatus("NOTPAY");
@@ -107,7 +110,10 @@ class OrdersTradePaymentCallbackServicePresaleOwnershipTest {
                         mock(cn.shopex.ecshopx.orders.mapper.OrderAssociationsMapper.class),
                         suppliers,
                         mock(cn.shopex.ecshopx.orders.service.setting.OrderValiditySettingRedisReadService.class),
-                        state, mock(cn.shopex.ecshopx.common.dispatch.ThirdPartyTradeUpdateDispatchPublisher.class));
+                        state, mock(cn.shopex.ecshopx.common.dispatch.ThirdPartyTradeUpdateDispatchPublisher.class),
+                        mock(cn.shopex.ecshopx.common.resource.OrderCouponResourcePort.class),
+                        mock(cn.shopex.ecshopx.common.resource.OrderPointResourcePort.class),
+                        mock(cn.shopex.ecshopx.common.resource.OrderQuotaResourcePort.class));
         TradeMapper trades = mock(TradeMapper.class);
         OrdersTradeFinishReconcileService reconcile = new OrdersTradeFinishReconcileService(
                 orders, trades, finish, mock(cn.shopex.ecshopx.aftersales.service.AftersalesRefundService.class));

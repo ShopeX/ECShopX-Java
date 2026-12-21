@@ -22,6 +22,9 @@ import cn.shopex.ecshopx.orders.dispatch.OrdersTradeFinishNormalOrderPaySuccessB
 import cn.shopex.ecshopx.common.exception.BadRequestException;
 import cn.shopex.ecshopx.common.exception.ResourceException;
 import cn.shopex.ecshopx.common.port.order.OrderProcessLogPublishPort;
+import cn.shopex.ecshopx.common.resource.OrderCouponResourcePort;
+import cn.shopex.ecshopx.common.resource.OrderPointResourcePort;
+import cn.shopex.ecshopx.common.resource.OrderQuotaResourcePort;
 import cn.shopex.ecshopx.espier.domain.OfflineBankAccount;
 import cn.shopex.ecshopx.espier.mapper.OfflineBankAccountMapper;
 import cn.shopex.ecshopx.orders.domain.NormalOrders;
@@ -75,6 +78,9 @@ public class OfflinePaymentDoCheckService {
 	private final OrdersTradeFinishDispatchPublisher ordersTradeFinishDispatchPublisher;
 	private final ObjectMapper objectMapper;
 	private final TransactionTemplate transactionTemplate;
+	private final OrderCouponResourcePort orderCouponResourcePort;
+	private final OrderPointResourcePort orderPointResourcePort;
+	private final OrderQuotaResourcePort orderQuotaResourcePort;
 
 	public OfflinePaymentDoCheckService(
 			@Qualifier("companysRedisTemplate") StringRedisTemplate companysRedisTemplate,
@@ -87,7 +93,10 @@ public class OfflinePaymentDoCheckService {
 			@Qualifier("ordersTradeFinishDispatchPublisherOfflineCsv292")
 					OrdersTradeFinishDispatchPublisher ordersTradeFinishDispatchPublisher,
 			ObjectMapper objectMapper,
-			TransactionTemplate transactionTemplate) {
+			TransactionTemplate transactionTemplate,
+			OrderCouponResourcePort orderCouponResourcePort,
+			OrderPointResourcePort orderPointResourcePort,
+			OrderQuotaResourcePort orderQuotaResourcePort) {
 		this.companysRedisTemplate = companysRedisTemplate;
 		this.sharedStringRedisTemplate = sharedStringRedisTemplate;
 		this.offlinePaymentMapper = offlinePaymentMapper;
@@ -98,6 +107,9 @@ public class OfflinePaymentDoCheckService {
 		this.ordersTradeFinishDispatchPublisher = ordersTradeFinishDispatchPublisher;
 		this.objectMapper = objectMapper;
 		this.transactionTemplate = transactionTemplate;
+		this.orderCouponResourcePort = orderCouponResourcePort;
+		this.orderPointResourcePort = orderPointResourcePort;
+		this.orderQuotaResourcePort = orderQuotaResourcePort;
 	}
 
 	public Map<String, Object> doCheck(
@@ -256,7 +268,29 @@ public class OfflinePaymentDoCheckService {
 			Map<String, Object> tradeRow =
 					OFFLINE_PAYMENT_SNAKE_ROW.convertValue(reloaded, new TypeReference<>() {});
 			ordersTradeFinishDispatchPublisher.publish(tradeRow);
+			confirmPaidOrderAssetsIfFullyPaid(companyId, orderIdNum, nodeType);
 		});
+	}
+
+	/** 线下收款确认成功后确认资产；预售定金节点不确认。确认失败抛错，订单保持已支付。 */
+	private void confirmPaidOrderAssetsIfFullyPaid(long companyId, long orderId, String nodeType) {
+		if ("deposit".equals(trimToEmpty(nodeType))) {
+			return;
+		}
+		NormalOrders order =
+				normalOrdersMapper.selectOne(
+						new LambdaQueryWrapper<NormalOrders>()
+								.eq(NormalOrders::getCompanyId, companyId)
+								.eq(NormalOrders::getOrderId, orderId)
+								.last("LIMIT 1"));
+		if (order == null) {
+			return;
+		}
+		long userId = order.getUserId() == null ? 0L : order.getUserId();
+		int point = order.getPointUse() == null ? 0 : Math.max(0, order.getPointUse());
+		orderCouponResourcePort.confirmCoupon(companyId, userId, orderId);
+		orderPointResourcePort.confirmPoint(companyId, userId, orderId, point);
+		orderQuotaResourcePort.confirmQuota(companyId, orderId);
 	}
 
 	private void executeRefuse(

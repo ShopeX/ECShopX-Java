@@ -11,6 +11,7 @@ import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -282,7 +283,10 @@ class OrdersPaymentDoPaymentServiceWxappSyncTradeFinishPublishTest {
 						vipGradeMembercardTradePaidPort,
 						paymentSubjectDistributorIdPort,
 						new OrderPresalePaymentStateService(platformNodes, platformOrders,
-								mock(ObjectProvider.class), mock(ObjectProvider.class)));
+								mock(ObjectProvider.class), mock(ObjectProvider.class),
+								mock(cn.shopex.ecshopx.common.resource.OrderCouponResourcePort.class),
+								mock(cn.shopex.ecshopx.common.resource.OrderPointResourcePort.class),
+								mock(cn.shopex.ecshopx.common.resource.OrderQuotaResourcePort.class)));
 	}
 
 	@Test
@@ -340,7 +344,7 @@ class OrdersPaymentDoPaymentServiceWxappSyncTradeFinishPublishTest {
 
 		service.doPayment(Map.of(), data, false);
 
-		verify(pointMemberAddPointService, times(1))
+		verify(pointMemberAddPointService, never())
 				.addPointForManualAdjustment(7L, companyId, 16590, false, "订单" + orderLiteral + "支付扣减积分");
 		verify(ordersTradeFinishDispatchPublisher, times(1)).publish(tradeRowCaptor.capture());
 		Map<String, Object> published = tradeRowCaptor.getValue();
@@ -450,7 +454,7 @@ class OrdersPaymentDoPaymentServiceWxappSyncTradeFinishPublishTest {
 
 		verify(transactionTemplate, times(1)).execute(any());
 		verifyNoInteractions(ordersExternalPayParamBuildService);
-		verify(pointMemberAddPointService, times(1))
+		verify(pointMemberAddPointService, never())
 				.addPointForManualAdjustment(7L, companyId, 50, false, "订单" + orderLiteral + "支付扣减积分");
 		verify(ordersTradeFinishDispatchPublisher, times(1)).publish(tradeRowCaptor.capture());
 		Map<String, Object> published = tradeRowCaptor.getValue();
@@ -715,10 +719,16 @@ class OrdersPaymentDoPaymentServiceWxappSyncTradeFinishPublishTest {
 				});
 			}
 
-			state = new OrderPresalePaymentStateService(nodes, orders, mock(ObjectProvider.class), mock(ObjectProvider.class));
+			state = new OrderPresalePaymentStateService(nodes, orders, mock(ObjectProvider.class), mock(ObjectProvider.class),
+                mock(cn.shopex.ecshopx.common.resource.OrderCouponResourcePort.class),
+                mock(cn.shopex.ecshopx.common.resource.OrderPointResourcePort.class),
+                mock(cn.shopex.ecshopx.common.resource.OrderQuotaResourcePort.class));
 			OrdersTradeFinishNormalOrderPaySuccessApplyService apply = new OrdersTradeFinishNormalOrderPaySuccessApplyService(
 					orders, mock(NormalOrdersItemsMapper.class), mock(OrderAssociationsMapper.class), supplierOrders,
-					mock(OrderValiditySettingRedisReadService.class), state, mock(ThirdPartyTradeUpdateDispatchPublisher.class));
+					mock(OrderValiditySettingRedisReadService.class), state, mock(ThirdPartyTradeUpdateDispatchPublisher.class),
+					mock(cn.shopex.ecshopx.common.resource.OrderCouponResourcePort.class),
+					mock(cn.shopex.ecshopx.common.resource.OrderPointResourcePort.class),
+					mock(cn.shopex.ecshopx.common.resource.OrderQuotaResourcePort.class));
 			reconcile = new OrdersTradeFinishReconcileService(orders, tradeMapper, apply, refundService);
 
 			lenient().when(tradeMapper.selectOne(any())).thenAnswer(call -> {

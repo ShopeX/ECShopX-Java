@@ -266,16 +266,11 @@ public class OrdersPaymentDoPaymentService {
 		}
 
 		if ("point".equals(payType)) {
-			long userId = longVal(data.get("user_id"));
 			int point = intVal(data.get("point_amount"), 0);
 			if (point <= 0) {
 				throw new ResourceException("积分不足");
 			}
-			// 积分商城已在创建时扣 order.point；此处仅完结交易，避免纯积分自动支付双扣。
-			if (!"normal_pointsmall".equals(tradeSourceType)) {
-				pointMemberAddPointService.addPointForManualAdjustment(
-						userId, companyId, point, false, "订单" + orderId + "支付扣减积分");
-			}
+			// 积分已在下单冻结；此处仅完结交易，确认扣减改由支付成功 confirmPoint。
 			finalizeTradeSuccess(trade);
 			Map<String, Object> out = new LinkedHashMap<>();
 			out.put("pay_status", true);

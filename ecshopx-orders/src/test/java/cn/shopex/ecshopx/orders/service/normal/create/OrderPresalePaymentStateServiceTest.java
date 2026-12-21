@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -60,7 +61,10 @@ class OrderPresalePaymentStateServiceTest {
 		when(limitReservationPort.getIfAvailable()).thenReturn(null);
 		service =
 				new OrderPresalePaymentStateService(
-						nodeMapper, orderMapper, tailPayNoticeSchedulePort, limitReservationPort);
+						nodeMapper, orderMapper, tailPayNoticeSchedulePort, limitReservationPort,
+						mock(cn.shopex.ecshopx.common.resource.OrderCouponResourcePort.class),
+						mock(cn.shopex.ecshopx.common.resource.OrderPointResourcePort.class),
+						mock(cn.shopex.ecshopx.common.resource.OrderQuotaResourcePort.class));
 		when(nodeMapper.update(any(), any(LambdaUpdateWrapper.class))).thenReturn(1);
 		when(orderMapper.update(any(), any(LambdaUpdateWrapper.class))).thenReturn(1);
 	}

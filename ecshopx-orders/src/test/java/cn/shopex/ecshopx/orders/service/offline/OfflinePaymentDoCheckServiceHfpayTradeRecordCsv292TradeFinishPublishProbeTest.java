@@ -145,7 +145,10 @@ class OfflinePaymentDoCheckServiceHfpayTradeRecordCsv292TradeFinishPublishProbeT
 				orderProcessLogPublishPort,
 				ordersTradeFinishDispatchPublisher,
 				new ObjectMapper(),
-				transactionTemplate);
+				transactionTemplate,
+				org.mockito.Mockito.mock(cn.shopex.ecshopx.common.resource.OrderCouponResourcePort.class),
+				org.mockito.Mockito.mock(cn.shopex.ecshopx.common.resource.OrderPointResourcePort.class),
+				org.mockito.Mockito.mock(cn.shopex.ecshopx.common.resource.OrderQuotaResourcePort.class));
 	}
 
 	@Test
