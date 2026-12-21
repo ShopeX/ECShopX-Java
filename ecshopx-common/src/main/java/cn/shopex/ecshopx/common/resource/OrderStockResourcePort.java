@@ -29,6 +29,17 @@ public interface OrderStockResourcePort {
 
 	void releaseStock(long companyId, long orderId, List<OrderResourceLine> lines);
 
+	/** 嵌套释放回滚后丢弃尚未提交的 Redis 可售缓存更新。 */
+	default void discardUncommittedReleaseCache() {}
+
+	/** DB 冻结已释放，但 Redis 可售缓存仍低于账面减冻结。 */
+	default boolean hasUnreleasedReleaseCache(long companyId, OrderResourceLine line) {
+		return false;
+	}
+
+	/** 将落后的 Redis 可售缓存同步为当前 DB 可用库存，不重复增加。 */
+	default void syncReleaseCacheIfBehind(long companyId, List<OrderResourceLine> lines) {}
+
 	void adjustBookStock(long companyId, long itemId, long distributorId, int bookStore);
 
 	/** 对应库存池冻结量仍覆盖本次待释放数量。 */

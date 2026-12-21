@@ -37,17 +37,26 @@ import cn.shopex.ecshopx.supplier.domain.SupplierItems;
 import cn.shopex.ecshopx.supplier.mapper.SupplierItemsMapper;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 @Service
 public class OrderStockResourcePortImpl implements OrderStockResourcePort {
+
+	private static final Logger log = LoggerFactory.getLogger(OrderStockResourcePortImpl.class);
+
+	private static final Object RELEASE_CACHE_RESOURCE = new Object();
 
 	private enum StockAction {
 		FREEZE,
@@ -119,6 +128,50 @@ public class OrderStockResourcePortImpl implements OrderStockResourcePort {
 	@Transactional
 	public void releaseStock(long companyId, long orderId, List<OrderResourceLine> lines) {
 		applyLines(companyId, orderId, lines, StockAction.RELEASE);
+		flushReleaseCacheAfterCommit(companyId, orderId);
+	}
+
+	@Override
+	public void discardUncommittedReleaseCache() {
+		PendingReleaseCache pending = currentPendingReleaseCache();
+		if (pending != null) {
+			pending.actions.clear();
+		}
+	}
+
+	@Override
+	public boolean hasUnreleasedReleaseCache(long companyId, OrderResourceLine line) {
+		if (line == null || line.getQty() <= 0 || line.getItemId() <= 0L) {
+			return false;
+		}
+		String poolSkip = line.getPoolType() == null ? "" : line.getPoolType().trim().toUpperCase(Locale.ROOT);
+		if ("LIMIT".equals(poolSkip) || "SECKILL_QUOTA".equals(poolSkip) || line.isPresale()) {
+			return false;
+		}
+		try {
+			return releaseCacheBehind(companyId, line);
+		} catch (RuntimeException ignored) {
+			return false;
+		}
+	}
+
+	@Override
+	public void syncReleaseCacheIfBehind(long companyId, List<OrderResourceLine> lines) {
+		if (lines == null || lines.isEmpty()) {
+			return;
+		}
+		for (OrderResourceLine line : lines) {
+			if (!hasUnreleasedReleaseCache(companyId, line)) {
+				continue;
+			}
+			OrderResourceLine toSync = line;
+			scheduleReleaseCache(
+					() -> {
+						if (hasUnreleasedReleaseCache(companyId, toSync)) {
+							syncReleaseCache(companyId, toSync);
+						}
+					});
+		}
 	}
 
 	@Override
@@ -505,7 +558,7 @@ public class OrderStockResourcePortImpl implements OrderStockResourcePort {
 								.setSql("store_frozen = store_frozen - " + qty)));
 				lastBook = book;
 				lastFrozen = frozen - qty;
-				adjustPlatformRedis(line.getItemId(), qty, 0L);
+				scheduleReleaseCache(() -> adjustPlatformRedis(line.getItemId(), qty, 0L));
 			}
 			default -> throw new IllegalStateException("unexpected action");
 		}
@@ -560,7 +613,7 @@ public class OrderStockResourcePortImpl implements OrderStockResourcePort {
 								.setSql("store_frozen = store_frozen - " + qty)));
 				lastBook = book;
 				lastFrozen = frozen - qty;
-				adjustPlatformRedis(line.getItemId(), qty, distributorId);
+				scheduleReleaseCache(() -> adjustPlatformRedis(line.getItemId(), qty, distributorId));
 			}
 			default -> throw new IllegalStateException("unexpected action");
 		}
@@ -609,7 +662,7 @@ public class OrderStockResourcePortImpl implements OrderStockResourcePort {
 								.setSql("store_frozen = store_frozen - " + qty)));
 				lastBook = book;
 				lastFrozen = frozen - qty;
-				adjustSupplierRedis(supplierItemId, qty);
+				scheduleReleaseCache(() -> adjustSupplierRedis(supplierItemId, qty));
 			}
 			default -> throw new IllegalStateException("unexpected action");
 		}
@@ -833,7 +886,7 @@ public class OrderStockResourcePortImpl implements OrderStockResourcePort {
 								.setSql("store_frozen = store_frozen - " + qty)));
 				lastBook = book;
 				lastFrozen = frozen - qty;
-				adjustRedisCounter("pointsmall_item_store:" + line.getItemId(), qty);
+				scheduleReleaseCache(() -> adjustRedisCounter("pointsmall_item_store:" + line.getItemId(), qty));
 			}
 			default -> throw new IllegalStateException("unexpected action");
 		}
@@ -898,7 +951,7 @@ public class OrderStockResourcePortImpl implements OrderStockResourcePort {
 								.setSql("activity_store_frozen = activity_store_frozen - " + qty)));
 				lastBook = book;
 				lastFrozen = frozen - qty;
-				adjustRedisHash(redisKey, field, qty);
+				scheduleReleaseCache(() -> adjustRedisHash(redisKey, field, qty));
 			}
 			default -> throw new IllegalStateException("unexpected action");
 		}
@@ -962,7 +1015,7 @@ public class OrderStockResourcePortImpl implements OrderStockResourcePort {
 								.setSql("activity_store_frozen = activity_store_frozen - " + qty)));
 				lastBook = book;
 				lastFrozen = frozen - qty;
-				adjustRedisCounter(redisKey, qty);
+				scheduleReleaseCache(() -> adjustRedisCounter(redisKey, qty));
 			}
 			default -> throw new IllegalStateException("unexpected action");
 		}
@@ -1040,13 +1093,21 @@ public class OrderStockResourcePortImpl implements OrderStockResourcePort {
 					}
 				};
 		assertUpdated(rows);
+		final int releaseBook = book;
+		final int releaseFrozen = frozen;
 		try {
 			switch (action) {
 				case FREEZE ->
 						adjustEmployeeActivityRedis(companyId, activityId, line.getItemId(), book - frozen, -qty);
 				case RELEASE ->
-						adjustEmployeeActivityRedis(
-								companyId, activityId, line.getItemId(), book - frozen + qty, qty);
+						scheduleReleaseCache(
+								() ->
+										adjustEmployeeActivityRedis(
+												companyId,
+												activityId,
+												line.getItemId(),
+												releaseBook - releaseFrozen + qty,
+												qty));
 				case FULFILL -> {
 					/* Redis 可售缓存不变 */
 				}
@@ -1165,6 +1226,362 @@ public class OrderStockResourcePortImpl implements OrderStockResourcePort {
 
 	private static int intVal(Long v) {
 		return v == null ? 0 : v.intValue();
+	}
+
+	private void scheduleReleaseCache(Runnable apply) {
+		if (apply == null) {
+			return;
+		}
+		if (TransactionSynchronizationManager.isSynchronizationActive()
+				&& TransactionSynchronizationManager.isActualTransactionActive()) {
+			pendingReleaseCache().actions.add(apply);
+			return;
+		}
+		apply.run();
+	}
+
+	private void flushReleaseCacheAfterCommit(long companyId, long orderId) {
+		PendingReleaseCache pending = currentPendingReleaseCache();
+		if (pending == null || pending.actions.isEmpty() || pending.flushRegistered) {
+			return;
+		}
+		pending.flushRegistered = true;
+		pending.companyId = companyId;
+		pending.orderId = orderId;
+	}
+
+	private PendingReleaseCache pendingReleaseCache() {
+		PendingReleaseCache pending = currentPendingReleaseCache();
+		if (pending != null) {
+			return pending;
+		}
+		PendingReleaseCache created = new PendingReleaseCache();
+		TransactionSynchronizationManager.bindResource(RELEASE_CACHE_RESOURCE, created);
+		TransactionSynchronizationManager.registerSynchronization(
+				new TransactionSynchronization() {
+					@Override
+					public void afterCommit() {
+						List<Runnable> actions = new ArrayList<>(created.actions);
+						created.actions.clear();
+						for (Runnable action : actions) {
+							try {
+								action.run();
+							} catch (RuntimeException e) {
+								log.error(
+										"[stockRelease] Redis available cache update failed after cancel commit, leftover will retry companyId={} orderId={}",
+										created.companyId,
+										created.orderId,
+										e);
+							}
+						}
+					}
+
+					@Override
+					public void afterCompletion(int status) {
+						TransactionSynchronizationManager.unbindResourceIfPossible(RELEASE_CACHE_RESOURCE);
+					}
+				});
+		return created;
+	}
+
+	private static PendingReleaseCache currentPendingReleaseCache() {
+		if (!TransactionSynchronizationManager.hasResource(RELEASE_CACHE_RESOURCE)) {
+			return null;
+		}
+		Object resource = TransactionSynchronizationManager.getResource(RELEASE_CACHE_RESOURCE);
+		return resource instanceof PendingReleaseCache pending ? pending : null;
+	}
+
+	private boolean releaseCacheBehind(long companyId, OrderResourceLine line) {
+		String orderClass = line.getOrderClass() == null ? "" : line.getOrderClass().toLowerCase(Locale.ROOT);
+		if ("pointsmall".equals(orderClass) || "POINTSMALL".equalsIgnoreCase(line.getPoolType())) {
+			PointsmallItems row =
+					pointsmallItemsMapper.selectOne(
+							new LambdaQueryWrapper<PointsmallItems>()
+									.eq(PointsmallItems::getCompanyId, companyId)
+									.eq(PointsmallItems::getItemId, line.getItemId())
+									.last("LIMIT 1"));
+			if (row == null) {
+				return false;
+			}
+			return redisBehind(readRedisValue("pointsmall_item_store:" + line.getItemId()), intVal(row.getStore()) - intVal(row.getStoreFrozen()));
+		}
+		if ("seckill".equals(orderClass)) {
+			SeckillRelGoods row =
+					seckillRelGoodsMapper.selectOne(
+							new LambdaQueryWrapper<SeckillRelGoods>()
+									.eq(SeckillRelGoods::getCompanyId, companyId)
+									.eq(SeckillRelGoods::getSeckillId, line.getSupplierId())
+									.eq(SeckillRelGoods::getItemId, line.getItemId())
+									.last("LIMIT 1"));
+			if (row == null) {
+				return false;
+			}
+			return redisBehind(
+					readRedisHash("seckillActivityItemStore:" + companyId + ":" + line.getSupplierId(), "store_" + line.getItemId()),
+					intVal(row.getActivityStore()) - intVal(row.getActivityStoreFrozen()));
+		}
+		if ("groups".equals(orderClass)) {
+			PromotionGroupsRelGoods row =
+					promotionGroupsRelGoodsMapper.selectOne(
+							new LambdaQueryWrapper<PromotionGroupsRelGoods>()
+									.eq(PromotionGroupsRelGoods::getCompanyId, companyId)
+									.eq(PromotionGroupsRelGoods::getGroupsActivityId, line.getSupplierId())
+									.eq(PromotionGroupsRelGoods::getItemId, line.getItemId())
+									.last("LIMIT 1"));
+			if (row == null) {
+				return false;
+			}
+			return redisBehind(
+					readRedisValue("group_item_store:" + line.getSupplierId() + ":" + line.getItemId()),
+					intVal(row.getActivityStore()) - intVal(row.getActivityStoreFrozen()));
+		}
+		if ("employee_purchase".equals(orderClass) || "normal_employee_purchase".equals(orderClass)) {
+			if (line.getSupplierId() <= 0L) {
+				return platformCacheBehind(companyId, line.getItemId(), 0L);
+			}
+			if (jdbcTemplate == null) {
+				return false;
+			}
+			Integer book =
+					jdbcTemplate.queryForObject(
+							"SELECT activity_store FROM employee_purchase_activity_items "
+									+ "WHERE company_id = ? AND activity_id = ? AND item_id = ? LIMIT 1",
+							Integer.class,
+							companyId,
+							line.getSupplierId(),
+							line.getItemId());
+			Integer frozen =
+					jdbcTemplate.queryForObject(
+							"SELECT activity_store_frozen FROM employee_purchase_activity_items "
+									+ "WHERE company_id = ? AND activity_id = ? AND item_id = ? LIMIT 1",
+							Integer.class,
+							companyId,
+							line.getSupplierId(),
+							line.getItemId());
+			return redisBehind(
+					readRedisHash(
+							employeeActivityRedisKey(companyId, line.getSupplierId()),
+							employeeActivityRedisField(line.getItemId())),
+					intVal(book) - intVal(frozen));
+		}
+		String pool = line.getPoolType() == null ? "" : line.getPoolType().toUpperCase(Locale.ROOT);
+		if ("DUAL".equals(pool) || "MERGED".equals(pool)) {
+			boolean storeBehind =
+					line.getDistributorId() > 0L && platformCacheBehind(companyId, line.getItemId(), line.getDistributorId());
+			long supplierItemId = supplierItemIdOfPlatform(companyId, line.getItemId());
+			boolean warehouseBehind =
+					supplierItemId > 0L
+							? supplierCacheBehind(companyId, supplierItemId)
+							: platformCacheBehind(companyId, line.getItemId(), 0L);
+			return storeBehind || warehouseBehind;
+		}
+		if ("DISTRIBUTOR".equals(pool) || "SHOP".equals(pool)) {
+			return platformCacheBehind(companyId, line.getItemId(), line.getDistributorId());
+		}
+		if ("SUPPLIER".equals(pool)) {
+			return supplierCacheBehind(companyId, resolveSupplierItemId(companyId, line));
+		}
+		return platformCacheBehind(companyId, line.getItemId(), 0L);
+	}
+
+	private void syncReleaseCache(long companyId, OrderResourceLine line) {
+		String orderClass = line.getOrderClass() == null ? "" : line.getOrderClass().toLowerCase(Locale.ROOT);
+		if ("pointsmall".equals(orderClass) || "POINTSMALL".equalsIgnoreCase(line.getPoolType())) {
+			PointsmallItems row =
+					pointsmallItemsMapper.selectOne(
+							new LambdaQueryWrapper<PointsmallItems>()
+									.eq(PointsmallItems::getCompanyId, companyId)
+									.eq(PointsmallItems::getItemId, line.getItemId())
+									.last("LIMIT 1"));
+			if (row != null) {
+				writeRedisValue(
+						"pointsmall_item_store:" + line.getItemId(),
+						Math.max(0, intVal(row.getStore()) - intVal(row.getStoreFrozen())));
+			}
+			return;
+		}
+		if ("seckill".equals(orderClass)) {
+			SeckillRelGoods row =
+					seckillRelGoodsMapper.selectOne(
+							new LambdaQueryWrapper<SeckillRelGoods>()
+									.eq(SeckillRelGoods::getCompanyId, companyId)
+									.eq(SeckillRelGoods::getSeckillId, line.getSupplierId())
+									.eq(SeckillRelGoods::getItemId, line.getItemId())
+									.last("LIMIT 1"));
+			if (row != null) {
+				writeRedisHash(
+						"seckillActivityItemStore:" + companyId + ":" + line.getSupplierId(),
+						"store_" + line.getItemId(),
+						Math.max(0, intVal(row.getActivityStore()) - intVal(row.getActivityStoreFrozen())));
+			}
+			return;
+		}
+		if ("groups".equals(orderClass)) {
+			PromotionGroupsRelGoods row =
+					promotionGroupsRelGoodsMapper.selectOne(
+							new LambdaQueryWrapper<PromotionGroupsRelGoods>()
+									.eq(PromotionGroupsRelGoods::getCompanyId, companyId)
+									.eq(PromotionGroupsRelGoods::getGroupsActivityId, line.getSupplierId())
+									.eq(PromotionGroupsRelGoods::getItemId, line.getItemId())
+									.last("LIMIT 1"));
+			if (row != null) {
+				writeRedisValue(
+						"group_item_store:" + line.getSupplierId() + ":" + line.getItemId(),
+						Math.max(0, intVal(row.getActivityStore()) - intVal(row.getActivityStoreFrozen())));
+			}
+			return;
+		}
+		if ("employee_purchase".equals(orderClass) || "normal_employee_purchase".equals(orderClass)) {
+			if (line.getSupplierId() <= 0L) {
+				syncPlatformCache(companyId, line.getItemId(), 0L);
+				return;
+			}
+			if (jdbcTemplate == null) {
+				return;
+			}
+			Integer book =
+					jdbcTemplate.queryForObject(
+							"SELECT activity_store FROM employee_purchase_activity_items "
+									+ "WHERE company_id = ? AND activity_id = ? AND item_id = ? LIMIT 1",
+							Integer.class,
+							companyId,
+							line.getSupplierId(),
+							line.getItemId());
+			Integer frozen =
+					jdbcTemplate.queryForObject(
+							"SELECT activity_store_frozen FROM employee_purchase_activity_items "
+									+ "WHERE company_id = ? AND activity_id = ? AND item_id = ? LIMIT 1",
+							Integer.class,
+							companyId,
+							line.getSupplierId(),
+							line.getItemId());
+			writeRedisHash(
+					employeeActivityRedisKey(companyId, line.getSupplierId()),
+					employeeActivityRedisField(line.getItemId()),
+					Math.max(0, intVal(book) - intVal(frozen)));
+			return;
+		}
+		String pool = line.getPoolType() == null ? "" : line.getPoolType().toUpperCase(Locale.ROOT);
+		if ("DUAL".equals(pool) || "MERGED".equals(pool)) {
+			if (line.getDistributorId() > 0L) {
+				syncPlatformCache(companyId, line.getItemId(), line.getDistributorId());
+			}
+			long supplierItemId = supplierItemIdOfPlatform(companyId, line.getItemId());
+			if (supplierItemId > 0L) {
+				syncSupplierCache(companyId, supplierItemId);
+			} else {
+				syncPlatformCache(companyId, line.getItemId(), 0L);
+			}
+			return;
+		}
+		if ("DISTRIBUTOR".equals(pool) || "SHOP".equals(pool)) {
+			syncPlatformCache(companyId, line.getItemId(), line.getDistributorId());
+			return;
+		}
+		if ("SUPPLIER".equals(pool)) {
+			syncSupplierCache(companyId, resolveSupplierItemId(companyId, line));
+			return;
+		}
+		syncPlatformCache(companyId, line.getItemId(), 0L);
+	}
+
+	private boolean platformCacheBehind(long companyId, long itemId, long distributorId) {
+		int available;
+		if (distributorId > 0L) {
+			DistributorItems row = loadDistributorItems(companyId, distributorId, itemId);
+			available = intVal(row.getStore()) - intVal(row.getStoreFrozen());
+		} else {
+			Items row = loadItems(companyId, itemId);
+			available = intVal(row.getStore()) - intVal(row.getStoreFrozen());
+		}
+		String key = distributorId > 0L ? "item_store:" + distributorId + "_" + itemId : "item_store:" + itemId;
+		return redisBehind(readRedisValue(key), available);
+	}
+
+	private boolean supplierCacheBehind(long companyId, long supplierItemId) {
+		SupplierItems row = loadSupplierItems(companyId, supplierItemId);
+		return redisBehind(
+				readRedisValue("supplier_item_store:" + supplierItemId),
+				intVal(row.getStore()) - intVal(row.getStoreFrozen()));
+	}
+
+	private void syncPlatformCache(long companyId, long itemId, long distributorId) {
+		if (itemStoreService == null) {
+			return;
+		}
+		if (distributorId > 0L) {
+			DistributorItems row = loadDistributorItems(companyId, distributorId, itemId);
+			itemStoreService.syncAvailableCache(
+					itemId, intVal(row.getStore()), intVal(row.getStoreFrozen()), distributorId);
+			return;
+		}
+		Items row = loadItems(companyId, itemId);
+		itemStoreService.syncAvailableCache(itemId, intVal(row.getStore()), intVal(row.getStoreFrozen()), 0L);
+	}
+
+	private void syncSupplierCache(long companyId, long supplierItemId) {
+		if (supplierItemStoreService == null) {
+			return;
+		}
+		SupplierItems row = loadSupplierItems(companyId, supplierItemId);
+		supplierItemStoreService.syncAvailableCache(
+				supplierItemId, intVal(row.getStore()), intVal(row.getStoreFrozen()));
+	}
+
+	private static boolean redisBehind(Integer redisAvailable, int dbAvailable) {
+		if (redisAvailable == null) {
+			return dbAvailable > 0;
+		}
+		return redisAvailable < dbAvailable;
+	}
+
+	private Integer readRedisValue(String key) {
+		if (companysRedisTemplate == null) {
+			return null;
+		}
+		String raw = companysRedisTemplate.opsForValue().get(key);
+		return parseRedisInt(raw);
+	}
+
+	private Integer readRedisHash(String key, String field) {
+		if (companysRedisTemplate == null) {
+			return null;
+		}
+		Object raw = companysRedisTemplate.opsForHash().get(key, field);
+		return parseRedisInt(raw == null ? null : raw.toString());
+	}
+
+	private void writeRedisValue(String key, int available) {
+		if (companysRedisTemplate == null) {
+			return;
+		}
+		companysRedisTemplate.opsForValue().set(key, String.valueOf(available));
+	}
+
+	private void writeRedisHash(String key, String field, int available) {
+		if (companysRedisTemplate == null) {
+			return;
+		}
+		companysRedisTemplate.opsForHash().put(key, field, String.valueOf(available));
+	}
+
+	private static Integer parseRedisInt(String raw) {
+		if (raw == null || raw.isBlank()) {
+			return null;
+		}
+		try {
+			return Integer.parseInt(raw.trim());
+		} catch (NumberFormatException e) {
+			return null;
+		}
+	}
+
+	private static final class PendingReleaseCache {
+		private final List<Runnable> actions = new ArrayList<>();
+		private boolean flushRegistered;
+		private long companyId;
+		private long orderId;
 	}
 
 	private void adjustPlatformRedis(long itemId, int delta, long distributorId) {

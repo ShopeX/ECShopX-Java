@@ -362,6 +362,7 @@ public class OrderCancelResourceReleaseService {
 			}
 			return true;
 		} catch (RuntimeException e) {
+			orderStockResourcePort.discardUncommittedReleaseCache();
 			log.error(
 					"[cancelResourceRelease] release failed, cancel kept, leftover will retry",
 					e);
@@ -544,10 +545,10 @@ public class OrderCancelResourceReleaseService {
 								false,
 								true),
 						items);
+		List<OrderResourceLine> originalStockLines = OrderCancelLeftoverRetry.stockLinesOf(lines);
 		List<OrderResourceLine> stockLines =
-				leftoverRetry.leftoverStockLines(
-						companyId, orderId, OrderCancelLeftoverRetry.stockLinesOf(lines));
-		if (!stockLines.isEmpty()) {
+				leftoverRetry.leftoverStockLines(companyId, orderId, originalStockLines);
+		if (!stockLines.isEmpty() || releaseCacheBehind(companyId, originalStockLines)) {
 			return true;
 		}
 		if (releaseAssets
@@ -697,15 +698,18 @@ public class OrderCancelResourceReleaseService {
 						item -> qtyByItemId.getOrDefault(item.getId(), 0),
 						false,
 						true);
+		List<OrderResourceLine> originalStockLines = OrderCancelLeftoverRetry.stockLinesOf(lines);
 		List<OrderResourceLine> stockLines =
-				leftoverRetry.leftoverStockLines(
-						companyId, orderId, OrderCancelLeftoverRetry.stockLinesOf(lines));
-		if (stockLines.isEmpty()) {
+				leftoverRetry.leftoverStockLines(companyId, orderId, originalStockLines);
+		if (stockLines.isEmpty() && !releaseCacheBehind(companyId, originalStockLines)) {
 			return;
 		}
 		try {
-			orderStockResourcePort.releaseStock(companyId, orderId, stockLines);
-			leftoverRetry.consumeLeftoverStock(companyId, stockLines);
+			if (!stockLines.isEmpty()) {
+				orderStockResourcePort.releaseStock(companyId, orderId, stockLines);
+				leftoverRetry.consumeLeftoverStock(companyId, stockLines);
+			}
+			orderStockResourcePort.syncReleaseCacheIfBehind(companyId, originalStockLines);
 		} catch (RuntimeException e) {
 			log.error(
 					"[cancelResourceRelease] leftover stock retry failed, cancel kept companyId={} orderId={}",
@@ -714,6 +718,18 @@ public class OrderCancelResourceReleaseService {
 					e);
 			throw e;
 		}
+	}
+
+	private boolean releaseCacheBehind(long companyId, List<OrderResourceLine> stockLines) {
+		if (stockLines == null || stockLines.isEmpty()) {
+			return false;
+		}
+		for (OrderResourceLine line : stockLines) {
+			if (orderStockResourcePort.hasUnreleasedReleaseCache(companyId, line)) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	private void releaseLeftoverLines(
@@ -749,10 +765,11 @@ public class OrderCancelResourceReleaseService {
 								false,
 								true),
 						items);
+		List<OrderResourceLine> originalStockLines = OrderCancelLeftoverRetry.stockLinesOf(lines);
 		List<OrderResourceLine> stockLines =
-				leftoverRetry.leftoverStockLines(
-						companyId, orderId, OrderCancelLeftoverRetry.stockLinesOf(lines));
+				leftoverRetry.leftoverStockLines(companyId, orderId, originalStockLines);
 		boolean stockLeft = !stockLines.isEmpty();
+		boolean cacheLeft = releaseCacheBehind(companyId, originalStockLines);
 		boolean couponLeft =
 				releaseAssets
 						&& orderCouponResourcePort.hasUnreleasedCoupon(
@@ -766,13 +783,16 @@ public class OrderCancelResourceReleaseService {
 								companyId, userId, orderId, point, alreadyConfirmed, explainedFrozen);
 		List<OrderResourceLine> quotaLines = leftoverRetry.leftoverQuotaLines(companyId, orderId, lines, items);
 		boolean quotaLeft = !quotaLines.isEmpty();
-		if (!stockLeft && !couponLeft && !pointLeft && !quotaLeft) {
+		if (!stockLeft && !cacheLeft && !couponLeft && !pointLeft && !quotaLeft) {
 			return;
 		}
 		try {
 			if (stockLeft) {
 				orderStockResourcePort.releaseStock(companyId, orderId, stockLines);
 				leftoverRetry.consumeLeftoverStock(companyId, stockLines);
+			}
+			if (cacheLeft || stockLeft) {
+				orderStockResourcePort.syncReleaseCacheIfBehind(companyId, originalStockLines);
 			}
 			if (couponLeft) {
 				orderCouponResourcePort.releaseCoupon(companyId, userId, orderId, alreadyConfirmed);
