@@ -162,6 +162,16 @@ public class OrderResourceLineFactory {
 			List<OrderPromotions> promotions,
 			boolean employeeShareStore,
 			ToIntFunction<NormalOrdersItems> qtyOf) {
+		return fromPersistedOrder(order, items, promotions, employeeShareStore, qtyOf, false);
+	}
+
+	public List<OrderResourceLine> fromPersistedOrder(
+			NormalOrders order,
+			List<NormalOrdersItems> items,
+			List<OrderPromotions> promotions,
+			boolean employeeShareStore,
+			ToIntFunction<NormalOrdersItems> qtyOf,
+			boolean liveRemainingFreeze) {
 		if (order == null || items == null || items.isEmpty() || qtyOf == null) {
 			return List.of();
 		}
@@ -218,7 +228,11 @@ public class OrderResourceLineFactory {
 			} else if ("seckill".equalsIgnoreCase(orderClass) || "groups".equalsIgnoreCase(orderClass)) {
 				poolSupplierId = item.getActId() == null ? supplierId : item.getActId();
 			}
-			int storePoolNum = item.getStorePoolNum() == null ? 0 : item.getStorePoolNum();
+			boolean dualPoolType = "DUAL".equalsIgnoreCase(poolType) || "MERGED".equalsIgnoreCase(poolType);
+			int storePoolNum =
+					dualPoolType
+							? remainingStoreSplit(item, qty, liveRemainingFreeze)
+							: (item.getStorePoolNum() == null ? 0 : item.getStorePoolNum());
 			String orderItemType = stringVal(item.getOrderItemType());
 			if (orderItemType.isEmpty()) {
 				orderItemType = gift ? "gift" : "normal";
@@ -298,6 +312,18 @@ public class OrderResourceLineFactory {
 			return intVal(fromInsert, 0);
 		}
 		return p.getOrderData() == null ? 0 : intVal(p.getOrderData().get("total_fee"), 0);
+	}
+
+	static int remainingStoreSplit(NormalOrdersItems item, int thisQty, boolean liveRemainingFreeze) {
+		int originalStore = item == null || item.getStorePoolNum() == null ? 0 : Math.max(0, item.getStorePoolNum());
+		int delivered = item == null || item.getDeliveryItemNum() == null ? 0 : Math.max(0, item.getDeliveryItemNum());
+		int cancelled = item == null || item.getCancelItemNum() == null ? 0 : Math.max(0, item.getCancelItemNum());
+		int consumed =
+				liveRemainingFreeze
+						? delivered + cancelled
+						: delivered + Math.max(0, cancelled - Math.max(0, thisQty));
+		int storeConsumed = Math.min(consumed, originalStore);
+		return Math.max(0, originalStore - storeConsumed);
 	}
 
 	private List<NormalOrdersItems> loadPersistedItems(long companyId, long orderId) {

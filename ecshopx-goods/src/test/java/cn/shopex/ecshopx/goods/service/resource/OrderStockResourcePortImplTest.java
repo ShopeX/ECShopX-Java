@@ -171,6 +171,37 @@ class OrderStockResourcePortImplTest {
 	}
 
 	@Test
+	void dualReleaseAfterPartialFulfillUsesRemainingStoreSplit() {
+		when(distributorItemsMapper.selectOne(any())).thenReturn(distributorItem(16L, 5, 1));
+		when(itemsMapper.selectOne(any())).thenReturn(item(16L, 5, 1));
+		when(distributorItemsMapper.update(any(), any())).thenReturn(1);
+		when(itemsMapper.update(any(), any())).thenReturn(1);
+
+		OrderResourceLine remaining =
+				new OrderResourceLine(1L, 16L, 2, "DUAL", 5L, 0L, 1, "logistics", "normal", false, false);
+		remaining.setStorePoolSplitPersisted(true);
+		port.releaseStock(1L, 100L, List.of(remaining));
+
+		verify(distributorItemsMapper).update(any(), any());
+		verify(itemsMapper).update(any(), any());
+		assertEquals(0, port.lastFrozen());
+	}
+
+	@Test
+	void dualLeftoverWarehouseSurplusOnlyDoesNotReleaseStoreFreeze() {
+		when(distributorItemsMapper.selectOne(any())).thenReturn(distributorItem(16L, 5, 2));
+		when(itemsMapper.selectOne(any())).thenReturn(item(16L, 5, 3));
+		OrderResourceLine dual =
+				new OrderResourceLine(1L, 16L, 2, "DUAL", 5L, 0L, 1, "logistics", "normal", false, false);
+		dual.setStorePoolSplitPersisted(true);
+
+		assertEquals(1, port.leftoverReleaseQty(1L, dual, 2, 2));
+		OrderResourceLine leftover = port.leftoverDualReleaseLine(1L, dual, 2, 2);
+		assertEquals(1, leftover.getQty());
+		assertEquals(0, leftover.getStorePoolNum());
+	}
+
+	@Test
 	void dualLeftoverReleaseQtyFailsWhenStorePoolReadThrows() {
 		OrderResourceLine dual =
 				new OrderResourceLine(1L, 16L, 2, "DUAL", 5L, 0L, 1, "logistics", "normal", false, false);

@@ -123,6 +123,37 @@ class OrderResourceLineFactoryTest {
 	}
 
 	@Test
+	void dualPersistedRemainingQtyUsesRemainingStoreSplitAfterPartialFulfill() {
+		when(onlineInventoryRuleConsumerPort.isOnlineInventoryRuleConsumerEnabled(COMPANY)).thenReturn(true);
+		cn.shopex.ecshopx.orders.domain.NormalOrders order = new cn.shopex.ecshopx.orders.domain.NormalOrders();
+		order.setCompanyId(COMPANY);
+		order.setOrderId(100L);
+		order.setOrderClass("normal");
+		order.setReceiptType("logistics");
+		order.setDistributorId(10004L);
+		cn.shopex.ecshopx.orders.domain.NormalOrdersItems item =
+				new cn.shopex.ecshopx.orders.domain.NormalOrdersItems();
+		item.setId(11L);
+		item.setItemId(100L);
+		item.setNum(3);
+		item.setDeliveryItemNum(1);
+		item.setCancelItemNum(0);
+		item.setDistributorId(10004L);
+		item.setSupplierId(0);
+		item.setIsTotalStore(true);
+		item.setStorePoolNum(2);
+		item.setOrderItemType("normal");
+
+		List<OrderResourceLine> lines =
+				factory.fromPersistedOrder(order, List.of(item), List.of(), false, row -> 2);
+
+		OrderResourceLine dual = stockLine(lines);
+		assertThat(dual.getPoolType()).isEqualTo("DUAL");
+		assertThat(dual.getQty()).isEqualTo(2);
+		assertThat(dual.getStorePoolNum()).isEqualTo(1);
+	}
+
+	@Test
 	void dualPersistedLineWithMissingSplitIsNotMarkedPersisted() {
 		when(onlineInventoryRuleConsumerPort.isOnlineInventoryRuleConsumerEnabled(COMPANY)).thenReturn(true);
 		cn.shopex.ecshopx.orders.domain.NormalOrders order = new cn.shopex.ecshopx.orders.domain.NormalOrders();

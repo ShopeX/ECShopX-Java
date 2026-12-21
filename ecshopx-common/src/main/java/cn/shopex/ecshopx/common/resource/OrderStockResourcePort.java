@@ -45,6 +45,25 @@ public interface OrderStockResourcePort {
 		return 0;
 	}
 
+	/**
+	 * 双来源 leftover：门店池与仓库池分别计算 surplus 后合成释放行。
+	 * 默认返回 {@code null}，由调用方回退到总量 leftover。
+	 */
+	default OrderResourceLine leftoverDualReleaseLine(
+			long companyId, OrderResourceLine line, int explainedStoreFreeze, int explainedWarehouseFreeze) {
+		return null;
+	}
+
+	default int leftoverReleaseQty(
+			long companyId,
+			OrderResourceLine line,
+			int explainedStoreFreeze,
+			int explainedWarehouseFreeze) {
+		OrderResourceLine dual =
+				leftoverDualReleaseLine(companyId, line, explainedStoreFreeze, explainedWarehouseFreeze);
+		return dual == null ? 0 : Math.max(0, dual.getQty());
+	}
+
 	/** 两行是否路由到同一冻结库存池。 */
 	default boolean sharesFrozenPool(
 			long companyId, OrderResourceLine leftover, OrderResourceLine open) {

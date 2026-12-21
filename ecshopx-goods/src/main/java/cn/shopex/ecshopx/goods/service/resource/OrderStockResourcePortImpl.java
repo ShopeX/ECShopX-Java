@@ -138,8 +138,62 @@ public class OrderStockResourcePortImpl implements OrderStockResourcePort {
 		if ("LIMIT".equals(poolSkip) || "SECKILL_QUOTA".equals(poolSkip)) {
 			return 0;
 		}
+		String pool = poolSkip;
+		if ("DUAL".equals(pool) || "MERGED".equals(pool)) {
+			OrderResourceLine dual =
+					leftoverDualReleaseLine(companyId, line, explainedOpenFreeze, explainedOpenFreeze);
+			return dual == null ? 0 : Math.max(0, dual.getQty());
+		}
 		int surplus = Math.max(0, frozenOf(companyId, line) - Math.max(0, explainedOpenFreeze));
 		return Math.min(line.getQty(), surplus);
+	}
+
+	@Override
+	public OrderResourceLine leftoverDualReleaseLine(
+			long companyId, OrderResourceLine line, int explainedStoreFreeze, int explainedWarehouseFreeze) {
+		if (line == null || line.getQty() <= 0 || line.getItemId() <= 0L) {
+			return null;
+		}
+		String pool = line.getPoolType() == null ? "" : line.getPoolType().trim().toUpperCase(Locale.ROOT);
+		if (!"DUAL".equals(pool) && !"MERGED".equals(pool)) {
+			return null;
+		}
+		int storeNeed = Math.min(line.getQty(), Math.max(0, line.getStorePoolNum()));
+		int warehouseNeed = Math.max(0, line.getQty() - storeNeed);
+		int storeFrozen = 0;
+		if (line.getDistributorId() > 0L) {
+			storeFrozen =
+					intVal(loadDistributorItems(companyId, line.getDistributorId(), line.getItemId()).getStoreFrozen());
+		}
+		long supplierItemId = supplierItemIdOfPlatform(companyId, line.getItemId());
+		int warehouseFrozen =
+				supplierItemId > 0L
+						? intVal(loadSupplierItems(companyId, supplierItemId).getStoreFrozen())
+						: intVal(loadItems(companyId, line.getItemId()).getStoreFrozen());
+		int storeSurplus = Math.max(0, storeFrozen - Math.max(0, explainedStoreFreeze));
+		int warehouseSurplus = Math.max(0, warehouseFrozen - Math.max(0, explainedWarehouseFreeze));
+		int storeQty = Math.min(storeNeed, storeSurplus);
+		int warehouseQty = Math.min(warehouseNeed, warehouseSurplus);
+		int qty = storeQty + warehouseQty;
+		if (qty <= 0) {
+			return null;
+		}
+		OrderResourceLine copy =
+				new OrderResourceLine(
+						line.getOrderItemId(),
+						line.getItemId(),
+						qty,
+						line.getPoolType(),
+						line.getDistributorId(),
+						line.getSupplierId(),
+						storeQty,
+						line.getReceiptType(),
+						line.getOrderClass(),
+						line.isPresale(),
+						line.isGift(),
+						line.getOrderItemType());
+		copy.setStorePoolSplitPersisted(line.isStorePoolSplitPersisted());
+		return copy;
 	}
 
 	@Override
@@ -555,29 +609,33 @@ public class OrderStockResourcePortImpl implements OrderStockResourcePort {
 		if (action != StockAction.FREEZE && need > 0 && !line.isStorePoolSplitPersisted()) {
 			throw new ResourceException("双来源库存分摊未回写");
 		}
-		EffectiveSource src = onlineRuleInventoryService.effectiveSource(companyId, distributorId, line.getItemId());
-		int storeAvail =
-				src.storeEnabled() && distributorId > 0L ? availableDistributor(companyId, distributorId, line.getItemId()) : 0;
-		int warehouseAvail = src.warehouseEnabled() ? availablePlatformOrSupplier(companyId, line.getItemId()) : 0;
-		if (storeAvail + warehouseAvail < need) {
-			throw new ResourceException("商品库存不足");
-		}
-		int storePart;
-		int warehousePart;
-		if (src.storeFirst()) {
-			storePart = Math.min(storeAvail, need);
-			warehousePart = need - storePart;
-		} else {
-			warehousePart = Math.min(warehouseAvail, need);
-			storePart = need - warehousePart;
-		}
+		int storeQty;
+		int warehouseQty;
 		if (action == StockAction.FREEZE) {
+			EffectiveSource src = onlineRuleInventoryService.effectiveSource(companyId, distributorId, line.getItemId());
+			int storeAvail =
+					src.storeEnabled() && distributorId > 0L
+							? availableDistributor(companyId, distributorId, line.getItemId())
+							: 0;
+			int warehouseAvail = src.warehouseEnabled() ? availablePlatformOrSupplier(companyId, line.getItemId()) : 0;
+			if (storeAvail + warehouseAvail < need) {
+				throw new ResourceException("商品库存不足");
+			}
+			int storePart;
+			if (src.storeFirst()) {
+				storePart = Math.min(storeAvail, need);
+			} else {
+				int warehousePart = Math.min(warehouseAvail, need);
+				storePart = need - warehousePart;
+			}
 			line.setStorePoolNum(storePart);
 			line.setStorePoolSplitPersisted(true);
+			storeQty = storePart;
+			warehouseQty = need - storeQty;
+		} else {
+			storeQty = Math.min(need, Math.max(0, line.getStorePoolNum()));
+			warehouseQty = need - storeQty;
 		}
-		int storeQty =
-				action == StockAction.FREEZE ? storePart : Math.min(need, Math.max(0, line.getStorePoolNum()));
-		int warehouseQty = need - storeQty;
 		if (storeQty > 0) {
 			OrderResourceLine storeLine = copyLine(line, storeQty, "DISTRIBUTOR");
 			applyDistributorPool(companyId, storeLine, action);

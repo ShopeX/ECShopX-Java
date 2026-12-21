@@ -101,6 +101,27 @@ final class OrderCancelLeftoverRetry {
 			if (line == null || line.getQty() <= 0) {
 				continue;
 			}
+			String pool = line.getPoolType() == null ? "" : line.getPoolType().trim();
+			if ("DUAL".equalsIgnoreCase(pool) || "MERGED".equalsIgnoreCase(pool)) {
+				int explainedStore = 0;
+				int explainedWarehouse = 0;
+				for (OrderResourceLine open : openLines) {
+					if (orderStockResourcePort.sharesFrozenPool(companyId, line, open)) {
+						int openStore = Math.min(Math.max(0, open.getQty()), Math.max(0, open.getStorePoolNum()));
+						explainedStore += openStore;
+						explainedWarehouse += Math.max(0, open.getQty() - openStore);
+					}
+				}
+				explainedStore += consumedLeftoverStoreQty(companyId, line);
+				explainedWarehouse += consumedLeftoverWarehouseQty(companyId, line);
+				OrderResourceLine dualLeft =
+						orderStockResourcePort.leftoverDualReleaseLine(
+								companyId, line, explainedStore, explainedWarehouse);
+				if (dualLeft != null && dualLeft.getQty() > 0) {
+					retry.add(dualLeft);
+					continue;
+				}
+			}
 			int explained = 0;
 			for (OrderResourceLine open : openLines) {
 				if (orderStockResourcePort.sharesFrozenPool(companyId, line, open)) {
@@ -206,6 +227,35 @@ final class OrderCancelLeftoverRetry {
 		}
 		explained += consumedUnpaidPointQty(order);
 		return explained;
+	}
+
+	private int consumedLeftoverStoreQty(long companyId, OrderResourceLine line) {
+		List<OrderResourceLine> consumed = consumedLeftoverStock.get();
+		if (consumed == null || consumed.isEmpty() || line == null) {
+			return 0;
+		}
+		int qty = 0;
+		for (OrderResourceLine released : consumed) {
+			if (released != null && orderStockResourcePort.sharesFrozenPool(companyId, line, released)) {
+				qty += Math.min(Math.max(0, released.getQty()), Math.max(0, released.getStorePoolNum()));
+			}
+		}
+		return qty;
+	}
+
+	private int consumedLeftoverWarehouseQty(long companyId, OrderResourceLine line) {
+		List<OrderResourceLine> consumed = consumedLeftoverStock.get();
+		if (consumed == null || consumed.isEmpty() || line == null) {
+			return 0;
+		}
+		int qty = 0;
+		for (OrderResourceLine released : consumed) {
+			if (released != null && orderStockResourcePort.sharesFrozenPool(companyId, line, released)) {
+				int store = Math.min(Math.max(0, released.getQty()), Math.max(0, released.getStorePoolNum()));
+				qty += Math.max(0, released.getQty() - store);
+			}
+		}
+		return qty;
 	}
 
 	private int consumedLeftoverStockQty(long companyId, OrderResourceLine line) {
@@ -400,7 +450,8 @@ final class OrderCancelLeftoverRetry {
 									entry.getValue(),
 									promotions == null ? List.of() : promotions,
 									shareStore,
-									OrderCancelResourceReleaseService::remainingFreezeQty)));
+									OrderCancelResourceReleaseService::remainingFreezeQty,
+									true)));
 		}
 		return open;
 	}
@@ -425,7 +476,7 @@ final class OrderCancelLeftoverRetry {
 						source.getPoolType(),
 						source.getDistributorId(),
 						source.getSupplierId(),
-						source.getStorePoolNum(),
+						clippedStorePoolNum(source, qty),
 						source.getReceiptType(),
 						source.getOrderClass(),
 						source.isPresale(),
@@ -433,6 +484,14 @@ final class OrderCancelLeftoverRetry {
 						source.getOrderItemType());
 		copy.setStorePoolSplitPersisted(source.isStorePoolSplitPersisted());
 		return copy;
+	}
+
+	private static int clippedStorePoolNum(OrderResourceLine source, int qty) {
+		String pool = source.getPoolType() == null ? "" : source.getPoolType().trim();
+		if ("DUAL".equalsIgnoreCase(pool) || "MERGED".equalsIgnoreCase(pool)) {
+			return Math.min(Math.max(0, qty), Math.max(0, source.getStorePoolNum()));
+		}
+		return source.getStorePoolNum();
 	}
 
 	private static int pointOf(NormalOrders order) {
