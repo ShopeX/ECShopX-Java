@@ -33,22 +33,11 @@ public class OrderPointResourcePortImpl implements OrderPointResourcePort {
 	private final PointMemberMapper pointMemberMapper;
 	private final PointMemberCancelOrderReturnPointsService pointMemberCancelOrderReturnPointsService;
 
-	private long lastPoint;
-	private long lastFrozenPoint;
-
 	public OrderPointResourcePortImpl(
 			PointMemberMapper pointMemberMapper,
 			PointMemberCancelOrderReturnPointsService pointMemberCancelOrderReturnPointsService) {
 		this.pointMemberMapper = pointMemberMapper;
 		this.pointMemberCancelOrderReturnPointsService = pointMemberCancelOrderReturnPointsService;
-	}
-
-	long lastPoint() {
-		return lastPoint;
-	}
-
-	long lastFrozenPoint() {
-		return lastFrozenPoint;
 	}
 
 	@Override
@@ -70,8 +59,6 @@ public class OrderPointResourcePortImpl implements OrderPointResourcePort {
 						.eq(PointMember::getCompanyId, companyId)
 						.apply("point - frozen_point >= {0}", point)
 						.setSql("frozen_point = frozen_point + " + point)));
-		lastPoint = pointBal;
-		lastFrozenPoint = frozenBal + point;
 	}
 
 	@Override
@@ -97,10 +84,9 @@ public class OrderPointResourcePortImpl implements OrderPointResourcePort {
 						.apply("frozen_point >= {0}", point)
 						.apply("point >= {0}", point)
 						.setSql("point = point - " + point + ", frozen_point = frozen_point - " + point)));
-		lastPoint = pointBal - point;
-		lastFrozenPoint = frozenBal - point;
+		int remainingPoint = (int) Math.min(pointBal - point, Integer.MAX_VALUE);
 		PointMemberAddPointService.insertOrderPointDeductionLog(
-				pointMemberMapper, userId, companyId, point, orderId, (int) lastPoint, "订单抵扣积分");
+				pointMemberMapper, userId, companyId, point, orderId, remainingPoint, "订单抵扣积分");
 	}
 
 	@Override
@@ -115,9 +101,7 @@ public class OrderPointResourcePortImpl implements OrderPointResourcePort {
 			return;
 		}
 		PointMember row = loadMember(companyId, userId);
-		long pointBal = pointOf(row);
-		long frozenBal = frozenOf(row);
-		if (frozenBal < point) {
+		if (frozenOf(row) < point) {
 			throw new ResourceException("积分不足");
 		}
 		assertUpdated(pointMemberMapper.update(
@@ -127,8 +111,6 @@ public class OrderPointResourcePortImpl implements OrderPointResourcePort {
 						.eq(PointMember::getCompanyId, companyId)
 						.apply("frozen_point >= {0}", point)
 						.setSql("frozen_point = frozen_point - " + point)));
-		lastPoint = pointBal;
-		lastFrozenPoint = frozenBal - point;
 	}
 
 	private PointMember loadMember(long companyId, long userId) {
