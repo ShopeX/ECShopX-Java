@@ -165,6 +165,12 @@ class OrderStockResourcePortImplTest {
 	}
 
 	@Test
+	void leftoverReleaseQtyPoolReadFailureIsNotTreatedAsZero() {
+		when(itemsMapper.selectOne(any())).thenThrow(new RuntimeException("pool read failed"));
+		assertThrows(RuntimeException.class, () -> port.leftoverReleaseQty(1L, line(16L, 2), 0));
+	}
+
+	@Test
 	void freezeStockSkipsLimitAndSeckillQuotaLines() {
 		OrderResourceLine limit =
 				new OrderResourceLine(1L, 16L, 2, "LIMIT", 0L, 88L, 0, "logistics", "normal", false, false);

@@ -3,6 +3,7 @@ package cn.shopex.ecshopx.orders.service.admin;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
@@ -127,6 +128,9 @@ class NormalOrderCancelResourceReleaseTest {
 						finishOrderJobDispatchPublisher);
 		ReflectionTestUtils.setField(cronService, "oemShuyun", false);
 		lenient().when(normalOrdersItemsMapper.update(eq(null), any())).thenReturn(1);
+		lenient()
+				.when(quotaPort.unreleasedLimitQty(anyLong(), anyLong(), anyLong(), anyLong(), anyLong()))
+				.thenReturn(99);
 	}
 
 	@Test
@@ -440,6 +444,114 @@ class NormalOrderCancelResourceReleaseTest {
 		verify(normalOrdersItemsMapper).update(eq(null), any());
 		verify(stockPort).releaseStock(eq(1L), eq(100L), anyList());
 		verify(couponPort).releaseCoupon(1L, 9L, 100L, false);
+	}
+
+	@Test
+	void supplierScopeCancelWithRemainingSiblingDoesNotReleaseCouponOrPoints() {
+		NormalOrders order = unpaidOrder();
+		order.setPayStatus("PAYED");
+		order.setOrderStatus("PAYED");
+		NormalOrdersItems supplierItem = unpaidItem(2, 0, 0);
+		supplierItem.setSupplierId(7);
+		NormalOrdersItems sibling = unpaidItem(2, 0, 0);
+		sibling.setId(12L);
+		sibling.setItemId(201L);
+		sibling.setSupplierId(8);
+		when(normalOrdersMapper.selectOne(any())).thenReturn(order);
+		when(normalOrdersItemsMapper.selectList(any()))
+				.thenAnswer(
+						invocation -> {
+							@SuppressWarnings("unchecked")
+							LambdaQueryWrapper<NormalOrdersItems> wrapper = invocation.getArgument(0);
+							String sql =
+									String.valueOf(wrapper.getSqlSegment())
+											+ String.valueOf(wrapper.getParamNameValuePairs());
+							if (sql.contains("supplier_id")) {
+								return List.of(supplierItem);
+							}
+							return List.of(supplierItem, sibling);
+						});
+		when(orderPromotionsMapper.selectList(any())).thenReturn(List.of());
+
+		releaseService.cancelRemainingAndRelease(1L, 100L, 7L);
+
+		verify(stockPort).releaseStock(eq(1L), eq(100L), anyList());
+		verify(couponPort, never()).releaseCoupon(eq(1L), eq(9L), eq(100L), eq(true));
+		verify(pointPort, never()).releasePoint(eq(1L), eq(9L), eq(100L), eq(20), eq(true));
+	}
+
+	@Test
+	void leftoverLimitRetrySkipsReleasedRowsAndReleasesHeldRows() {
+		NormalOrders order = unpaidOrder();
+		order.setOrderStatus("CANCEL");
+		NormalOrdersItems released = unpaidItem(2, 0, 2);
+		NormalOrdersItems held = unpaidItem(2, 0, 2);
+		held.setId(12L);
+		held.setItemId(201L);
+		when(normalOrdersItemsMapper.selectList(any())).thenReturn(List.of(released, held));
+		OrderPromotions releasedLimit = new OrderPromotions();
+		releasedLimit.setMoid(100L);
+		releasedLimit.setItemId(200L);
+		releasedLimit.setActivityId(88L);
+		releasedLimit.setActivityType("limited_buy");
+		OrderPromotions heldLimit = new OrderPromotions();
+		heldLimit.setMoid(100L);
+		heldLimit.setItemId(201L);
+		heldLimit.setActivityId(89L);
+		heldLimit.setActivityType("limited_buy");
+		when(orderPromotionsMapper.selectList(any())).thenReturn(List.of(releasedLimit, heldLimit));
+		when(quotaPort.hasUnreleasedQuota(1L, 100L)).thenReturn(true);
+		when(quotaPort.unreleasedLimitQty(1L, 100L, 88L, 200L, 0L)).thenReturn(0);
+		when(quotaPort.unreleasedLimitQty(1L, 100L, 89L, 201L, 0L)).thenReturn(2);
+
+		releaseService.retryReleaseFromCancelQty(order);
+
+		verify(quotaPort)
+				.releaseQuota(
+						eq(1L),
+						eq(9L),
+						eq(100L),
+						argThat(
+								lines ->
+										lines.size() == 1
+												&& lines.get(0).getItemId() == 201L
+												&& lines.get(0).getQty() == 2
+												&& "LIMIT".equalsIgnoreCase(lines.get(0).getPoolType())));
+	}
+
+	@Test
+	void partialCancelLeftoverScanIsCompanyScoped() {
+		NormalOrders order = unpaidOrder();
+		order.setPayStatus("PAYED");
+		order.setOrderStatus("PAYED");
+		NormalOrdersItems item = unpaidItem(3, 0, 1);
+		when(normalOrdersMapper.selectCount(any())).thenReturn(0L);
+		when(normalOrdersItemsMapper.selectList(any())).thenReturn(List.of(item));
+		when(normalOrdersMapper.selectOne(any())).thenReturn(order);
+		when(orderPromotionsMapper.selectList(any())).thenReturn(List.of());
+
+		cronService.scheduleCancelOrders();
+
+		@SuppressWarnings("unchecked")
+		ArgumentCaptor<LambdaQueryWrapper<NormalOrdersItems>> cap =
+				ArgumentCaptor.forClass(LambdaQueryWrapper.class);
+		verify(normalOrdersItemsMapper, org.mockito.Mockito.atLeastOnce()).selectList(cap.capture());
+		boolean sawUnscopedCancelScan = false;
+		boolean sawCompanyScopedScan = false;
+		for (LambdaQueryWrapper<NormalOrdersItems> wrapper : cap.getAllValues()) {
+			String sql =
+					String.valueOf(wrapper.getSqlSegment()) + String.valueOf(wrapper.getParamNameValuePairs());
+			boolean cancelScan = sql.contains("cancel_item_num");
+			boolean companyScoped = sql.contains("company_id");
+			if (cancelScan && !companyScoped) {
+				sawUnscopedCancelScan = true;
+			}
+			if (cancelScan && companyScoped) {
+				sawCompanyScopedScan = true;
+			}
+		}
+		org.junit.jupiter.api.Assertions.assertFalse(sawUnscopedCancelScan);
+		org.junit.jupiter.api.Assertions.assertTrue(sawCompanyScopedScan);
 	}
 
 	@Test

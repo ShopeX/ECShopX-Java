@@ -138,12 +138,8 @@ public class OrderStockResourcePortImpl implements OrderStockResourcePort {
 		if ("LIMIT".equals(poolSkip) || "SECKILL_QUOTA".equals(poolSkip)) {
 			return 0;
 		}
-		try {
-			int surplus = Math.max(0, frozenOf(companyId, line) - Math.max(0, explainedOpenFreeze));
-			return Math.min(line.getQty(), surplus);
-		} catch (RuntimeException ignored) {
-			return 0;
-		}
+		int surplus = Math.max(0, frozenOf(companyId, line) - Math.max(0, explainedOpenFreeze));
+		return Math.min(line.getQty(), surplus);
 	}
 
 	@Override

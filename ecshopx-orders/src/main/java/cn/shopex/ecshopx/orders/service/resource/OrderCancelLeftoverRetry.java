@@ -1,0 +1,325 @@
+/**
+ * Copyright 2019-2026 ShopeX
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package cn.shopex.ecshopx.orders.service.resource;
+
+import cn.shopex.ecshopx.common.port.order.EmployeePurchaseOrderCancelRestorePort;
+import cn.shopex.ecshopx.common.resource.OrderQuotaResourcePort;
+import cn.shopex.ecshopx.common.resource.OrderResourceLine;
+import cn.shopex.ecshopx.common.resource.OrderStockResourcePort;
+import cn.shopex.ecshopx.orders.domain.NormalOrders;
+import cn.shopex.ecshopx.orders.domain.NormalOrdersItems;
+import cn.shopex.ecshopx.orders.domain.OrderPromotions;
+import cn.shopex.ecshopx.orders.mapper.NormalOrdersItemsMapper;
+import cn.shopex.ecshopx.orders.mapper.NormalOrdersMapper;
+import cn.shopex.ecshopx.orders.mapper.OrderPromotionsMapper;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * 取消 leftover 检测与按公司扫描。库存/未支付积分仍用未完成剩余冻结做 surplus 推断。
+ */
+final class OrderCancelLeftoverRetry {
+
+	private static final String REMAINING_FREEZE_SQL =
+			"IFNULL(num,0) - IFNULL(delivery_item_num,0) - IFNULL(cancel_item_num,0) > 0";
+
+	private final NormalOrdersMapper normalOrdersMapper;
+	private final NormalOrdersItemsMapper normalOrdersItemsMapper;
+	private final OrderPromotionsMapper orderPromotionsMapper;
+	private final OrderResourceLineFactory orderResourceLineFactory;
+	private final OrderStockResourcePort orderStockResourcePort;
+	private final OrderQuotaResourcePort orderQuotaResourcePort;
+	private final EmployeePurchaseOrderCancelRestorePort employeePurchaseOrderCancelRestorePort;
+
+	OrderCancelLeftoverRetry(
+			NormalOrdersMapper normalOrdersMapper,
+			NormalOrdersItemsMapper normalOrdersItemsMapper,
+			OrderPromotionsMapper orderPromotionsMapper,
+			OrderResourceLineFactory orderResourceLineFactory,
+			OrderStockResourcePort orderStockResourcePort,
+			OrderQuotaResourcePort orderQuotaResourcePort,
+			EmployeePurchaseOrderCancelRestorePort employeePurchaseOrderCancelRestorePort) {
+		this.normalOrdersMapper = normalOrdersMapper;
+		this.normalOrdersItemsMapper = normalOrdersItemsMapper;
+		this.orderPromotionsMapper = orderPromotionsMapper;
+		this.orderResourceLineFactory = orderResourceLineFactory;
+		this.orderStockResourcePort = orderStockResourcePort;
+		this.orderQuotaResourcePort = orderQuotaResourcePort;
+		this.employeePurchaseOrderCancelRestorePort = employeePurchaseOrderCancelRestorePort;
+	}
+
+	List<OrderResourceLine> leftoverStockLines(
+			long companyId, List<OrderResourceLine> stockLines) {
+		List<OrderResourceLine> retry = new ArrayList<>();
+		if (stockLines == null || stockLines.isEmpty()) {
+			return retry;
+		}
+		List<OrderResourceLine> openLines = openRemainingStockLines(companyId);
+		for (OrderResourceLine line : stockLines) {
+			if (line == null || line.getQty() <= 0) {
+				continue;
+			}
+			int explained = 0;
+			for (OrderResourceLine open : openLines) {
+				if (orderStockResourcePort.sharesFrozenPool(companyId, line, open)) {
+					explained += Math.max(0, open.getQty());
+				}
+			}
+			int qty = orderStockResourcePort.leftoverReleaseQty(companyId, line, explained);
+			if (qty > 0) {
+				retry.add(copyLineWithQty(line, qty));
+			}
+		}
+		return retry;
+	}
+
+	List<OrderResourceLine> leftoverQuotaLines(
+			long companyId, long orderId, List<OrderResourceLine> lines) {
+		List<OrderResourceLine> quota = new ArrayList<>();
+		if (lines == null) {
+			return quota;
+		}
+		boolean limitLeft = orderQuotaResourcePort.hasUnreleasedQuota(companyId, orderId);
+		for (OrderResourceLine line : lines) {
+			if (line == null) {
+				continue;
+			}
+			String pool = line.getPoolType() == null ? "" : line.getPoolType().trim();
+			if ("LIMIT".equalsIgnoreCase(pool) && limitLeft) {
+				int remain =
+						orderQuotaResourcePort.unreleasedLimitQty(
+								companyId,
+								orderId,
+								line.getSupplierId(),
+								line.getItemId(),
+								line.getDistributorId());
+				if (remain <= 0) {
+					continue;
+				}
+				int leftoverQty = Math.min(line.getQty(), remain);
+				if (leftoverQty > 0) {
+					quota.add(copyLineWithQty(line, leftoverQty));
+				}
+			} else if ("SECKILL_QUOTA".equalsIgnoreCase(pool)) {
+				quota.add(line);
+			}
+		}
+		return quota;
+	}
+
+	int explainedFrozenByOtherOpenOrders(NormalOrders order) {
+		if (order == null || order.getCompanyId() == null || order.getUserId() == null) {
+			return 0;
+		}
+		List<NormalOrders> rows =
+				normalOrdersMapper.selectList(
+						new LambdaQueryWrapper<NormalOrders>()
+								.eq(NormalOrders::getCompanyId, order.getCompanyId())
+								.eq(NormalOrders::getUserId, order.getUserId()));
+		if (rows == null || rows.isEmpty()) {
+			return 0;
+		}
+		int explained = 0;
+		for (NormalOrders row : rows) {
+			if (row == null || row.getOrderId() == null) {
+				continue;
+			}
+			if (order.getOrderId() != null && row.getOrderId().longValue() == order.getOrderId().longValue()) {
+				continue;
+			}
+			if ("CANCEL".equalsIgnoreCase(safe(row.getOrderStatus()))
+					|| "DONE".equalsIgnoreCase(safe(row.getOrderStatus()))) {
+				continue;
+			}
+			if (OrderCancelResourceReleaseService.assetsAlreadyConfirmed(row)) {
+				continue;
+			}
+			explained += pointOf(row);
+		}
+		return explained;
+	}
+
+	List<NormalOrders> payedPartialCancelLeftoverOrders() {
+		List<NormalOrdersItems> companyRows =
+				normalOrdersItemsMapper.selectList(
+						new LambdaQueryWrapper<NormalOrdersItems>()
+								.select(NormalOrdersItems::getCompanyId)
+								.gt(NormalOrdersItems::getCancelItemNum, 0)
+								.groupBy(NormalOrdersItems::getCompanyId));
+		if (companyRows == null || companyRows.isEmpty()) {
+			return List.of();
+		}
+		Set<Long> companyIds = new LinkedHashSet<>();
+		for (NormalOrdersItems row : companyRows) {
+			if (row != null && row.getCompanyId() != null && row.getCompanyId() > 0L) {
+				companyIds.add(row.getCompanyId());
+			}
+		}
+		List<NormalOrders> orders = new ArrayList<>();
+		for (Long companyId : companyIds) {
+			orders.addAll(payedPartialCancelLeftoverOrders(companyId));
+		}
+		return orders;
+	}
+
+	List<NormalOrders> payedPartialCancelLeftoverOrders(long companyId) {
+		if (companyId <= 0L) {
+			return List.of();
+		}
+		List<NormalOrdersItems> items =
+				normalOrdersItemsMapper.selectList(
+						new LambdaQueryWrapper<NormalOrdersItems>()
+								.eq(NormalOrdersItems::getCompanyId, companyId)
+								.gt(NormalOrdersItems::getCancelItemNum, 0));
+		if (items == null || items.isEmpty()) {
+			return List.of();
+		}
+		Map<Long, NormalOrdersItems> seen = new LinkedHashMap<>();
+		for (NormalOrdersItems item : items) {
+			if (item == null || item.getOrderId() == null) {
+				continue;
+			}
+			seen.putIfAbsent(item.getOrderId(), item);
+		}
+		List<NormalOrders> orders = new ArrayList<>();
+		for (NormalOrdersItems item : seen.values()) {
+			NormalOrders order = loadOrder(companyId, item.getOrderId());
+			if (order != null && "PAYED".equalsIgnoreCase(safe(order.getOrderStatus()))) {
+				orders.add(order);
+			}
+		}
+		return orders;
+	}
+
+	static List<OrderResourceLine> stockLinesOf(List<OrderResourceLine> lines) {
+		List<OrderResourceLine> stock = new ArrayList<>();
+		if (lines == null) {
+			return stock;
+		}
+		for (OrderResourceLine line : lines) {
+			if (line == null) {
+				continue;
+			}
+			String pool = line.getPoolType() == null ? "" : line.getPoolType().trim();
+			if ("LIMIT".equalsIgnoreCase(pool) || "SECKILL_QUOTA".equalsIgnoreCase(pool)) {
+				continue;
+			}
+			stock.add(line);
+		}
+		return stock;
+	}
+
+	private List<OrderResourceLine> openRemainingStockLines(long companyId) {
+		List<NormalOrdersItems> items =
+				normalOrdersItemsMapper.selectList(
+						new LambdaQueryWrapper<NormalOrdersItems>()
+								.eq(NormalOrdersItems::getCompanyId, companyId)
+								.apply(REMAINING_FREEZE_SQL));
+		if (items == null || items.isEmpty()) {
+			return List.of();
+		}
+		Map<Long, List<NormalOrdersItems>> byOrder = new LinkedHashMap<>();
+		for (NormalOrdersItems item : items) {
+			if (item == null
+					|| item.getOrderId() == null
+					|| OrderCancelResourceReleaseService.remainingFreezeQty(item) <= 0) {
+				continue;
+			}
+			byOrder.computeIfAbsent(item.getOrderId(), key -> new ArrayList<>()).add(item);
+		}
+		List<OrderResourceLine> open = new ArrayList<>();
+		for (Map.Entry<Long, List<NormalOrdersItems>> entry : byOrder.entrySet()) {
+			NormalOrders openOrder = loadOrder(companyId, entry.getKey());
+			if (openOrder == null) {
+				openOrder = new NormalOrders();
+				openOrder.setCompanyId(companyId);
+				openOrder.setOrderId(entry.getKey());
+				openOrder.setOrderClass("normal");
+			}
+			if ("CANCEL".equalsIgnoreCase(safe(openOrder.getOrderStatus()))) {
+				continue;
+			}
+			List<OrderPromotions> promotions =
+					orderPromotionsMapper.selectList(
+							new LambdaQueryWrapper<OrderPromotions>().eq(OrderPromotions::getMoid, entry.getKey()));
+			boolean shareStore =
+					"employee_purchase".equalsIgnoreCase(safe(openOrder.getOrderClass()))
+							&& employeePurchaseOrderCancelRestorePort != null
+							&& employeePurchaseOrderCancelRestorePort.isShareStore(companyId, entry.getKey());
+			open.addAll(
+					stockLinesOf(
+							orderResourceLineFactory.fromPersistedOrder(
+									openOrder,
+									entry.getValue(),
+									promotions == null ? List.of() : promotions,
+									shareStore,
+									OrderCancelResourceReleaseService::remainingFreezeQty)));
+		}
+		return open;
+	}
+
+	private NormalOrders loadOrder(long companyId, long orderId) {
+		if (companyId <= 0L || orderId <= 0L) {
+			return null;
+		}
+		return normalOrdersMapper.selectOne(
+				new LambdaQueryWrapper<NormalOrders>()
+						.eq(NormalOrders::getCompanyId, companyId)
+						.eq(NormalOrders::getOrderId, orderId)
+						.last("LIMIT 1"));
+	}
+
+	private static OrderResourceLine copyLineWithQty(OrderResourceLine source, int qty) {
+		OrderResourceLine copy =
+				new OrderResourceLine(
+						source.getOrderItemId(),
+						source.getItemId(),
+						qty,
+						source.getPoolType(),
+						source.getDistributorId(),
+						source.getSupplierId(),
+						source.getStorePoolNum(),
+						source.getReceiptType(),
+						source.getOrderClass(),
+						source.isPresale(),
+						source.isGift(),
+						source.getOrderItemType());
+		copy.setStorePoolSplitPersisted(source.isStorePoolSplitPersisted());
+		return copy;
+	}
+
+	private static int pointOf(NormalOrders order) {
+		if (order == null || "point".equalsIgnoreCase(safe(order.getPayType()))) {
+			return 0;
+		}
+		if ("pointsmall".equalsIgnoreCase(safe(order.getOrderClass()))
+				&& order.getPoint() != null
+				&& order.getPoint() > 0) {
+			return order.getPoint();
+		}
+		return order.getPointUse() == null ? 0 : Math.max(0, order.getPointUse());
+	}
+
+	private static String safe(String s) {
+		return s == null ? "" : s.trim();
+	}
+}
