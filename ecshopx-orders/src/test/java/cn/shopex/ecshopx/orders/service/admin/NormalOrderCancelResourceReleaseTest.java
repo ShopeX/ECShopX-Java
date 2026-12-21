@@ -218,6 +218,39 @@ class NormalOrderCancelResourceReleaseTest {
 	}
 
 	@Test
+	void laterRetryFinishesLeftoverResourcesWithoutRereleasingStock() {
+		NormalOrders order = unpaidOrder();
+		NormalOrdersItems item = unpaidItem(2, 0, 0);
+		stubUnpaidCancel(order, item);
+		doThrow(new RuntimeException("coupon failed")).when(couponPort).releaseCoupon(1L, 9L, 100L, false);
+
+		cronService.scheduleCancelOrders();
+
+		verify(normalOrdersItemsMapper, times(1)).update(eq(null), any());
+		verify(stockPort, times(1)).releaseStock(eq(1L), eq(100L), anyList());
+		verify(couponPort, times(2)).releaseCoupon(1L, 9L, 100L, false);
+		verify(pointPort, never()).releasePoint(1L, 9L, 100L, 20, false);
+		verify(quotaPort, never()).releaseQuota(eq(1L), eq(9L), eq(100L), anyList());
+
+		order.setOrderStatus("CANCEL");
+		item.setCancelItemNum(2);
+		when(stockPort.hasFrozenCovering(eq(1L), eq(100L), anyList())).thenReturn(false);
+		when(couponPort.hasUnreleasedCoupon(1L, 9L, 100L, false)).thenReturn(true);
+		when(pointPort.hasUnreleasedPoint(1L, 9L, 100L, 20, false)).thenReturn(true);
+		when(quotaPort.hasUnreleasedQuota(1L, 100L)).thenReturn(true);
+		org.mockito.Mockito.doNothing().when(couponPort).releaseCoupon(1L, 9L, 100L, false);
+		when(normalOrdersMapper.selectCount(any())).thenReturn(0L, 1L);
+		when(normalOrdersMapper.selectList(any())).thenReturn(List.of(order));
+
+		cronService.scheduleCancelOrders();
+
+		verify(stockPort, times(1)).releaseStock(eq(1L), eq(100L), anyList());
+		verify(couponPort, times(3)).releaseCoupon(1L, 9L, 100L, false);
+		verify(pointPort).releasePoint(1L, 9L, 100L, 20, false);
+		verify(quotaPort).releaseQuota(eq(1L), eq(9L), eq(100L), anyList());
+	}
+
+	@Test
 	void retryAfterCouponFailureDoesNotRereleaseStock() {
 		stubUnpaidCancel(unpaidOrder(), unpaidItem(2, 0, 0));
 		doThrow(new RuntimeException("coupon failed")).doNothing()

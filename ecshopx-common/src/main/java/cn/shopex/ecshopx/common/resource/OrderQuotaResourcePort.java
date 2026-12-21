@@ -31,4 +31,9 @@ public interface OrderQuotaResourcePort {
 
 	/** 该订单仍有 RESERVED 限购占坑。 */
 	boolean hasUnconfirmedQuota(long companyId, long orderId);
+
+	/** 该订单仍有 RESERVED/CONFIRMED 且剩余数量的限购或限时特惠占坑。 */
+	default boolean hasUnreleasedQuota(long companyId, long orderId) {
+		return false;
+	}
 }

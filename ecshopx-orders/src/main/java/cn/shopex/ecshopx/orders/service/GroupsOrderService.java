@@ -63,12 +63,13 @@ public class GroupsOrderService {
 						.eq(NormalOrders::getOrderStatus, "NOTPAY")
 						.eq(NormalOrders::getOrderClass, "groups"));
 
+		int cancelledCount = 0;
 		if (totalCount == 0) {
+			retryCanceledLeftoverReleases();
 			return 0;
 		}
 
 		int totalPage = (int) Math.ceil((double) totalCount / PAGE_SIZE);
-		int cancelledCount = 0;
 
 		for (int i = 1; i <= totalPage; i++) {
 			List<NormalOrders> result = normalOrdersMapper.selectList(
@@ -121,7 +122,41 @@ public class GroupsOrderService {
 			cancelledCount += result.size();
 		}
 
+		retryCanceledLeftoverReleases();
 		return cancelledCount;
+	}
+
+	private void retryCanceledLeftoverReleases() {
+		LambdaQueryWrapper<NormalOrders> query =
+				new LambdaQueryWrapper<NormalOrders>()
+						.eq(NormalOrders::getOrderStatus, "CANCEL")
+						.eq(NormalOrders::getOrderClass, "groups");
+		long totalCount = normalOrdersMapper.selectCount(query);
+		if (totalCount <= 0L) {
+			return;
+		}
+		int totalPage = (int) Math.ceil((double) totalCount / PAGE_SIZE);
+		for (int i = 1; i <= totalPage; i++) {
+			int offset = (i - 1) * PAGE_SIZE;
+			List<NormalOrders> result =
+					normalOrdersMapper.selectList(
+							query.clone()
+									.orderByAsc(NormalOrders::getOrderId)
+									.last("LIMIT " + offset + "," + PAGE_SIZE));
+			if (result == null || result.isEmpty()) {
+				continue;
+			}
+			for (NormalOrders order : result) {
+				try {
+					orderCancelResourceReleaseService.retryReleaseFromCancelQty(order);
+				} catch (RuntimeException e) {
+					log.warn(
+							"[groupsScheduleCancel] leftover retry failed, cancel kept, orderId={}",
+							order.getOrderId(),
+							e);
+				}
+			}
+		}
 	}
 
 	private Map<String, Object> buildOrderDataMap(NormalOrders order) {

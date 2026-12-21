@@ -470,13 +470,13 @@ public class AdminOrderPassRefundService {
 		boolean mainUpdated =
 				normalOrderStatusUpdateService.applyStatusUpdate(
 						companyId, orderId, supplierScope, "CANCEL", "SUCCESS");
+		try {
+			normalOrderFullCancelItemStoreRestoreService.restoreOnCancelSuccess(
+					companyId, orderId, supplierScope);
+		} catch (RuntimeException e) {
+			// 释放失败保留取消结果，按取消数量重试释放
+		}
 		if (mainUpdated) {
-			try {
-				normalOrderFullCancelItemStoreRestoreService.restoreOnCancelSuccess(
-						companyId, orderId, supplierScope);
-			} catch (RuntimeException e) {
-				// 释放失败保留取消结果，按取消数量重试释放
-			}
 			NormalOrders orderForDiscount =
 					normalOrdersMapper.selectOne(
 							new LambdaQueryWrapper<NormalOrders>()

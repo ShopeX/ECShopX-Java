@@ -31,4 +31,10 @@ public interface OrderCouponResourcePort {
 
 	/** 券仍锁定在该订单上、尚未核销。 */
 	boolean hasUnconfirmedCoupon(long companyId, long userId, long orderId);
+
+	/** 券仍锁定，或已核销尚未回退。 */
+	default boolean hasUnreleasedCoupon(
+			long companyId, long userId, long orderId, boolean alreadyConfirmed) {
+		return false;
+	}
 }

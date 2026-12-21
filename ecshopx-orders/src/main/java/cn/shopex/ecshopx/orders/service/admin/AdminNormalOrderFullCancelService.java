@@ -576,12 +576,14 @@ public class AdminNormalOrderFullCancelService {
 						companyId, orderId, supplierScope, "CANCEL", "SUCCESS");
 		if (mainUpdated) {
 			offlinePaymentMarkCanceledOnOrderCancelService.markCanceledIfPending(companyId, orderId);
-			try {
-				normalOrderFullCancelItemStoreRestoreService.restoreOnCancelSuccess(
-						companyId, orderId, supplierScope);
-			} catch (RuntimeException e) {
-				// 释放失败保留取消结果，按取消数量重试释放
-			}
+		}
+		try {
+			normalOrderFullCancelItemStoreRestoreService.restoreOnCancelSuccess(
+					companyId, orderId, supplierScope);
+		} catch (RuntimeException e) {
+			// 释放失败保留取消结果，按取消数量重试释放
+		}
+		if (mainUpdated) {
 			NormalOrders orderForDiscount = normalOrder;
 			if (orderForDiscount == null) {
 				orderForDiscount =

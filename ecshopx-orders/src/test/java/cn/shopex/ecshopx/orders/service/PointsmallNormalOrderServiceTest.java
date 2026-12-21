@@ -59,7 +59,7 @@ class PointsmallNormalOrderServiceTest {
 	@Test
 	void unpaidCancelReleasesFrozenResourcesWithoutRestoringBookStock() {
 		NormalOrders o = makePointsmallOrder(100L, 1L, 10L, 50);
-		when(normalOrdersMapper.selectCount(any())).thenReturn(1L);
+		when(normalOrdersMapper.selectCount(any())).thenReturn(1L, 0L);
 		when(normalOrdersMapper.selectList(any())).thenReturn(List.of(o));
 
 		service.scheduleCancelOrders();
@@ -74,8 +74,8 @@ class PointsmallNormalOrderServiceTest {
 		when(normalOrdersMapper.selectCount(any())).thenReturn(0L);
 		service.scheduleCancelOrders();
 		ArgumentCaptor<LambdaQueryWrapper<NormalOrders>> cap = ArgumentCaptor.forClass(LambdaQueryWrapper.class);
-		verify(normalOrdersMapper).selectCount(cap.capture());
-		String seg = cap.getValue().getSqlSegment();
+		verify(normalOrdersMapper, org.mockito.Mockito.atLeastOnce()).selectCount(cap.capture());
+		String seg = cap.getAllValues().get(0).getSqlSegment();
 		assertThat(seg).contains("order_status");
 		assertThat(seg).contains("order_class");
 		assertThat(seg).contains("auto_cancel_time");
@@ -99,7 +99,7 @@ class PointsmallNormalOrderServiceTest {
 	@DisplayName("plan§5 §3 4、6、6.1、6.2 分页与循环")
 	void scheduleCancelOrders_pagination_usesLimit20() {
 		NormalOrders o = makePointsmallOrder(1L, 1L, 10L, 5);
-		when(normalOrdersMapper.selectCount(any())).thenReturn(1L);
+		when(normalOrdersMapper.selectCount(any())).thenReturn(1L, 0L);
 		when(normalOrdersMapper.selectList(any())).thenReturn(List.of(o));
 		service.scheduleCancelOrders();
 		ArgumentCaptor<LambdaQueryWrapper<NormalOrders>> cap = ArgumentCaptor.forClass(LambdaQueryWrapper.class);
@@ -114,7 +114,7 @@ class PointsmallNormalOrderServiceTest {
 				.mapToObj(i -> makePointsmallOrder(100L + i, 1L, 10L, 0))
 				.collect(Collectors.toList());
 		List<NormalOrders> page2 = List.of(makePointsmallOrder(200L, 1L, 10L, 0));
-		when(normalOrdersMapper.selectCount(any())).thenReturn(21L);
+		when(normalOrdersMapper.selectCount(any())).thenReturn(21L, 0L);
 		when(normalOrdersMapper.selectList(any())).thenReturn(page1, page2);
 		int result = service.scheduleCancelOrders();
 		assertThat(result).isEqualTo(21);
@@ -126,7 +126,7 @@ class PointsmallNormalOrderServiceTest {
 	@Test
 	@DisplayName("plan§5 §3 6.3 页内无单")
 	void scheduleCancelOrders_pageEmpty_skipsUpdates() {
-		when(normalOrdersMapper.selectCount(any())).thenReturn(1L);
+		when(normalOrdersMapper.selectCount(any())).thenReturn(1L, 0L);
 		when(normalOrdersMapper.selectList(any())).thenReturn(List.of());
 		int result = service.scheduleCancelOrders();
 		assertThat(result).isEqualTo(0);
@@ -141,7 +141,7 @@ class PointsmallNormalOrderServiceTest {
 	void scheduleCancelOrders_mainFlow_batchCancels() {
 		NormalOrders o1 = makePointsmallOrder(101L, 1L, 10L, 0);
 		NormalOrders o2 = makePointsmallOrder(102L, 1L, 11L, 0);
-		when(normalOrdersMapper.selectCount(any())).thenReturn(2L);
+		when(normalOrdersMapper.selectCount(any())).thenReturn(2L, 0L);
 		when(normalOrdersMapper.selectList(any())).thenReturn(List.of(o1, o2));
 		int result = service.scheduleCancelOrders();
 		assertThat(result).isEqualTo(2);
@@ -157,7 +157,7 @@ class PointsmallNormalOrderServiceTest {
 		long orderId = 100L;
 		long companyId = 1L;
 		NormalOrders o = makePointsmallOrder(orderId, companyId, 10L, 0);
-		when(normalOrdersMapper.selectCount(any())).thenReturn(1L);
+		when(normalOrdersMapper.selectCount(any())).thenReturn(1L, 0L);
 		when(normalOrdersMapper.selectList(any())).thenReturn(List.of(o));
 		service.scheduleCancelOrders();
 		verify(orderProcessLogPublishPort, times(1))
@@ -177,7 +177,7 @@ class PointsmallNormalOrderServiceTest {
 	@Test
 	@DisplayName("plan§5 §3 6.3 计数>0 但各页无单")
 	void scheduleCancelOrders_countPositiveButAllPagesEmpty_returnsZero() {
-		when(normalOrdersMapper.selectCount(any())).thenReturn(3L);
+		when(normalOrdersMapper.selectCount(any())).thenReturn(3L, 0L);
 		when(normalOrdersMapper.selectList(any())).thenReturn(List.of());
 		int result = service.scheduleCancelOrders();
 		assertThat(result).isEqualTo(0);
@@ -189,7 +189,7 @@ class PointsmallNormalOrderServiceTest {
 		List<NormalOrders> batch = new ArrayList<>();
 		batch.add(makePointsmallOrder(1L, 1L, 10L, 0));
 		batch.add(makePointsmallOrder(2L, 1L, 10L, 0));
-		when(normalOrdersMapper.selectCount(any())).thenReturn(2L);
+		when(normalOrdersMapper.selectCount(any())).thenReturn(2L, 0L);
 		when(normalOrdersMapper.selectList(any())).thenReturn(batch);
 		assertThat(service.scheduleCancelOrders()).isEqualTo(2);
 	}

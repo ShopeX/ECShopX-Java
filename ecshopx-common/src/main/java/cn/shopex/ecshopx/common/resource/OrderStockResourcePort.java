@@ -30,4 +30,9 @@ public interface OrderStockResourcePort {
 	void releaseStock(long companyId, long orderId, List<OrderResourceLine> lines);
 
 	void adjustBookStock(long companyId, long itemId, long distributorId, int bookStore);
+
+	/** 对应库存池冻结量仍覆盖本次待释放数量。 */
+	default boolean hasFrozenCovering(long companyId, long orderId, List<OrderResourceLine> lines) {
+		return false;
+	}
 }

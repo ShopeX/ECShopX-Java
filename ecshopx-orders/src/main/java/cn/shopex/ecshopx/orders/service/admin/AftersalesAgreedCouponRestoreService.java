@@ -20,8 +20,11 @@ import cn.shopex.ecshopx.aftersales.domain.AftersalesDetail;
 import cn.shopex.ecshopx.aftersales.mapper.AftersalesDetailMapper;
 import cn.shopex.ecshopx.common.port.aftersales.AftersalesAgreedCouponRestorePort;
 import cn.shopex.ecshopx.common.port.order.OrderCancelUserDiscountRestorePort;
+import cn.shopex.ecshopx.common.resource.OrderCouponResourcePort;
+import cn.shopex.ecshopx.orders.domain.NormalOrders;
 import cn.shopex.ecshopx.orders.domain.NormalOrdersItems;
 import cn.shopex.ecshopx.orders.mapper.NormalOrdersItemsMapper;
+import cn.shopex.ecshopx.orders.mapper.NormalOrdersMapper;
 import cn.shopex.ecshopx.thirdparty.service.dmcrm.DmCrmSettingReadPort;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -44,6 +47,8 @@ public class AftersalesAgreedCouponRestoreService implements AftersalesAgreedCou
 	private final OrderCancelUserDiscountRestorePort orderCancelUserDiscountRestorePort;
 	private final DmCrmSettingReadPort dmCrmSettingReadPort;
 	private final ObjectMapper objectMapper;
+	private final NormalOrdersMapper normalOrdersMapper;
+	private final OrderCouponResourcePort orderCouponResourcePort;
 
 	@Override
 	public void restoreOnRefundAgreed(long companyId, long orderId) {
@@ -108,8 +113,9 @@ public class AftersalesAgreedCouponRestoreService implements AftersalesAgreedCou
 								.eq(AftersalesDetail::getCompanyId, companyId)
 								.eq(AftersalesDetail::getOrderId, String.valueOf(orderId)));
 
+		boolean anyCoupon = false;
+		boolean allCouponsFullyAgreed = true;
 		for (Map.Entry<String, List<NormalOrdersItems>> entry : couponToLines.entrySet()) {
-			String couponCode = entry.getKey();
 			List<NormalOrdersItems> linesForCoupon = new ArrayList<>();
 			for (NormalOrdersItems line : entry.getValue()) {
 				Integer num = line.getNum();
@@ -121,6 +127,7 @@ public class AftersalesAgreedCouponRestoreService implements AftersalesAgreedCou
 			if (linesForCoupon.isEmpty()) {
 				continue;
 			}
+			anyCoupon = true;
 			boolean allLinesFullyAgreed = true;
 			for (NormalOrdersItems line : linesForCoupon) {
 				int purchaseQty = line.getNum();
@@ -131,17 +138,32 @@ public class AftersalesAgreedCouponRestoreService implements AftersalesAgreedCou
 				}
 			}
 			if (!allLinesFullyAgreed) {
-				continue;
+				allCouponsFullyAgreed = false;
 			}
-			try {
-				orderCancelUserDiscountRestorePort.callbackUserCard(couponCode, orderId);
-			} catch (Exception e) {
-				log.debug(
-						"[aftersalesAgreedCouponRestore] callbackUserCard failed, orderId={}, code={}",
-						orderId,
-						couponCode,
-						e);
+		}
+		if (!anyCoupon || !allCouponsFullyAgreed) {
+			return;
+		}
+		NormalOrders order =
+				normalOrdersMapper.selectOne(
+						new LambdaQueryWrapper<NormalOrders>()
+								.eq(NormalOrders::getCompanyId, companyId)
+								.eq(NormalOrders::getOrderId, orderId)
+								.last("LIMIT 1"));
+		long userId = order == null || order.getUserId() == null ? 0L : order.getUserId();
+		try {
+			if (orderCouponResourcePort != null) {
+				orderCouponResourcePort.releaseCoupon(companyId, userId, orderId, true);
+			} else if (orderCancelUserDiscountRestorePort != null) {
+				for (String couponCode : couponToLines.keySet()) {
+					orderCancelUserDiscountRestorePort.callbackUserCard(couponCode, orderId);
+				}
 			}
+		} catch (Exception e) {
+			log.debug(
+					"[aftersalesAgreedCouponRestore] releaseCoupon failed, orderId={}",
+					orderId,
+					e);
 		}
 	}
 

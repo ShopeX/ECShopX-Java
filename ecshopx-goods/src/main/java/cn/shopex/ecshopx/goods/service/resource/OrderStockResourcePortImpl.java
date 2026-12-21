@@ -129,6 +129,120 @@ public class OrderStockResourcePortImpl implements OrderStockResourcePort {
 		}
 	}
 
+	@Override
+	public boolean hasFrozenCovering(long companyId, long orderId, List<OrderResourceLine> lines) {
+		if (lines == null || lines.isEmpty()) {
+			return false;
+		}
+		for (OrderResourceLine line : lines) {
+			if (line == null || line.getQty() <= 0 || line.getItemId() <= 0L) {
+				continue;
+			}
+			String poolSkip = line.getPoolType() == null ? "" : line.getPoolType().trim().toUpperCase(Locale.ROOT);
+			if ("LIMIT".equals(poolSkip) || "SECKILL_QUOTA".equals(poolSkip)) {
+				continue;
+			}
+			try {
+				if (frozenOf(companyId, line) >= line.getQty()) {
+					return true;
+				}
+			} catch (RuntimeException ignored) {
+				// 池不存在时视为该行冻结已不覆盖
+			}
+		}
+		return false;
+	}
+
+	private int frozenOf(long companyId, OrderResourceLine line) {
+		if (line.isPresale()) {
+			long supplierItemId = supplierItemIdOfPlatform(companyId, line.getItemId());
+			if (supplierItemId > 0L) {
+				return intVal(loadSupplierItems(companyId, supplierItemId).getPresaleStockFrozen());
+			}
+			return intVal(loadItems(companyId, line.getItemId()).getPresaleStockFrozen());
+		}
+		String orderClass = line.getOrderClass() == null ? "" : line.getOrderClass().toLowerCase(Locale.ROOT);
+		if ("pointsmall".equals(orderClass)) {
+			PointsmallItems row = pointsmallItemsMapper.selectOne(new LambdaQueryWrapper<PointsmallItems>()
+					.eq(PointsmallItems::getCompanyId, companyId)
+					.eq(PointsmallItems::getItemId, line.getItemId())
+					.last("LIMIT 1"));
+			return row == null ? 0 : intVal(row.getStoreFrozen());
+		}
+		if ("seckill".equals(orderClass)) {
+			SeckillRelGoods row = seckillRelGoodsMapper.selectOne(new LambdaQueryWrapper<SeckillRelGoods>()
+					.eq(SeckillRelGoods::getCompanyId, companyId)
+					.eq(SeckillRelGoods::getSeckillId, line.getSupplierId())
+					.eq(SeckillRelGoods::getItemId, line.getItemId())
+					.last("LIMIT 1"));
+			return row == null ? 0 : intVal(row.getActivityStoreFrozen());
+		}
+		if ("groups".equals(orderClass)) {
+			PromotionGroupsRelGoods row = promotionGroupsRelGoodsMapper.selectOne(
+					new LambdaQueryWrapper<PromotionGroupsRelGoods>()
+							.eq(PromotionGroupsRelGoods::getCompanyId, companyId)
+							.eq(PromotionGroupsRelGoods::getGroupsActivityId, line.getSupplierId())
+							.eq(PromotionGroupsRelGoods::getItemId, line.getItemId())
+							.last("LIMIT 1"));
+			return row == null ? 0 : intVal(row.getActivityStoreFrozen());
+		}
+		if ("employee_purchase".equals(orderClass) || "normal_employee_purchase".equals(orderClass)) {
+			long activityId = line.getSupplierId();
+			if (activityId <= 0L) {
+				return intVal(loadItems(companyId, line.getItemId()).getStoreFrozen());
+			}
+			if (jdbcTemplate == null) {
+				return 0;
+			}
+			try {
+				Integer frozen = jdbcTemplate.queryForObject(
+						"SELECT activity_store_frozen FROM employee_purchase_activity_items "
+								+ "WHERE company_id = ? AND activity_id = ? AND item_id = ? LIMIT 1",
+						Integer.class,
+						companyId,
+						activityId,
+						line.getItemId());
+				return intVal(frozen);
+			} catch (EmptyResultDataAccessException ex) {
+				return 0;
+			}
+		}
+		String pool = line.getPoolType() == null ? "" : line.getPoolType().toUpperCase(Locale.ROOT);
+		if ("DUAL".equals(pool) || "MERGED".equals(pool)) {
+			int storeFrozen = 0;
+			int warehouseFrozen = 0;
+			if (line.getDistributorId() > 0L) {
+				try {
+					storeFrozen = intVal(
+							loadDistributorItems(companyId, line.getDistributorId(), line.getItemId()).getStoreFrozen());
+				} catch (RuntimeException ignored) {
+					storeFrozen = 0;
+				}
+			}
+			long supplierItemId = supplierItemIdOfPlatform(companyId, line.getItemId());
+			if (supplierItemId > 0L) {
+				warehouseFrozen = intVal(loadSupplierItems(companyId, supplierItemId).getStoreFrozen());
+			} else {
+				warehouseFrozen = intVal(loadItems(companyId, line.getItemId()).getStoreFrozen());
+			}
+			return storeFrozen + warehouseFrozen;
+		}
+		if ("DISTRIBUTOR".equals(pool) || "SHOP".equals(pool)) {
+			return intVal(loadDistributorItems(companyId, line.getDistributorId(), line.getItemId()).getStoreFrozen());
+		}
+		if ("SUPPLIER".equals(pool)) {
+			return intVal(loadSupplierItems(companyId, resolveSupplierItemId(companyId, line)).getStoreFrozen());
+		}
+		if ("POINTSMALL".equals(pool)) {
+			PointsmallItems row = pointsmallItemsMapper.selectOne(new LambdaQueryWrapper<PointsmallItems>()
+					.eq(PointsmallItems::getCompanyId, companyId)
+					.eq(PointsmallItems::getItemId, line.getItemId())
+					.last("LIMIT 1"));
+			return row == null ? 0 : intVal(row.getStoreFrozen());
+		}
+		return intVal(loadItems(companyId, line.getItemId()).getStoreFrozen());
+	}
+
 	private void applyLines(long companyId, long orderId, List<OrderResourceLine> lines, StockAction action) {
 		if (lines == null || lines.isEmpty()) {
 			return;

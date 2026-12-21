@@ -130,13 +130,23 @@ public class OrderCancelResourceReleaseService {
 		releaseLines(order, items, cancelQtyByItemId, fullyCanceledRemaining, true);
 	}
 
-	/** 仅重试释放：按当前取消数量释放，不再增加 {@code cancel_item_num}。 */
+	/** 仅重试释放：按当前取消数量释放仍未释放的资源，不再增加 {@code cancel_item_num}。 */
 	public void retryReleaseFromCancelQty(long companyId, long orderId) {
 		NormalOrders order = loadOrder(companyId, orderId);
 		if (order == null) {
 			return;
 		}
-		List<NormalOrdersItems> items = loadItems(companyId, orderId, 0L, false);
+		retryLeftoverRelease(order, loadItems(companyId, orderId, 0L, false));
+	}
+
+	public void retryReleaseFromCancelQty(NormalOrders order) {
+		if (order == null || order.getCompanyId() == null || order.getOrderId() == null) {
+			return;
+		}
+		retryLeftoverRelease(order, loadItems(order.getCompanyId(), order.getOrderId(), 0L, false));
+	}
+
+	private void retryLeftoverRelease(NormalOrders order, List<NormalOrdersItems> items) {
 		Map<Long, Integer> cancelQtyByItemId = new LinkedHashMap<>();
 		for (NormalOrdersItems item : items) {
 			int cancelQty = nz(item.getCancelItemNum());
@@ -147,7 +157,7 @@ public class OrderCancelResourceReleaseService {
 		if (cancelQtyByItemId.isEmpty()) {
 			return;
 		}
-		releaseLines(order, items, cancelQtyByItemId, true, true);
+		releaseLeftoverLines(order, items, cancelQtyByItemId);
 	}
 
 	private boolean cancelRemainingAndRelease(
@@ -168,6 +178,9 @@ public class OrderCancelResourceReleaseService {
 			}
 		}
 		if (pendingTotal <= 0) {
+			if (hasCanceledQty(items)) {
+				retryReleaseFromCancelQty(companyId, orderId);
+			}
 			return false;
 		}
 		for (NormalOrdersItems item : items) {
@@ -276,6 +289,80 @@ public class OrderCancelResourceReleaseService {
 				throw retry;
 			}
 		}
+	}
+
+	private void releaseLeftoverLines(
+			NormalOrders order, List<NormalOrdersItems> items, Map<Long, Integer> qtyByItemId) {
+		long companyId = order.getCompanyId();
+		long orderId = order.getOrderId();
+		long userId = order.getUserId() == null ? 0L : order.getUserId();
+		boolean alreadyConfirmed = assetsAlreadyConfirmed(order);
+		int point = pointOf(order);
+		List<OrderPromotions> promotions = orderPromotionsMapper.selectList(
+				new LambdaQueryWrapper<OrderPromotions>().eq(OrderPromotions::getMoid, orderId));
+		boolean shareStore = "employee_purchase".equalsIgnoreCase(safe(order.getOrderClass()))
+				&& employeePurchaseOrderCancelRestorePort != null
+				&& employeePurchaseOrderCancelRestorePort.isShareStore(companyId, orderId);
+		List<NormalOrdersItems> scoped = new ArrayList<>();
+		for (NormalOrdersItems item : items) {
+			if (item.getId() != null && qtyByItemId.containsKey(item.getId())) {
+				scoped.add(item);
+			}
+		}
+		List<OrderResourceLine> lines = orderResourceLineFactory.fromPersistedOrder(
+				order,
+				scoped,
+				promotions == null ? List.of() : promotions,
+				shareStore,
+				item -> qtyByItemId.getOrDefault(item.getId(), 0));
+		List<OrderResourceLine> stockLines = stockLinesOf(lines);
+		boolean stockLeft =
+				!stockLines.isEmpty()
+						&& orderStockResourcePort.hasFrozenCovering(companyId, orderId, stockLines);
+		boolean couponLeft =
+				orderCouponResourcePort.hasUnreleasedCoupon(companyId, userId, orderId, alreadyConfirmed);
+		boolean pointLeft =
+				point > 0
+						&& orderPointResourcePort.hasUnreleasedPoint(
+								companyId, userId, orderId, point, alreadyConfirmed);
+		boolean quotaLeft =
+				!lines.isEmpty() && orderQuotaResourcePort.hasUnreleasedQuota(companyId, orderId);
+		if (!stockLeft && !couponLeft && !pointLeft && !quotaLeft) {
+			return;
+		}
+		try {
+			if (stockLeft) {
+				orderStockResourcePort.releaseStock(companyId, orderId, stockLines);
+			}
+			if (couponLeft) {
+				orderCouponResourcePort.releaseCoupon(companyId, userId, orderId, alreadyConfirmed);
+			}
+			if (pointLeft) {
+				orderPointResourcePort.releasePoint(companyId, userId, orderId, point, alreadyConfirmed);
+			}
+			if (quotaLeft) {
+				orderQuotaResourcePort.releaseQuota(companyId, userId, orderId, lines);
+			}
+		} catch (RuntimeException e) {
+			log.error(
+					"[cancelResourceRelease] leftover retry failed, cancel kept companyId={} orderId={}",
+					companyId,
+					orderId,
+					e);
+			throw e;
+		}
+	}
+
+	private static boolean hasCanceledQty(List<NormalOrdersItems> items) {
+		if (items == null) {
+			return false;
+		}
+		for (NormalOrdersItems item : items) {
+			if (nz(item.getCancelItemNum()) > 0) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	private void doRelease(

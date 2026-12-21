@@ -2,8 +2,8 @@ package cn.shopex.ecshopx.orders.service.admin;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyLong;
-import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
@@ -13,8 +13,11 @@ import static org.mockito.Mockito.when;
 import cn.shopex.ecshopx.aftersales.domain.AftersalesDetail;
 import cn.shopex.ecshopx.aftersales.mapper.AftersalesDetailMapper;
 import cn.shopex.ecshopx.common.port.order.OrderCancelUserDiscountRestorePort;
+import cn.shopex.ecshopx.common.resource.OrderCouponResourcePort;
+import cn.shopex.ecshopx.orders.domain.NormalOrders;
 import cn.shopex.ecshopx.orders.domain.NormalOrdersItems;
 import cn.shopex.ecshopx.orders.mapper.NormalOrdersItemsMapper;
+import cn.shopex.ecshopx.orders.mapper.NormalOrdersMapper;
 import cn.shopex.ecshopx.thirdparty.service.dmcrm.DmCrmSettingReadPort;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
@@ -33,6 +36,7 @@ class AftersalesAgreedCouponRestoreServiceTest {
 
 	private static final long COMPANY_ID = 1L;
 	private static final long ORDER_ID = 10L;
+	private static final long USER_ID = 9L;
 
 	@BeforeAll
 	static void initMybatisPlusTableMetadata() {
@@ -40,6 +44,7 @@ class AftersalesAgreedCouponRestoreServiceTest {
 		MapperBuilderAssistant assistant = new MapperBuilderAssistant(cfg, "");
 		TableInfoHelper.initTableInfo(assistant, NormalOrdersItems.class);
 		TableInfoHelper.initTableInfo(assistant, AftersalesDetail.class);
+		TableInfoHelper.initTableInfo(assistant, NormalOrders.class);
 	}
 
 	@Mock
@@ -54,6 +59,12 @@ class AftersalesAgreedCouponRestoreServiceTest {
 	@Mock
 	private DmCrmSettingReadPort dmCrmSettingReadPort;
 
+	@Mock
+	private NormalOrdersMapper normalOrdersMapper;
+
+	@Mock
+	private OrderCouponResourcePort orderCouponResourcePort;
+
 	private final ObjectMapper objectMapper = new ObjectMapper();
 
 	private AftersalesAgreedCouponRestoreService service;
@@ -66,8 +77,15 @@ class AftersalesAgreedCouponRestoreServiceTest {
 						aftersalesDetailMapper,
 						orderCancelUserDiscountRestorePort,
 						dmCrmSettingReadPort,
-						objectMapper);
+						objectMapper,
+						normalOrdersMapper,
+						orderCouponResourcePort);
 		when(dmCrmSettingReadPort.isPointIntegrationOpen(COMPANY_ID)).thenReturn(false);
+		NormalOrders order = new NormalOrders();
+		order.setCompanyId(COMPANY_ID);
+		order.setOrderId(ORDER_ID);
+		order.setUserId(USER_ID);
+		lenient().when(normalOrdersMapper.selectOne(any())).thenReturn(order);
 	}
 
 	private static NormalOrdersItems line(long id, int num, String itemType, String discountInfo) {
@@ -106,7 +124,8 @@ class AftersalesAgreedCouponRestoreServiceTest {
 
 		service.restoreOnRefundAgreed(COMPANY_ID, ORDER_ID);
 
-		verify(orderCancelUserDiscountRestorePort).callbackUserCard("C1", ORDER_ID);
+		verify(orderCouponResourcePort).releaseCoupon(COMPANY_ID, USER_ID, ORDER_ID, true);
+		verify(orderCancelUserDiscountRestorePort, never()).callbackUserCard(any(), anyLong());
 	}
 
 	@Test
@@ -116,7 +135,7 @@ class AftersalesAgreedCouponRestoreServiceTest {
 
 		service.restoreOnRefundAgreed(COMPANY_ID, ORDER_ID);
 
-		verify(orderCancelUserDiscountRestorePort, never()).callbackUserCard(any(), anyLong());
+		verify(orderCouponResourcePort, never()).releaseCoupon(anyLong(), anyLong(), anyLong(), anyBoolean());
 	}
 
 	@Test
@@ -129,7 +148,7 @@ class AftersalesAgreedCouponRestoreServiceTest {
 
 		service.restoreOnRefundAgreed(COMPANY_ID, ORDER_ID);
 
-		verify(orderCancelUserDiscountRestorePort, never()).callbackUserCard(any(), anyLong());
+		verify(orderCouponResourcePort, never()).releaseCoupon(anyLong(), anyLong(), anyLong(), anyBoolean());
 	}
 
 	@Test
@@ -139,7 +158,7 @@ class AftersalesAgreedCouponRestoreServiceTest {
 
 		service.restoreOnRefundAgreed(COMPANY_ID, ORDER_ID);
 
-		verify(orderCancelUserDiscountRestorePort, never()).callbackUserCard(any(), anyLong());
+		verify(orderCouponResourcePort, never()).releaseCoupon(anyLong(), anyLong(), anyLong(), anyBoolean());
 	}
 
 	@Test
@@ -152,7 +171,7 @@ class AftersalesAgreedCouponRestoreServiceTest {
 
 		service.restoreOnRefundAgreed(COMPANY_ID, ORDER_ID);
 
-		verify(orderCancelUserDiscountRestorePort, never()).callbackUserCard(any(), anyLong());
+		verify(orderCouponResourcePort, never()).releaseCoupon(anyLong(), anyLong(), anyLong(), anyBoolean());
 	}
 
 	@Test
@@ -165,8 +184,7 @@ class AftersalesAgreedCouponRestoreServiceTest {
 
 		service.restoreOnRefundAgreed(COMPANY_ID, ORDER_ID);
 
-		verify(orderCancelUserDiscountRestorePort).callbackUserCard("C1", ORDER_ID);
-		verify(orderCancelUserDiscountRestorePort, never()).callbackUserCard(eq("C2"), anyLong());
+		verify(orderCouponResourcePort, never()).releaseCoupon(anyLong(), anyLong(), anyLong(), anyBoolean());
 	}
 
 	@Test
@@ -176,7 +194,7 @@ class AftersalesAgreedCouponRestoreServiceTest {
 
 		service.restoreOnRefundAgreed(COMPANY_ID, ORDER_ID);
 
-		verify(orderCancelUserDiscountRestorePort).callbackUserCard("C1", ORDER_ID);
+		verify(orderCouponResourcePort).releaseCoupon(COMPANY_ID, USER_ID, ORDER_ID, true);
 	}
 
 	@Test
@@ -191,7 +209,7 @@ class AftersalesAgreedCouponRestoreServiceTest {
 
 		service.restoreOnRefundAgreed(COMPANY_ID, ORDER_ID);
 
-		verify(orderCancelUserDiscountRestorePort, never()).callbackUserCard(any(), anyLong());
+		verify(orderCouponResourcePort, never()).releaseCoupon(anyLong(), anyLong(), anyLong(), anyBoolean());
 	}
 
 	@Test
@@ -206,7 +224,7 @@ class AftersalesAgreedCouponRestoreServiceTest {
 				.thenReturn(List.of(agreed(5, "ONLY_REFUND", 1, 9, 1)));
 
 		assertDoesNotThrow(() -> service.restoreOnRefundAgreed(COMPANY_ID, ORDER_ID));
-		verify(orderCancelUserDiscountRestorePort, never()).callbackUserCard(any(), anyLong());
+		verify(orderCouponResourcePort, never()).releaseCoupon(anyLong(), anyLong(), anyLong(), anyBoolean());
 	}
 
 	@Test
@@ -216,7 +234,7 @@ class AftersalesAgreedCouponRestoreServiceTest {
 
 		service.restoreOnRefundAgreed(COMPANY_ID, ORDER_ID);
 
-		verify(orderCancelUserDiscountRestorePort, never()).callbackUserCard(any(), anyLong());
+		verify(orderCouponResourcePort, never()).releaseCoupon(anyLong(), anyLong(), anyLong(), anyBoolean());
 	}
 
 	@Test
@@ -230,13 +248,12 @@ class AftersalesAgreedCouponRestoreServiceTest {
 						agreed(5, "ONLY_REFUND", 1, 9, 1),
 						agreed(6, "ONLY_REFUND", 1, 9, 1)));
 		doThrow(new RuntimeException("kaquan"))
-				.when(orderCancelUserDiscountRestorePort)
-				.callbackUserCard("C1", ORDER_ID);
+				.when(orderCouponResourcePort)
+				.releaseCoupon(COMPANY_ID, USER_ID, ORDER_ID, true);
 
 		assertDoesNotThrow(() -> service.restoreOnRefundAgreed(COMPANY_ID, ORDER_ID));
 
-		verify(orderCancelUserDiscountRestorePort).callbackUserCard("C1", ORDER_ID);
-		verify(orderCancelUserDiscountRestorePort).callbackUserCard("C2", ORDER_ID);
+		verify(orderCouponResourcePort).releaseCoupon(COMPANY_ID, USER_ID, ORDER_ID, true);
 	}
 
 	@Test
@@ -246,7 +263,7 @@ class AftersalesAgreedCouponRestoreServiceTest {
 
 		service.restoreOnRefundAgreed(COMPANY_ID, ORDER_ID);
 
-		verify(orderCancelUserDiscountRestorePort).callbackUserCard("C1", ORDER_ID);
+		verify(orderCouponResourcePort).releaseCoupon(COMPANY_ID, USER_ID, ORDER_ID, true);
 	}
 
 	@Test
@@ -256,6 +273,6 @@ class AftersalesAgreedCouponRestoreServiceTest {
 
 		service.restoreOnRefundAgreed(COMPANY_ID, ORDER_ID);
 
-		verify(orderCancelUserDiscountRestorePort).callbackUserCard("42", ORDER_ID);
+		verify(orderCouponResourcePort).releaseCoupon(COMPANY_ID, USER_ID, ORDER_ID, true);
 	}
 }

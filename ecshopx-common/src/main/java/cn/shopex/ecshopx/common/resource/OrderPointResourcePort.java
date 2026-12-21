@@ -29,4 +29,10 @@ public interface OrderPointResourcePort {
 
 	/** 该订单积分尚未确认扣减（无对应扣减流水）。 */
 	boolean hasUnconfirmedPoint(long companyId, long userId, long orderId, int point);
+
+	/** 积分仍冻结，或已扣减尚未返还。 */
+	default boolean hasUnreleasedPoint(
+			long companyId, long userId, long orderId, int point, boolean alreadyConfirmed) {
+		return false;
+	}
 }

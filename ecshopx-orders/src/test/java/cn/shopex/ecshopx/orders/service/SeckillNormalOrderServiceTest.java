@@ -78,8 +78,8 @@ class SeckillNormalOrderServiceTest {
 		when(normalOrdersMapper.selectCount(any())).thenReturn(0L);
 		service.scheduleCancelOrders();
 		ArgumentCaptor<LambdaQueryWrapper<NormalOrders>> cap = ArgumentCaptor.forClass(LambdaQueryWrapper.class);
-		verify(normalOrdersMapper).selectCount(cap.capture());
-		String seg = cap.getValue().getSqlSegment();
+		verify(normalOrdersMapper, org.mockito.Mockito.atLeastOnce()).selectCount(cap.capture());
+		String seg = cap.getAllValues().get(0).getSqlSegment();
 		assertThat(seg).contains("order_status");
 		assertThat(seg).contains("order_class");
 		assertThat(seg).contains("order_type");
@@ -102,7 +102,7 @@ class SeckillNormalOrderServiceTest {
 	@Test
 	void scheduleCancelOrders_pagination_usesLimit20() {
 		NormalOrders o = makeSeckillOrder(1L, 1L, 10L, "wechat", 0, 0);
-		when(normalOrdersMapper.selectCount(any())).thenReturn(1L);
+		when(normalOrdersMapper.selectCount(any())).thenReturn(1L, 0L);
 		when(normalOrdersMapper.selectList(any())).thenReturn(List.of(o));
 		when(normalOrdersItemsMapper.selectList(any())).thenReturn(List.of());
 		service.scheduleCancelOrders();
@@ -118,7 +118,7 @@ class SeckillNormalOrderServiceTest {
 				.mapToObj(i -> makeSeckillOrder(100L + i, 1L, 10L, "wechat", 0, 0))
 				.collect(Collectors.toList());
 		List<NormalOrders> page2 = List.of(makeSeckillOrder(200L, 1L, 10L, "wechat", 0, 0));
-		when(normalOrdersMapper.selectCount(any())).thenReturn(21L);
+		when(normalOrdersMapper.selectCount(any())).thenReturn(21L, 0L);
 		when(normalOrdersMapper.selectList(any())).thenReturn(page1, page2);
 		when(normalOrdersItemsMapper.selectList(any())).thenReturn(List.of());
 		int result = service.scheduleCancelOrders();
@@ -130,7 +130,7 @@ class SeckillNormalOrderServiceTest {
 	// §3 步骤 4-3：页内无单
 	@Test
 	void scheduleCancelOrders_pageEmpty_skipsUpdates() {
-		when(normalOrdersMapper.selectCount(any())).thenReturn(1L);
+		when(normalOrdersMapper.selectCount(any())).thenReturn(1L, 0L);
 		when(normalOrdersMapper.selectList(any())).thenReturn(List.of());
 		int result = service.scheduleCancelOrders();
 		assertThat(result).isEqualTo(0);
@@ -145,7 +145,7 @@ class SeckillNormalOrderServiceTest {
 	void scheduleCancelOrders_mainFlow_batchCancels() {
 		NormalOrders o1 = makeSeckillOrder(101L, 1L, 10L, "wechat", 0, 0);
 		NormalOrders o2 = makeSeckillOrder(102L, 1L, 11L, "wechat", 0, 0);
-		when(normalOrdersMapper.selectCount(any())).thenReturn(2L);
+		when(normalOrdersMapper.selectCount(any())).thenReturn(2L, 0L);
 		when(normalOrdersMapper.selectList(any())).thenReturn(List.of(o1, o2));
 		when(normalOrdersItemsMapper.selectList(any())).thenReturn(List.of());
 		int result = service.scheduleCancelOrders();
@@ -159,7 +159,7 @@ class SeckillNormalOrderServiceTest {
 	void scheduleCancelOrders_loadsOrderItems() {
 		NormalOrders o = makeSeckillOrder(100L, 1L, 10L, "wechat", 0, 0);
 		NormalOrdersItems item = makeSeckillItem(100L, 1L, 10L, 200L, 77L, 2);
-		when(normalOrdersMapper.selectCount(any())).thenReturn(1L);
+		when(normalOrdersMapper.selectCount(any())).thenReturn(1L, 0L);
 		when(normalOrdersMapper.selectList(any())).thenReturn(List.of(o));
 		when(normalOrdersItemsMapper.selectList(any())).thenReturn(List.of(item));
 		service.scheduleCancelOrders();
@@ -171,7 +171,7 @@ class SeckillNormalOrderServiceTest {
 	void scheduleCancelOrders_seckillRestore_called() {
 		NormalOrders o = makeSeckillOrder(100L, 1L, 10L, "wechat", 0, 0);
 		NormalOrdersItems item = makeSeckillItem(100L, 1L, 10L, 200L, 300L, 2);
-		when(normalOrdersMapper.selectCount(any())).thenReturn(1L);
+		when(normalOrdersMapper.selectCount(any())).thenReturn(1L, 0L);
 		when(normalOrdersMapper.selectList(any())).thenReturn(List.of(o));
 		when(normalOrdersItemsMapper.selectList(any())).thenReturn(List.of(item));
 		service.scheduleCancelOrders();
@@ -184,7 +184,7 @@ class SeckillNormalOrderServiceTest {
 		NormalOrders o = makeSeckillOrder(100L, 1L, 10L, "wechat", 0, 0);
 		NormalOrdersItems noAct = makeSeckillItem(100L, 1L, 10L, 200L, null, 2);
 		NormalOrdersItems noItem = makeSeckillItem(100L, 1L, 10L, null, 300L, 2);
-		when(normalOrdersMapper.selectCount(any())).thenReturn(1L);
+		when(normalOrdersMapper.selectCount(any())).thenReturn(1L, 0L);
 		when(normalOrdersMapper.selectList(any())).thenReturn(List.of(o));
 		when(normalOrdersItemsMapper.selectList(any())).thenReturn(List.of(noAct, noItem));
 		service.scheduleCancelOrders();
@@ -195,7 +195,7 @@ class SeckillNormalOrderServiceTest {
 	@Test
 	void scheduleCancelOrders_pointReturn_invokesCancelPointsWithHighPointUse() {
 		NormalOrders o = makeSeckillOrder(100L, 1L, 10L, "wechat", 100, 0);
-		when(normalOrdersMapper.selectCount(any())).thenReturn(1L);
+		when(normalOrdersMapper.selectCount(any())).thenReturn(1L, 0L);
 		when(normalOrdersMapper.selectList(any())).thenReturn(List.of(o));
 		when(normalOrdersItemsMapper.selectList(any())).thenReturn(List.of());
 		service.scheduleCancelOrders();
@@ -206,7 +206,7 @@ class SeckillNormalOrderServiceTest {
 	@Test
 	void scheduleCancelOrders_pointPayType_stillInvokesCancelPointsService() {
 		NormalOrders o = makeSeckillOrder(100L, 1L, 10L, "point", 100, 0);
-		when(normalOrdersMapper.selectCount(any())).thenReturn(1L);
+		when(normalOrdersMapper.selectCount(any())).thenReturn(1L, 0L);
 		when(normalOrdersMapper.selectList(any())).thenReturn(List.of(o));
 		when(normalOrdersItemsMapper.selectList(any())).thenReturn(List.of());
 		service.scheduleCancelOrders();
@@ -217,7 +217,7 @@ class SeckillNormalOrderServiceTest {
 	@Test
 	void scheduleCancelOrders_zeroPointUse_stillInvokesCancelPointsService() {
 		NormalOrders o = makeSeckillOrder(100L, 1L, 10L, "wechat", 0, 0);
-		when(normalOrdersMapper.selectCount(any())).thenReturn(1L);
+		when(normalOrdersMapper.selectCount(any())).thenReturn(1L, 0L);
 		when(normalOrdersMapper.selectList(any())).thenReturn(List.of(o));
 		when(normalOrdersItemsMapper.selectList(any())).thenReturn(List.of());
 		service.scheduleCancelOrders();
@@ -228,7 +228,7 @@ class SeckillNormalOrderServiceTest {
 	@Test
 	void scheduleCancelOrders_uppointReturn_called() {
 		NormalOrders o = makeSeckillOrder(100L, 1L, 10L, "wechat", 0, 50);
-		when(normalOrdersMapper.selectCount(any())).thenReturn(1L);
+		when(normalOrdersMapper.selectCount(any())).thenReturn(1L, 0L);
 		when(normalOrdersMapper.selectList(any())).thenReturn(List.of(o));
 		when(normalOrdersItemsMapper.selectList(any())).thenReturn(List.of());
 		service.scheduleCancelOrders();
@@ -239,7 +239,7 @@ class SeckillNormalOrderServiceTest {
 	@Test
 	void scheduleCancelOrders_zeroUppoint_skips() {
 		NormalOrders o = makeSeckillOrder(100L, 1L, 10L, "wechat", 0, 0);
-		when(normalOrdersMapper.selectCount(any())).thenReturn(1L);
+		when(normalOrdersMapper.selectCount(any())).thenReturn(1L, 0L);
 		when(normalOrdersMapper.selectList(any())).thenReturn(List.of(o));
 		when(normalOrdersItemsMapper.selectList(any())).thenReturn(List.of());
 		service.scheduleCancelOrders();
@@ -250,7 +250,7 @@ class SeckillNormalOrderServiceTest {
 	@Test
 	void scheduleCancelOrders_publishesOrderProcessLogOnce() {
 		NormalOrders o = makeSeckillOrder(100L, 1L, 10L, "wechat", 0, 0);
-		when(normalOrdersMapper.selectCount(any())).thenReturn(1L);
+		when(normalOrdersMapper.selectCount(any())).thenReturn(1L, 0L);
 		when(normalOrdersMapper.selectList(any())).thenReturn(List.of(o));
 		when(normalOrdersItemsMapper.selectList(any())).thenReturn(List.of());
 		service.scheduleCancelOrders();
@@ -271,7 +271,7 @@ class SeckillNormalOrderServiceTest {
 	// §3 步骤 6：有 totalCount 但每页空，返回 0
 	@Test
 	void scheduleCancelOrders_countPositiveButAllPagesEmpty_returnsZero() {
-		when(normalOrdersMapper.selectCount(any())).thenReturn(3L);
+		when(normalOrdersMapper.selectCount(any())).thenReturn(3L, 0L);
 		when(normalOrdersMapper.selectList(any())).thenReturn(List.of());
 		int result = service.scheduleCancelOrders();
 		assertThat(result).isEqualTo(0);
@@ -283,7 +283,7 @@ class SeckillNormalOrderServiceTest {
 		List<NormalOrders> batch = new ArrayList<>();
 		batch.add(makeSeckillOrder(1L, 1L, 10L, "wechat", 0, 0));
 		batch.add(makeSeckillOrder(2L, 1L, 10L, "wechat", 0, 0));
-		when(normalOrdersMapper.selectCount(any())).thenReturn(2L);
+		when(normalOrdersMapper.selectCount(any())).thenReturn(2L, 0L);
 		when(normalOrdersMapper.selectList(any())).thenReturn(batch);
 		when(normalOrdersItemsMapper.selectList(any())).thenReturn(List.of());
 		assertThat(service.scheduleCancelOrders()).isEqualTo(2);

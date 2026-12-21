@@ -54,12 +54,13 @@ public class PointsmallNormalOrderService {
 		long autoCancelThreshold = nowEpoch + 60;
 
 		long totalCount = normalOrdersMapper.selectCount(baseCancelQuery(autoCancelThreshold));
+		int cancelledCount = 0;
 		if (totalCount == 0) {
+			retryCanceledLeftoverReleases();
 			return 0;
 		}
 
 		int totalPage = (int) Math.ceil((double) totalCount / PAGE_SIZE);
-		int cancelledCount = 0;
 
 		for (int i = 1; i <= totalPage; i++) {
 			List<NormalOrders> result = normalOrdersMapper.selectList(
@@ -98,7 +99,41 @@ public class PointsmallNormalOrderService {
 			cancelledCount += result.size();
 		}
 
+		retryCanceledLeftoverReleases();
 		return cancelledCount;
+	}
+
+	private void retryCanceledLeftoverReleases() {
+		LambdaQueryWrapper<NormalOrders> query =
+				new LambdaQueryWrapper<NormalOrders>()
+						.eq(NormalOrders::getOrderStatus, "CANCEL")
+						.eq(NormalOrders::getOrderClass, "pointsmall");
+		long totalCount = normalOrdersMapper.selectCount(query);
+		if (totalCount <= 0L) {
+			return;
+		}
+		int totalPage = (int) Math.ceil((double) totalCount / PAGE_SIZE);
+		for (int i = 1; i <= totalPage; i++) {
+			int offset = (i - 1) * PAGE_SIZE;
+			List<NormalOrders> result =
+					normalOrdersMapper.selectList(
+							query.clone()
+									.orderByAsc(NormalOrders::getOrderId)
+									.last("LIMIT " + offset + "," + PAGE_SIZE));
+			if (result == null || result.isEmpty()) {
+				continue;
+			}
+			for (NormalOrders order : result) {
+				try {
+					orderCancelResourceReleaseService.retryReleaseFromCancelQty(order);
+				} catch (RuntimeException e) {
+					log.warn(
+							"[scheduleCancelOrders-pointsmall] leftover retry failed, cancel kept, orderId={}",
+							order.getOrderId(),
+							e);
+				}
+			}
+		}
 	}
 
 	private LambdaQueryWrapper<NormalOrders> baseCancelQuery(long autoCancelThreshold) {
