@@ -48,10 +48,17 @@ public class PointMemberCancelOrderReturnPointsService {
 		long companyId = longVal(orderData.get("company_id"));
 		long orderId = longVal(orderData.get("order_id"));
 		if (pointUse > 0 && !"point".equalsIgnoreCase(payType)) {
-			pointMemberAddPointService.addPointForOrderCancelReturn(userId, companyId, pointUse, orderId);
+			cancelOrderReturnBackPoints(userId, companyId, pointUse, orderId);
 			return true;
 		}
 		return false;
+	}
+
+	public void cancelOrderReturnBackPoints(long userId, long companyId, int pointUse, long orderId) {
+		if (pointUse <= 0) {
+			return;
+		}
+		pointMemberAddPointService.addPointForOrderCancelReturn(userId, companyId, pointUse, orderId);
 	}
 
 	private static long longVal(Object o) {

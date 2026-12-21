@@ -35,4 +35,17 @@ public interface PointMemberMapper extends BaseMapper<PointMember> {
 			"UPDATE point_member SET point = point - #{delta} WHERE user_id = #{userId} AND company_id = #{companyId} "
 					+ "AND point >= #{delta}")
 	int subtractPointIfEnough(@Param("userId") long userId, @Param("companyId") long companyId, @Param("delta") int delta);
+
+	@Insert(
+			"INSERT INTO point_member_log (user_id, company_id, journal_type, point_desc, income, outcome, order_id,"
+					+ " external_id, operater, operater_remark, created, updated) VALUES (#{userId}, #{companyId},"
+					+ " #{journalType}, #{pointDesc}, 0, #{outcome}, #{orderIdStr}, '', '', '', #{now}, #{now})")
+	int insertOrderPointDeductionLog(
+			@Param("userId") long userId,
+			@Param("companyId") long companyId,
+			@Param("journalType") int journalType,
+			@Param("pointDesc") String pointDesc,
+			@Param("outcome") int outcome,
+			@Param("orderIdStr") String orderIdStr,
+			@Param("now") int now);
 }

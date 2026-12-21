@@ -167,6 +167,66 @@ public class PointMemberAddPointService {
 	}
 
 	/**
+	 * Writes a deduction log after {@link cn.shopex.ecshopx.point.service.resource.OrderPointResourcePortImpl}
+	 * has already adjusted {@code point_member} balances.
+	 */
+	public void insertOrderPointDeductionLog(
+			long userId, long companyId, int point, long orderId, int remainingPoint, String record) {
+		pointMemberLogMapper.insert(buildOrderPointDeductionLog(
+				userId, companyId, point, orderId, remainingPoint, record, JOURNAL_TYPE_MANUAL));
+	}
+
+	public static void insertOrderPointDeductionLog(
+			PointMemberMapper pointMemberMapper,
+			long userId,
+			long companyId,
+			int point,
+			long orderId,
+			int remainingPoint,
+			String record) {
+		String pointDesc = formatOrderPointDeductionDesc(record, remainingPoint);
+		int now = (int) Instant.now().getEpochSecond();
+		pointMemberMapper.insertOrderPointDeductionLog(
+				userId,
+				companyId,
+				JOURNAL_TYPE_MANUAL,
+				pointDesc,
+				point,
+				String.valueOf(orderId),
+				now);
+	}
+
+	private static String formatOrderPointDeductionDesc(String record, int remainingPoint) {
+		String pointDescPrefix = StringUtils.hasText(record) ? record : "无记录";
+		return pointDescPrefix + "，当前剩余积分：" + remainingPoint;
+	}
+
+	private static PointMemberLog buildOrderPointDeductionLog(
+			long userId,
+			long companyId,
+			int outcome,
+			long orderId,
+			int remainingPoint,
+			String record,
+			int journalType) {
+		int now = (int) Instant.now().getEpochSecond();
+		PointMemberLog logRow = new PointMemberLog();
+		logRow.setUserId(userId);
+		logRow.setCompanyId(companyId);
+		logRow.setJournalType(journalType);
+		logRow.setPointDesc(formatOrderPointDeductionDesc(record, remainingPoint));
+		logRow.setIncome(0);
+		logRow.setOutcome(outcome);
+		logRow.setOrderId(String.valueOf(orderId));
+		logRow.setExternalId("");
+		logRow.setOperater("");
+		logRow.setOperaterRemark("");
+		logRow.setCreated(now);
+		logRow.setUpdated(now);
+		return logRow;
+	}
+
+	/**
 	 * Member Excel import/update point change (PHP journal_type=15「商家导入修改」).
 	 */
 	@Transactional(rollbackFor = Exception.class)
