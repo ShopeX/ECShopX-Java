@@ -2,7 +2,9 @@ package cn.shopex.ecshopx.employeepurchase.service.passphrase;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -14,6 +16,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
+import org.springframework.data.redis.core.script.RedisScript;
 
 @ExtendWith(MockitoExtension.class)
 class PassphraseParticipateQuotaRedisServiceTest {
@@ -47,6 +50,27 @@ class PassphraseParticipateQuotaRedisServiceTest {
 		stubValueOps();
 		service.releaseOneSlot(1L, 150L, 101L);
 		verify(valueOperations).increment("ep:pquota:1:150:101");
+	}
+
+	@Test
+	@DisplayName("同一订单 Redis 释放标记使重试不再 INCR")
+	void releaseOneSlotForOrderIncrementsOnlyOnce() {
+		when(stringRedisTemplate.execute(any(RedisScript.class), anyList())).thenReturn(1L, 0L);
+
+		service.releaseOneSlotForOrder(1L, 150L, 101L, 100L);
+		service.releaseOneSlotForOrder(1L, 150L, 101L, 100L);
+
+		verify(stringRedisTemplate, org.mockito.Mockito.times(2))
+				.execute(
+						any(RedisScript.class),
+						eq(java.util.List.of("ep:pquota:released:1:100", "ep:pquota:1:150:101")));
+		verify(stringRedisTemplate, never()).opsForValue();
+	}
+
+	@Test
+	@DisplayName("订单释放标记 key 含 companyId 与 orderId")
+	void buildReleasedMarkerKeyIncludesCompanyAndOrder() {
+		assertEquals("ep:pquota:released:1:100", PassphraseParticipateQuotaRedisService.buildReleasedMarkerKey(1L, 100L));
 	}
 
 	@Test

@@ -36,6 +36,16 @@ public class PassphraseParticipateQuotaRedisService {
 			""",
 			Long.class);
 
+	private static final DefaultRedisScript<Long> RELEASE_ONCE_SCRIPT = new DefaultRedisScript<>(
+			"""
+			if redis.call('SETNX', KEYS[1], '1') == 1 then
+			  redis.call('INCR', KEYS[2])
+			  return 1
+			end
+			return 0
+			""",
+			Long.class);
+
 	private final StringRedisTemplate stringRedisTemplate;
 
 	public PassphraseParticipateQuotaRedisService(
@@ -45,6 +55,10 @@ public class PassphraseParticipateQuotaRedisService {
 
 	public static String buildKey(long companyId, long activityId, long enterpriseId) {
 		return "ep:pquota:" + companyId + ":" + activityId + ":" + enterpriseId;
+	}
+
+	public static String buildReleasedMarkerKey(long companyId, long orderId) {
+		return "ep:pquota:released:" + companyId + ":" + orderId;
 	}
 
 	public void syncRemainingQuota(long companyId, long activityId, long enterpriseId, int participateQuota) {
@@ -85,6 +99,13 @@ public class PassphraseParticipateQuotaRedisService {
 	public void releaseOneSlot(long companyId, long activityId, long enterpriseId) {
 		String key = buildKey(companyId, activityId, enterpriseId);
 		stringRedisTemplate.opsForValue().increment(key);
+	}
+
+	/** 同一订单只 INCR 一次；重试看到已释放标记时跳过。 */
+	public void releaseOneSlotForOrder(long companyId, long activityId, long enterpriseId, long orderId) {
+		stringRedisTemplate.execute(
+				RELEASE_ONCE_SCRIPT,
+				java.util.List.of(buildReleasedMarkerKey(companyId, orderId), buildKey(companyId, activityId, enterpriseId)));
 	}
 
 	public enum TryConsumeResult {

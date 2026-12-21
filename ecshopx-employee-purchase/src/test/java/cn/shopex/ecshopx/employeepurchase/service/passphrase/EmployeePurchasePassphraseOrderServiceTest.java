@@ -45,7 +45,8 @@ class EmployeePurchasePassphraseOrderServiceTest {
 
 		service.releaseQuotaOnCancel(rel);
 
-		verify(passphraseParticipateQuotaRedisService, never()).releaseOneSlot(anyLong(), anyLong(), anyLong());
+		verify(passphraseParticipateQuotaRedisService, never())
+				.releaseOneSlotForOrder(anyLong(), anyLong(), anyLong(), anyLong());
 		org.junit.jupiter.api.Assertions.assertTrue(Boolean.TRUE.equals(rel.getParticipateQuotaOrderConsumed()));
 
 		for (TransactionSynchronization synchronization :
@@ -53,7 +54,7 @@ class EmployeePurchasePassphraseOrderServiceTest {
 			synchronization.afterCompletion(TransactionSynchronization.STATUS_ROLLED_BACK);
 		}
 
-		verify(passphraseParticipateQuotaRedisService, never()).releaseOneSlot(1L, 3L, 2L);
+		verify(passphraseParticipateQuotaRedisService, never()).releaseOneSlotForOrder(1L, 3L, 2L, 100L);
 		org.junit.jupiter.api.Assertions.assertTrue(Boolean.TRUE.equals(rel.getParticipateQuotaOrderConsumed()));
 	}
 
@@ -64,14 +65,15 @@ class EmployeePurchasePassphraseOrderServiceTest {
 		TransactionSynchronizationManager.initSynchronization();
 
 		service.releaseQuotaOnCancel(rel);
-		verify(passphraseParticipateQuotaRedisService, never()).releaseOneSlot(anyLong(), anyLong(), anyLong());
+		verify(passphraseParticipateQuotaRedisService, never())
+				.releaseOneSlotForOrder(anyLong(), anyLong(), anyLong(), anyLong());
 
 		for (TransactionSynchronization synchronization :
 				TransactionSynchronizationManager.getSynchronizations()) {
 			synchronization.afterCommit();
 		}
 
-		verify(passphraseParticipateQuotaRedisService, times(1)).releaseOneSlot(1L, 3L, 2L);
+		verify(passphraseParticipateQuotaRedisService, times(1)).releaseOneSlotForOrder(1L, 3L, 2L, 100L);
 		org.junit.jupiter.api.Assertions.assertFalse(Boolean.TRUE.equals(rel.getParticipateQuotaOrderConsumed()));
 
 		TransactionSynchronizationManager.clearSynchronization();
@@ -82,7 +84,7 @@ class EmployeePurchasePassphraseOrderServiceTest {
 			synchronization.afterCommit();
 		}
 
-		verify(passphraseParticipateQuotaRedisService, times(1)).releaseOneSlot(1L, 3L, 2L);
+		verify(passphraseParticipateQuotaRedisService, times(1)).releaseOneSlotForOrder(1L, 3L, 2L, 100L);
 	}
 
 	@Test
@@ -92,7 +94,7 @@ class EmployeePurchasePassphraseOrderServiceTest {
 		org.mockito.Mockito.doThrow(new RuntimeException("redis release failed"))
 				.doNothing()
 				.when(passphraseParticipateQuotaRedisService)
-				.releaseOneSlot(1L, 3L, 2L);
+				.releaseOneSlotForOrder(1L, 3L, 2L, 100L);
 		TransactionSynchronizationManager.initSynchronization();
 
 		service.releaseQuotaOnCancel(rel);
@@ -115,8 +117,57 @@ class EmployeePurchasePassphraseOrderServiceTest {
 			synchronization.afterCommit();
 		}
 
-		verify(passphraseParticipateQuotaRedisService, times(2)).releaseOneSlot(1L, 3L, 2L);
+		verify(passphraseParticipateQuotaRedisService, times(2)).releaseOneSlotForOrder(1L, 3L, 2L, 100L);
 		org.junit.jupiter.api.Assertions.assertFalse(Boolean.TRUE.equals(rel.getParticipateQuotaOrderConsumed()));
+	}
+
+	@Test
+	void dbFlagWriteFailureDoesNotIncrementRedisAgainOnRetry() {
+		OrdersRelActivity rel = consumedRel();
+		when(ordersRelActivityMapper.selectById(100L)).thenReturn(rel);
+		org.mockito.Mockito.doThrow(new RuntimeException("db flag write failed"))
+				.doReturn(1)
+				.when(ordersRelActivityMapper)
+				.updateById(rel);
+		java.util.concurrent.atomic.AtomicInteger redisIncrements =
+				new java.util.concurrent.atomic.AtomicInteger();
+		java.util.Set<Long> releasedOrders = new java.util.HashSet<>();
+		org.mockito.Mockito.doAnswer(
+						invocation -> {
+							Long orderId = invocation.getArgument(3);
+							if (releasedOrders.add(orderId)) {
+								redisIncrements.incrementAndGet();
+							}
+							return null;
+						})
+				.when(passphraseParticipateQuotaRedisService)
+				.releaseOneSlotForOrder(1L, 3L, 2L, 100L);
+
+		TransactionSynchronizationManager.initSynchronization();
+		service.releaseQuotaOnCancel(rel);
+		try {
+			for (TransactionSynchronization synchronization :
+					TransactionSynchronizationManager.getSynchronizations()) {
+				synchronization.afterCommit();
+			}
+		} catch (RuntimeException ignored) {
+			// Redis released, DB flag write failed
+		}
+
+		org.junit.jupiter.api.Assertions.assertEquals(1, redisIncrements.get());
+		rel.setParticipateQuotaOrderConsumed(true);
+
+		TransactionSynchronizationManager.clearSynchronization();
+		TransactionSynchronizationManager.initSynchronization();
+		service.releaseQuotaOnCancel(rel);
+		for (TransactionSynchronization synchronization :
+				TransactionSynchronizationManager.getSynchronizations()) {
+			synchronization.afterCommit();
+		}
+
+		org.junit.jupiter.api.Assertions.assertEquals(1, redisIncrements.get());
+		org.junit.jupiter.api.Assertions.assertFalse(Boolean.TRUE.equals(rel.getParticipateQuotaOrderConsumed()));
+		verify(ordersRelActivityMapper, times(2)).updateById(rel);
 	}
 
 	private static OrdersRelActivity consumedRel() {

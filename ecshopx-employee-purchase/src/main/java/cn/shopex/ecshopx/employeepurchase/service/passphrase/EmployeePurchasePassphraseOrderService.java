@@ -177,10 +177,20 @@ public class EmployeePurchasePassphraseOrderService {
 		if (rel.getCompanyId() == null || rel.getActivityId() == null || rel.getEnterpriseId() == null) {
 			return;
 		}
-		passphraseParticipateQuotaRedisService.releaseOneSlot(
-				rel.getCompanyId(), rel.getActivityId(), rel.getEnterpriseId());
+		if (rel.getOrderId() != null && rel.getOrderId() > 0L) {
+			passphraseParticipateQuotaRedisService.releaseOneSlotForOrder(
+					rel.getCompanyId(), rel.getActivityId(), rel.getEnterpriseId(), rel.getOrderId());
+		} else {
+			passphraseParticipateQuotaRedisService.releaseOneSlot(
+					rel.getCompanyId(), rel.getActivityId(), rel.getEnterpriseId());
+		}
 		rel.setParticipateQuotaOrderConsumed(false);
-		ordersRelActivityMapper.updateById(rel);
+		try {
+			ordersRelActivityMapper.updateById(rel);
+		} catch (RuntimeException e) {
+			rel.setParticipateQuotaOrderConsumed(true);
+			throw e;
+		}
 	}
 
 	private void scheduleConsumeQuotaAfterCommit(
