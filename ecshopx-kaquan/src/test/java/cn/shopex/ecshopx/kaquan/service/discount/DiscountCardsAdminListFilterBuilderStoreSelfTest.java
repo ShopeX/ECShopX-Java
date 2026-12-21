@@ -32,7 +32,8 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 /**
- * ECX-11449: store_self must match self-operated distributor id 0, not a catch-all %%,%% pattern.
+ * ECX-11449 / ECX-11770: store_self must match self-operated (,0,) and platform all-shops ("," / "" / NULL),
+ * without reverting to the catch-all %%,%% pattern that matched shop-specific cards like ,88,.
  */
 class DiscountCardsAdminListFilterBuilderStoreSelfTest {
 
@@ -45,26 +46,30 @@ class DiscountCardsAdminListFilterBuilderStoreSelfTest {
 		TableInfoHelper.initTableInfo(new MapperBuilderAssistant(configuration, ""), DiscountCards.class);
 	}
 
+	private static LambdaQueryWrapper<DiscountCards> wrapperFor(Map<String, Object> merged) {
+		return new DiscountCardsAdminListFilterBuilder().build(127L, merged, "menu", 0L, NOW);
+	}
+
 	private static String sqlFor(Map<String, Object> merged) {
-		LambdaQueryWrapper<DiscountCards> w =
-				new DiscountCardsAdminListFilterBuilder().build(141L, merged, "menu", 0L, NOW);
-		return w.getTargetSql();
+		return wrapperFor(merged).getTargetSql();
 	}
 
 	private static String paramSqlFor(Map<String, Object> merged) {
-		LambdaQueryWrapper<DiscountCards> w =
-				new DiscountCardsAdminListFilterBuilder().build(141L, merged, "menu", 0L, NOW);
+		LambdaQueryWrapper<DiscountCards> w = wrapperFor(merged);
 		return w.getSqlSegment() + " | " + String.valueOf(w.getParamNameValuePairs());
 	}
 
 	@Test
-	@DisplayName("store_self=true：匹配 ,0,，不使用会命中全店铺的 %%,%%")
-	void storeSelfMatchesZeroDistributorNotCatchAll() {
-		String sql = sqlFor(Map.of("store_self", "true"));
-		String params = paramSqlFor(Map.of("store_self", "true"));
-		assertThat(sql + " " + params).doesNotContain("%%,%%");
-		assertThat(sql + " " + params).contains(",0,");
-		assertThat(sql).contains("distributor_id");
+	@DisplayName("store_self=true：括号 OR 匹配 ,0, 与全门店 ,/空串/NULL，不使用通配 %%,%%")
+	void storeSelfMatchesZeroAndEmptyDistributorInParenthesizedOr() {
+		LambdaQueryWrapper<DiscountCards> w = wrapperFor(Map.of("store_self", "true", "date_status", "2"));
+		String sql = w.getTargetSql();
+		var values = w.getParamNameValuePairs().values();
+
+		assertThat(sql).contains(
+				"AND (distributor_id LIKE ? OR distributor_id = ? OR distributor_id = ? OR distributor_id IS NULL)");
+		assertThat(values).contains("%,0,%", ",", "");
+		assertThat(sql + " " + values).doesNotContain("%%,%%");
 	}
 
 	@Test

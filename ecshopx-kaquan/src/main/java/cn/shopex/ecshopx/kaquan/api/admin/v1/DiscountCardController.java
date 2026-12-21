@@ -1088,7 +1088,7 @@ public class DiscountCardController {
 							+ "status 支持重复 query 键（多值 → 列表）或单值逗号串。"
 							+ "过滤：status → kq_status IN（非整数忽略）；date_status 1 未开始/2 进行中/3 已结束（多值 OR）；"
 							+ "card_type 缺省/all → IN(cash,discount,new_gift,money)，单值等值（小写化）、多值 IN；card_id 正整数等值；title LIKE；"
-							+ "is_guide 缺省 100 不过滤、1 → coupon_type=guide、其他 → mall；store_self=\"true\"（区分大小写）→ distributor_id LIKE \",0,\"，"
+							+ "is_guide 缺省 100 不过滤、1 → coupon_type=guide、其他 → mall；store_self=\"true\"（区分大小写）→ (distributor_id LIKE \",0,\" OR \",\"/\"\"/NULL)，"
 							+ "否则 distributor_id 非空 → LIKE \",id,\"；receive 等值；from 缺省 menu，btn → source_id=请求店铺(>0) 且未过期（end_date>now 或 0/null）。"
 							+ "分页：page_no 缺省 1（<1 归一 1）、page_size 缺省 20（<1 归一 20，无上界钳制）；created DESC。"
 							+ "**成功为标准 ApiResult {code:200,msg:success,data:{pagers:{total},total_count,list}}**；行 = snake_case 基础 72 键 + "
@@ -1124,7 +1124,7 @@ public class DiscountCardController {
 						description = "导购券过滤（缺省 100 不过滤；1 → coupon_type=guide；其他值 → coupon_type=mall）",
 						example = "100", schema = @Schema(type = "string")),
 				@Parameter(in = ParameterIn.QUERY, name = "store_self",
-						description = "自营券过滤（区分大小写 \"true\" → distributor_id LIKE \",0,\"；优先于 distributor_id 过滤）",
+						description = "自营/平台全店券过滤（区分大小写 \"true\" → distributor_id LIKE \",0,\" 或 \",\"/\"\"/NULL；优先于 distributor_id 过滤）",
 						example = "false", schema = @Schema(type = "string")),
 				@Parameter(in = ParameterIn.QUERY, name = "receive",
 						description = "前台领取过滤（receive 列等值，原样字符串）", example = "1",

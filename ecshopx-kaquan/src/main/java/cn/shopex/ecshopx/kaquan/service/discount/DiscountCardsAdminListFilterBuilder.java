@@ -69,9 +69,15 @@ public class DiscountCardsAdminListFilterBuilder {
 
 		boolean storeSelf = "true".equals(DiscountCardParamNormalize.stringVal(merged.get("store_self")));
 		if (storeSelf) {
-			// ECX-11449: self-operated cards persist distributor_id as ",0," (create/update store_self).
-			// Do not use "%%,%%" — that matches nearly every multi-shop CSV.
-			w.like(DiscountCards::getDistributorId, ",0,");
+			// ECX-11449 / ECX-11770: self-operated cards persist ",0,", while platform all-shops cards persist "," (or empty/null).
+			// Keep OR parenthesized and do not use "%%,%%" — that matches shop-specific CSVs like ",88,".
+			w.and(q -> q.like(DiscountCards::getDistributorId, ",0,")
+					.or()
+					.eq(DiscountCards::getDistributorId, ",")
+					.or()
+					.eq(DiscountCards::getDistributorId, "")
+					.or()
+					.isNull(DiscountCards::getDistributorId));
 		} else {
 			Object distObj = merged.get("distributor_id");
 			if (distObj != null && StringUtils.hasText(String.valueOf(distObj).trim())) {
