@@ -101,6 +101,14 @@ class OrderStockResourcePortImplTest {
 	}
 
 	@Test
+	void cacheReadFailureDoesNotReportReleaseCacheAsSynced() {
+		when(itemsMapper.selectOne(any())).thenThrow(new RuntimeException("pool read failed"));
+
+		assertThrows(
+				RuntimeException.class, () -> port.hasUnreleasedReleaseCache(1L, line(16L, 1)));
+	}
+
+	@Test
 	void freezeFailsWhenAvailableInsufficient() {
 		when(itemsMapper.selectOne(any())).thenReturn(item(16L, 10, 8));
 		assertThrows(ResourceException.class, () -> port.freezeStock(1L, 100L, List.of(line(16L, 3))));

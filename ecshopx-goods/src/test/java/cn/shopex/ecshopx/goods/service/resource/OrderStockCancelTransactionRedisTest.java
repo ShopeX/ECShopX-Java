@@ -33,6 +33,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.junit.jupiter.SpringJUnitConfig;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -49,13 +50,14 @@ class OrderStockCancelTransactionRedisTest {
 	@Autowired private OrderStockResourcePort port;
 	@Autowired private ItemsMapper itemsMapper;
 	@Autowired private ItemStoreService itemStoreService;
+	@Autowired private StringRedisTemplate companysRedisTemplate;
 	@Autowired private PlatformTransactionManager transactionManager;
 
 	private final AtomicInteger frozen = new AtomicInteger(2);
 
 	@BeforeEach
 	void stubPlatformPool() {
-		reset(itemsMapper, itemStoreService);
+		reset(itemsMapper, itemStoreService, companysRedisTemplate);
 		frozen.set(2);
 		when(itemsMapper.selectOne(any())).thenAnswer(inv -> item(16L, 10, frozen.get()));
 		when(itemsMapper.update(any(), any()))
@@ -64,6 +66,10 @@ class OrderStockCancelTransactionRedisTest {
 							frozen.addAndGet(-1);
 							return 1;
 						});
+		@SuppressWarnings("unchecked")
+		ValueOperations<String, String> valueOps = mock(ValueOperations.class);
+		when(companysRedisTemplate.opsForValue()).thenReturn(valueOps);
+		when(valueOps.get(any())).thenReturn(null);
 	}
 
 	@Test

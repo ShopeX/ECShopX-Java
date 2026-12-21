@@ -1,9 +1,11 @@
 package cn.shopex.ecshopx.orders.integration;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -101,6 +103,8 @@ class NormalOrderPartialCancelRestorePortImplLimitedTimeSaleTest {
 		rejected.setNum(2);
 		when(aftersalesDetailMapper.selectList(any())).thenReturn(List.of(rejected));
 
+		when(normalOrdersItemsMapper.update(eq(null), any())).thenReturn(1);
+
 		port.partialCancelRestore(1L, 100L, false, 9002L);
 
 		@SuppressWarnings("unchecked")
@@ -110,5 +114,92 @@ class NormalOrderPartialCancelRestorePortImplLimitedTimeSaleTest {
 		assertThat(cap.getValue().getSqlSet()).contains("cancel_item_num");
 		assertThat(cap.getValue().getParamNameValuePairs().values()).contains(1);
 		assertThat(cap.getValue().getParamNameValuePairs().values()).doesNotContain(0);
+	}
+
+	@Test
+	void partialCancelRestore_onReject_serializesWithCurrentCancelAndDeliveryQty() {
+		NormalOrders order = new NormalOrders();
+		order.setCompanyId(1L);
+		order.setOrderId(100L);
+		when(normalOrdersMapper.selectOne(any())).thenReturn(order);
+		NormalOrdersItems item = new NormalOrdersItems();
+		item.setId(11L);
+		item.setOrderId(100L);
+		item.setCompanyId(1L);
+		item.setCancelItemNum(3);
+		item.setDeliveryItemNum(1);
+		when(normalOrdersItemsMapper.selectList(any())).thenReturn(List.of(item));
+		when(normalOrdersItemsMapper.update(eq(null), any())).thenReturn(1);
+		AftersalesDetail rejected = new AftersalesDetail();
+		rejected.setSubOrderId(11L);
+		rejected.setNum(2);
+		when(aftersalesDetailMapper.selectList(any())).thenReturn(List.of(rejected));
+
+		port.partialCancelRestore(1L, 100L, false, 9002L);
+
+		@SuppressWarnings("unchecked")
+		ArgumentCaptor<LambdaUpdateWrapper<NormalOrdersItems>> cap =
+				ArgumentCaptor.forClass(LambdaUpdateWrapper.class);
+		verify(normalOrdersItemsMapper).update(eq(null), cap.capture());
+		String where = String.valueOf(cap.getValue().getSqlSegment());
+		assertThat(where).contains("cancel_item_num");
+		assertThat(where).contains("delivery_item_num");
+		assertThat(cap.getValue().getParamNameValuePairs().values()).contains(3, 1);
+	}
+
+	@Test
+	void partialCancelRestore_onReject_rereadsWhenConditionalUpdateAffectsZeroRows() {
+		NormalOrders order = new NormalOrders();
+		order.setCompanyId(1L);
+		order.setOrderId(100L);
+		when(normalOrdersMapper.selectOne(any())).thenReturn(order);
+		NormalOrdersItems stale = new NormalOrdersItems();
+		stale.setId(11L);
+		stale.setOrderId(100L);
+		stale.setCompanyId(1L);
+		stale.setCancelItemNum(3);
+		stale.setDeliveryItemNum(0);
+		NormalOrdersItems fresh = new NormalOrdersItems();
+		fresh.setId(11L);
+		fresh.setOrderId(100L);
+		fresh.setCompanyId(1L);
+		fresh.setCancelItemNum(3);
+		fresh.setDeliveryItemNum(1);
+		when(normalOrdersItemsMapper.selectList(any())).thenReturn(List.of(stale));
+		when(normalOrdersItemsMapper.selectOne(any())).thenReturn(fresh);
+		when(normalOrdersItemsMapper.update(eq(null), any())).thenReturn(0, 1);
+		AftersalesDetail rejected = new AftersalesDetail();
+		rejected.setSubOrderId(11L);
+		rejected.setNum(2);
+		when(aftersalesDetailMapper.selectList(any())).thenReturn(List.of(rejected));
+
+		port.partialCancelRestore(1L, 100L, false, 9002L);
+
+		verify(normalOrdersItemsMapper).selectOne(any());
+		verify(normalOrdersItemsMapper, times(2)).update(eq(null), any());
+	}
+
+	@Test
+	void partialCancelRestore_onReject_failsVisibleWhenConditionalUpdateKeepsMissing() {
+		NormalOrders order = new NormalOrders();
+		order.setCompanyId(1L);
+		order.setOrderId(100L);
+		when(normalOrdersMapper.selectOne(any())).thenReturn(order);
+		NormalOrdersItems item = new NormalOrdersItems();
+		item.setId(11L);
+		item.setOrderId(100L);
+		item.setCompanyId(1L);
+		item.setCancelItemNum(3);
+		item.setDeliveryItemNum(1);
+		when(normalOrdersItemsMapper.selectList(any())).thenReturn(List.of(item));
+		when(normalOrdersItemsMapper.selectOne(any())).thenReturn(item);
+		when(normalOrdersItemsMapper.update(eq(null), any())).thenReturn(0);
+		AftersalesDetail rejected = new AftersalesDetail();
+		rejected.setSubOrderId(11L);
+		rejected.setNum(2);
+		when(aftersalesDetailMapper.selectList(any())).thenReturn(List.of(rejected));
+
+		assertThatThrownBy(() -> port.partialCancelRestore(1L, 100L, false, 9002L))
+				.isInstanceOf(cn.shopex.ecshopx.common.exception.ResourceException.class);
 	}
 }

@@ -1319,6 +1319,34 @@ class NormalOrderCancelResourceReleaseTest {
 	}
 
 	@Test
+	void cacheReadFailureDoesNotClearCancelResourcePending() {
+		NormalOrders order = unpaidOrder();
+		order.setOrderStatus("CANCEL");
+		order.setCancelResourcePending(1);
+		NormalOrdersItems item = unpaidItem(2, 0, 2);
+		when(normalOrdersMapper.selectOne(any())).thenReturn(order);
+		when(normalOrdersItemsMapper.selectList(any())).thenReturn(List.of(item));
+		when(orderPromotionsMapper.selectList(any())).thenReturn(List.of());
+		when(stockPort.leftoverReleaseQty(eq(1L), any(), anyInt())).thenReturn(0);
+		when(stockPort.hasUnreleasedReleaseCache(eq(1L), any()))
+				.thenThrow(new RuntimeException("pool read failed"));
+
+		org.junit.jupiter.api.Assertions.assertThrows(
+				RuntimeException.class, () -> releaseService.retryReleaseFromCancelQty(order));
+
+		@SuppressWarnings("unchecked")
+		ArgumentCaptor<LambdaUpdateWrapper<NormalOrders>> cap =
+				ArgumentCaptor.forClass(LambdaUpdateWrapper.class);
+		verify(normalOrdersMapper, org.mockito.Mockito.atLeast(0)).update(eq(null), cap.capture());
+		for (LambdaUpdateWrapper<NormalOrders> wrapper : cap.getAllValues()) {
+			String sql = String.valueOf(wrapper.getSqlSet()) + wrapper.getParamNameValuePairs();
+			org.junit.jupiter.api.Assertions.assertFalse(
+					sql.contains("cancel_resource_pending") && sql.contains("0"),
+					"cache read failure must keep cancel_resource_pending=1");
+		}
+	}
+
+	@Test
 	void unfinishedEmployeeRestoreKeepsPayedPartialCancelPending() {
 		NormalOrders order = unpaidOrder();
 		order.setPayStatus("PAYED");

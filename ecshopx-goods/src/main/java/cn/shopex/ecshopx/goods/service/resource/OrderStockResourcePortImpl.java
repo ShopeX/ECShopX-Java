@@ -148,11 +148,7 @@ public class OrderStockResourcePortImpl implements OrderStockResourcePort {
 		if ("LIMIT".equals(poolSkip) || "SECKILL_QUOTA".equals(poolSkip) || line.isPresale()) {
 			return false;
 		}
-		try {
-			return releaseCacheBehind(companyId, line);
-		} catch (RuntimeException ignored) {
-			return false;
-		}
+		return releaseCacheBehind(companyId, line);
 	}
 
 	@Override

@@ -3,6 +3,7 @@ package cn.shopex.ecshopx.promotions.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -12,10 +13,15 @@ import cn.shopex.ecshopx.promotions.domain.LimitPersonPromotions;
 import cn.shopex.ecshopx.promotions.domain.LimitPromotions;
 import cn.shopex.ecshopx.promotions.mapper.LimitPersonPromotionsMapper;
 import cn.shopex.ecshopx.promotions.mapper.LimitPromotionsMapper;
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.conditions.Wrapper;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import java.util.List;
 import java.util.Map;
+import org.apache.ibatis.builder.MapperBuilderAssistant;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
@@ -34,6 +40,12 @@ class LimitPersonBuyServiceTest {
 
 	@InjectMocks
 	private LimitPersonBuyService limitPersonBuyService;
+
+	@BeforeAll
+	static void initMybatisPlusTableMetadata() {
+		MybatisConfiguration cfg = new MybatisConfiguration();
+		TableInfoHelper.initTableInfo(new MapperBuilderAssistant(cfg, ""), LimitPersonPromotions.class);
+	}
 
 	@Test
 	void createLimitPerson_whenNoExistingRow_insertsWithActivityWindowWhenDayZero() {
@@ -174,6 +186,69 @@ class LimitPersonBuyServiceTest {
 		long bought = limitPersonBuyService.getLimitPersonBuyNumber(141L, 1172L, 7670L);
 
 		assertThat(bought).isEqualTo(9L);
+	}
+
+	@Test
+	void releaseForOrder_usesConditionalUpdateOnCurrentNumberAndStatus() {
+		LimitPersonPromotions existing = reservedRow(7L, 3L);
+		when(limitPersonPromotionsMapper.selectOne(any(Wrapper.class))).thenReturn(existing);
+		when(limitPersonPromotionsMapper.update(eq(null), any(LambdaUpdateWrapper.class))).thenReturn(1);
+
+		limitPersonBuyService.releaseForOrder(141L, 1172L, 9001L, 10L, 7670L, 0L, 1);
+
+		@SuppressWarnings("unchecked")
+		ArgumentCaptor<LambdaUpdateWrapper<LimitPersonPromotions>> cap =
+				ArgumentCaptor.forClass(LambdaUpdateWrapper.class);
+		verify(limitPersonPromotionsMapper).update(eq(null), cap.capture());
+		verify(limitPersonPromotionsMapper, never()).updateById(any(LimitPersonPromotions.class));
+		String where = String.valueOf(cap.getValue().getSqlSegment());
+		assertThat(where).contains("number");
+		assertThat(where).contains("reserve_status");
+		assertThat(cap.getValue().getParamNameValuePairs().values()).contains(3L);
+		assertThat(cap.getValue().getSqlSet()).contains("number");
+	}
+
+	@Test
+	void releaseForOrder_whenConcurrentRetryAlreadySubtracted_doesNotSubtractAgain() {
+		LimitPersonPromotions first = reservedRow(7L, 3L);
+		LimitPersonPromotions afterWinner = reservedRow(7L, 2L);
+		when(limitPersonPromotionsMapper.selectOne(any(Wrapper.class))).thenReturn(first, afterWinner);
+		when(limitPersonPromotionsMapper.update(eq(null), any(LambdaUpdateWrapper.class))).thenReturn(0);
+
+		limitPersonBuyService.releaseForOrder(141L, 1172L, 9001L, 10L, 7670L, 0L, 1);
+
+		verify(limitPersonPromotionsMapper, org.mockito.Mockito.times(1))
+				.update(eq(null), any(LambdaUpdateWrapper.class));
+		verify(limitPersonPromotionsMapper, never()).updateById(any(LimitPersonPromotions.class));
+	}
+
+	@Test
+	void releaseForOrder_leftoverRetryAfterPartialReleaseKeepsRemainingQuota() {
+		LimitPersonPromotions remaining = reservedRow(7L, 2L);
+		when(limitPersonPromotionsMapper.selectOne(any(Wrapper.class))).thenReturn(remaining);
+		when(limitPersonPromotionsMapper.update(eq(null), any(LambdaUpdateWrapper.class))).thenReturn(1);
+
+		limitPersonBuyService.releaseForOrder(141L, 1172L, 9001L, 10L, 7670L, 0L, 1);
+
+		@SuppressWarnings("unchecked")
+		ArgumentCaptor<LambdaUpdateWrapper<LimitPersonPromotions>> cap =
+				ArgumentCaptor.forClass(LambdaUpdateWrapper.class);
+		verify(limitPersonPromotionsMapper).update(eq(null), cap.capture());
+		assertThat(cap.getValue().getParamNameValuePairs().values()).contains(1L);
+		assertThat(cap.getValue().getParamNameValuePairs().values()).doesNotContain(0L);
+	}
+
+	private static LimitPersonPromotions reservedRow(long id, long number) {
+		LimitPersonPromotions row = new LimitPersonPromotions();
+		row.setId(id);
+		row.setNumber(number);
+		row.setReserveStatus("RESERVED");
+		row.setCompanyId(141L);
+		row.setOrderId(9001L);
+		row.setLimitId(10L);
+		row.setItemId(7670L);
+		row.setDistributorId(0L);
+		return row;
 	}
 
 	private static LimitPersonPromotions row(int now, long limitId, long number, String reserveStatus) {

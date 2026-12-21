@@ -271,33 +271,64 @@ public class LimitPersonBuyService {
 		if (companyId <= 0L || orderId <= 0L || cancelQty <= 0 || limitId <= 0L || itemId <= 0L) {
 			throw new ResourceException("限购参数无效");
 		}
-		LimitPersonPromotions row =
-				limitPersonPromotionsMapper.selectOne(
-						new LambdaQueryWrapper<LimitPersonPromotions>()
-								.eq(LimitPersonPromotions::getCompanyId, companyId)
-								.eq(LimitPersonPromotions::getOrderId, orderId)
-								.eq(LimitPersonPromotions::getLimitId, limitId)
-								.eq(LimitPersonPromotions::getItemId, itemId)
-								.eq(LimitPersonPromotions::getDistributorId, distributorId)
-								.in(
-										LimitPersonPromotions::getReserveStatus,
-										RESERVE_RESERVED,
-										RESERVE_CONFIRMED)
-								.last("LIMIT 1"));
-		if (row == null) {
-			throw new ResourceException("限购占坑不存在");
+		for (int attempt = 0; attempt < 3; attempt++) {
+			LimitPersonPromotions row =
+					selectUnreleasedReserve(companyId, orderId, limitId, itemId, distributorId);
+			if (row == null) {
+				throw new ResourceException("限购占坑不存在");
+			}
+			long cur = row.getNumber() != null ? row.getNumber() : 0L;
+			long next = Math.max(0L, cur - cancelQty);
+			int now = (int) (System.currentTimeMillis() / 1000L);
+			LambdaUpdateWrapper<LimitPersonPromotions> update =
+					new LambdaUpdateWrapper<LimitPersonPromotions>()
+							.eq(LimitPersonPromotions::getId, row.getId())
+							.eq(LimitPersonPromotions::getNumber, cur)
+							.in(
+									LimitPersonPromotions::getReserveStatus,
+									RESERVE_RESERVED,
+									RESERVE_CONFIRMED)
+							.set(LimitPersonPromotions::getNumber, next)
+							.set(LimitPersonPromotions::getUpdated, now);
+			if (next == 0L) {
+				update.set(LimitPersonPromotions::getReserveStatus, RESERVE_RELEASED);
+			}
+			if (limitPersonPromotionsMapper.update(null, update) == 1) {
+				return;
+			}
+			LimitPersonPromotions again =
+					selectUnreleasedReserve(companyId, orderId, limitId, itemId, distributorId);
+			if (again == null) {
+				if (next == 0L) {
+					return;
+				}
+				throw new ResourceException("限购释放失败");
+			}
+			long againNumber = again.getNumber() != null ? again.getNumber() : 0L;
+			if (againNumber == next) {
+				return;
+			}
+			if (againNumber != cur) {
+				throw new ResourceException("限购释放失败");
+			}
 		}
-		long cur = row.getNumber() != null ? row.getNumber() : 0L;
-		long next = Math.max(0L, cur - cancelQty);
-		int now = (int) (System.currentTimeMillis() / 1000L);
-		row.setNumber(next);
-		row.setUpdated(now);
-		if (next == 0L) {
-			row.setReserveStatus(RESERVE_RELEASED);
-		}
-		if (limitPersonPromotionsMapper.updateById(row) != 1) {
-			throw new ResourceException("限购释放失败");
-		}
+		throw new ResourceException("限购释放失败");
+	}
+
+	private LimitPersonPromotions selectUnreleasedReserve(
+			long companyId, long orderId, long limitId, long itemId, long distributorId) {
+		return limitPersonPromotionsMapper.selectOne(
+				new LambdaQueryWrapper<LimitPersonPromotions>()
+						.eq(LimitPersonPromotions::getCompanyId, companyId)
+						.eq(LimitPersonPromotions::getOrderId, orderId)
+						.eq(LimitPersonPromotions::getLimitId, limitId)
+						.eq(LimitPersonPromotions::getItemId, itemId)
+						.eq(LimitPersonPromotions::getDistributorId, distributorId)
+						.in(
+								LimitPersonPromotions::getReserveStatus,
+								RESERVE_RESERVED,
+								RESERVE_CONFIRMED)
+						.last("LIMIT 1"));
 	}
 
 	/** 查询用户在有效限购活动窗口内的累计已购数量（跨店铺累加，对齐 PHP getLimitPersonInfo）。 */

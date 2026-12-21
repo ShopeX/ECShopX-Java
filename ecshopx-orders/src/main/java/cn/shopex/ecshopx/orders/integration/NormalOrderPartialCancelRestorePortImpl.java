@@ -88,18 +88,47 @@ public class NormalOrderPartialCancelRestorePortImpl implements NormalOrderParti
 					if (rejected <= 0) {
 						continue;
 					}
-					int kept = Math.max(0, (item.getCancelItemNum() == null ? 0 : item.getCancelItemNum()) - rejected);
-					normalOrdersItemsMapper.update(
-							null,
-							new LambdaUpdateWrapper<NormalOrdersItems>()
-									.eq(NormalOrdersItems::getId, item.getId())
-									.set(NormalOrdersItems::getCancelItemNum, kept));
+					rejectCancelQty(item, rejected);
 				}
 			}
 			return;
 		}
 		orderCancelResourceReleaseService.releaseAlreadyCanceledQty(
 				companyId, orderId, thisApprovalQty(companyId, aftersalesBn));
+	}
+
+	private void rejectCancelQty(NormalOrdersItems item, int rejected) {
+		NormalOrdersItems current = item;
+		for (int attempt = 0; attempt < 3; attempt++) {
+			int currentCancel = current.getCancelItemNum() == null ? 0 : current.getCancelItemNum();
+			int currentDelivery = current.getDeliveryItemNum() == null ? 0 : current.getDeliveryItemNum();
+			int kept = Math.max(0, currentCancel - rejected);
+			int rows =
+					normalOrdersItemsMapper.update(
+							null,
+							new LambdaUpdateWrapper<NormalOrdersItems>()
+									.eq(NormalOrdersItems::getId, current.getId())
+									.eq(NormalOrdersItems::getCancelItemNum, currentCancel)
+									.eq(NormalOrdersItems::getDeliveryItemNum, currentDelivery)
+									.set(NormalOrdersItems::getCancelItemNum, kept));
+			if (rows > 0) {
+				return;
+			}
+			NormalOrdersItems fresh =
+					normalOrdersItemsMapper.selectOne(
+							new LambdaQueryWrapper<NormalOrdersItems>()
+									.eq(NormalOrdersItems::getId, current.getId())
+									.last("LIMIT 1"));
+			if (fresh == null) {
+				throw new ResourceException("订单明细不存在");
+			}
+			int freshCancel = fresh.getCancelItemNum() == null ? 0 : fresh.getCancelItemNum();
+			if (freshCancel == kept) {
+				return;
+			}
+			current = fresh;
+		}
+		throw new ResourceException("部分取消驳回更新失败");
 	}
 
 	private Map<Long, Integer> thisApprovalQty(long companyId, long aftersalesBn) {

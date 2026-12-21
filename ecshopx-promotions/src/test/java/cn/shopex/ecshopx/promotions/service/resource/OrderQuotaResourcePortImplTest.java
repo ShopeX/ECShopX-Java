@@ -168,14 +168,16 @@ class OrderQuotaResourcePortImplTest {
 		existing.setNumber(2L);
 		existing.setReserveStatus("RESERVED");
 		when(limitPersonPromotionsMapper.selectOne(any())).thenReturn(existing);
-		when(limitPersonPromotionsMapper.updateById(any(LimitPersonPromotions.class))).thenReturn(1);
+		when(limitPersonPromotionsMapper.update(any(), any(LambdaUpdateWrapper.class))).thenReturn(1);
 
 		port.releaseQuota(1L, 9L, 100L, List.of(limitLine()));
 
-		ArgumentCaptor<LimitPersonPromotions> updateRow = ArgumentCaptor.forClass(LimitPersonPromotions.class);
-		verify(limitPersonPromotionsMapper).updateById(updateRow.capture());
-		assertThat(updateRow.getValue().getReserveStatus()).isEqualTo("RELEASED");
-		assertThat(updateRow.getValue().getNumber()).isZero();
+		@SuppressWarnings("unchecked")
+		ArgumentCaptor<LambdaUpdateWrapper<LimitPersonPromotions>> updateRow =
+				ArgumentCaptor.forClass(LambdaUpdateWrapper.class);
+		verify(limitPersonPromotionsMapper).update(eq(null), updateRow.capture());
+		assertThat(updateRow.getValue().getSqlSet()).contains("reserve_status");
+		assertThat(updateRow.getValue().getParamNameValuePairs().values()).contains(0L, "RELEASED");
 	}
 
 	@Test
@@ -264,13 +266,13 @@ class OrderQuotaResourcePortImplTest {
 		existing.setNumber(2L);
 		existing.setReserveStatus("RESERVED");
 		when(limitPersonPromotionsMapper.selectOne(any())).thenReturn(existing);
-		when(limitPersonPromotionsMapper.updateById(any(LimitPersonPromotions.class))).thenReturn(1);
+		when(limitPersonPromotionsMapper.update(any(), any(LambdaUpdateWrapper.class))).thenReturn(1);
 
 		org.springframework.transaction.support.TransactionSynchronizationManager.initSynchronization();
 		org.springframework.transaction.support.TransactionSynchronizationManager.setActualTransactionActive(true);
 		try {
 			port.releaseQuota(1L, 9L, 100L, List.of(limitLine()));
-			verify(limitPersonPromotionsMapper).updateById(any(LimitPersonPromotions.class));
+			verify(limitPersonPromotionsMapper).update(eq(null), any(LambdaUpdateWrapper.class));
 		} finally {
 			org.springframework.transaction.support.TransactionSynchronizationManager.setActualTransactionActive(
 					false);
