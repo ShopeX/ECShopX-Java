@@ -215,6 +215,45 @@ class DistributorItemsRelListCoreServiceTest {
 		assertEquals(7, rows.get(0).get("distributor_store"));
 		assertEquals(1, rows.get(0).get("v_store"));
 	}
+
+	@Test
+	@DisplayName("SPU 列表 v_store 按门店可用库存，账面仍汇总")
+	void dealListStoreBySpuForDistributor_vStoreZeroWhenShopFullyFrozen() {
+		cn.shopex.ecshopx.goods.domain.Items sku1 = new cn.shopex.ecshopx.goods.domain.Items();
+		sku1.setItemId(1001L);
+		sku1.setGoodsId(1000L);
+		sku1.setStore(10);
+		sku1.setStoreFrozen(10);
+		cn.shopex.ecshopx.goods.domain.Items sku2 = new cn.shopex.ecshopx.goods.domain.Items();
+		sku2.setItemId(1002L);
+		sku2.setGoodsId(1000L);
+		sku2.setStore(20);
+		sku2.setStoreFrozen(20);
+		when(itemsRepository.listItemIdGoodsIdStoreByCompanyAndGoodsIds(eq(38L), any()))
+				.thenReturn(List.of(sku1, sku2));
+
+		DistributorItems di1 = new DistributorItems();
+		di1.setItemId(1001L);
+		di1.setStore(5L);
+		di1.setStoreFrozen(5L);
+		DistributorItems di2 = new DistributorItems();
+		di2.setItemId(1002L);
+		di2.setStore(2L);
+		di2.setStoreFrozen(2L);
+		when(distributorItemsRepository.listByDistributorAndItemIds(eq(38L), eq(289L), any()))
+				.thenReturn(List.of(di1, di2));
+
+		List<Map<String, Object>> rows = new ArrayList<>();
+		Map<String, Object> row = new HashMap<>();
+		row.put("goods_id", 1000L);
+		rows.add(row);
+
+		service.dealListStoreBySpuForDistributor(38L, 289L, rows);
+
+		assertEquals(7, rows.get(0).get("store"));
+		assertEquals(0, rows.get(0).get("v_store"));
+	}
+
 	@Test
 	void supplierShopSku_returnsShopPriceAndStockAfterEditing() {
 		DistributorItems relation = new DistributorItems();

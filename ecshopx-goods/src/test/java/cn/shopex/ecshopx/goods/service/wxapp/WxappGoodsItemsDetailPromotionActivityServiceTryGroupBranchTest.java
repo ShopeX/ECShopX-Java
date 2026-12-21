@@ -156,6 +156,59 @@ class WxappGoodsItemsDetailPromotionActivityServiceTryGroupBranchTest {
 		assertEquals(30L, list.get("200").get("store"));
 	}
 
+	@Test
+	void getCurrentActivityByItemId_groupActivityGoodsIdPath_setsActivityStoreFrozenFromRel() {
+		long itemId = 200L;
+		Items p1 = item(200L, 3000, "true", 0L);
+
+		when(itemsRepository.getByItemIdAndCompany(itemId, COMPANY_ID)).thenReturn(p1);
+		when(seckillRelGoodsMapper.selectList(any())).thenReturn(List.of());
+
+		PromotionGroupsActivity activity = activity(99L, 200L);
+		activity.setActPrice(2500L);
+		activity.setStore(30L);
+		when(promotionGroupsActivityMapper.selectList(any())).thenReturn(List.of(activity));
+
+		PromotionGroupsRelGoods rel = rel(200L, 2500L, 30L);
+		rel.setActivityStoreFrozen(25L);
+		when(promotionGroupsRelGoodsMapper.selectList(any()))
+				.thenReturn(List.of())
+				.thenReturn(List.of(rel));
+
+		when(promotionGroupsActivityAdminRowAssembler.toRow(eq(activity), any(Integer.class)))
+				.thenReturn(new LinkedHashMap<>());
+
+		Map<String, Object> out = service.getCurrentActivityByItemId(COMPANY_ID, itemId, 0L);
+
+		assertNotNull(out);
+		@SuppressWarnings("unchecked")
+		Map<String, Map<String, Object>> list = (Map<String, Map<String, Object>>) out.get("list");
+		assertEquals(30L, list.get("200").get("store"));
+		assertEquals(25L, list.get("200").get("activity_store_frozen"));
+	}
+
+	@Test
+	void getCurrentActivityByItemId_groupActivityGoodsIdPath_noRelRow_writesZeroFrozen() {
+		long itemId = 200L;
+		Items p1 = item(200L, 3000, "true", 0L);
+
+		when(itemsRepository.getByItemIdAndCompany(itemId, COMPANY_ID)).thenReturn(p1);
+		when(seckillRelGoodsMapper.selectList(any())).thenReturn(List.of());
+		when(promotionGroupsRelGoodsMapper.selectList(any())).thenReturn(List.of());
+
+		PromotionGroupsActivity activity = activity(99L, 200L);
+		activity.setStore(30L);
+		when(promotionGroupsActivityMapper.selectList(any())).thenReturn(List.of(activity));
+		when(promotionGroupsActivityAdminRowAssembler.toRow(eq(activity), any(Integer.class)))
+				.thenReturn(new LinkedHashMap<>());
+
+		Map<String, Object> out = service.getCurrentActivityByItemId(COMPANY_ID, itemId, 0L);
+
+		@SuppressWarnings("unchecked")
+		Map<String, Map<String, Object>> list = (Map<String, Map<String, Object>>) out.get("list");
+		assertEquals(0L, list.get("200").get("activity_store_frozen"));
+	}
+
 	private static Items item(long itemId, int price, String nospec, long defaultItemId) {
 		Items it = new Items();
 		it.setItemId(itemId);

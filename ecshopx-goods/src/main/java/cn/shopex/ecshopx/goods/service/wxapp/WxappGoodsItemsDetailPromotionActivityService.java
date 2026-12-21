@@ -341,6 +341,26 @@ public class WxappGoodsItemsDetailPromotionActivityService {
 		if (groupList == null || groupList.isEmpty()) {
 			return null;
 		}
+		PromotionGroupsActivity primary = groupList.get(0);
+		Map<Long, Long> frozenByItemId = Map.of();
+		Long primaryActId = primary.getGroupsActivityId();
+		if (primaryActId != null) {
+			LambdaQueryWrapper<PromotionGroupsRelGoods> relW = new LambdaQueryWrapper<>();
+			relW.eq(PromotionGroupsRelGoods::getCompanyId, companyId)
+					.eq(PromotionGroupsRelGoods::getGroupsActivityId, primaryActId);
+			List<PromotionGroupsRelGoods> actRels = promotionGroupsRelGoodsMapper.selectList(relW);
+			if (actRels != null && !actRels.isEmpty()) {
+				Map<Long, Long> map = new LinkedHashMap<>();
+				for (PromotionGroupsRelGoods rel : actRels) {
+					if (rel.getItemId() == null) {
+						continue;
+					}
+					long frozen = rel.getActivityStoreFrozen() != null ? rel.getActivityStoreFrozen() : 0L;
+					map.put(rel.getItemId(), frozen);
+				}
+				frozenByItemId = map;
+			}
+		}
 		Map<String, Map<String, Object>> listMap = new LinkedHashMap<>();
 		long totalStore = 0L;
 		Integer basePrice = p1.getPrice();
@@ -354,10 +374,11 @@ public class WxappGoodsItemsDetailPromotionActivityService {
 			cell.put("activity_price", row.getActPrice() != null ? row.getActPrice() : 0L);
 			long st = row.getStore() != null ? row.getStore() : 0L;
 			cell.put("store", st);
+			cell.put("activity_store_frozen", frozenByItemId.getOrDefault(gid, 0L));
 			totalStore += st;
 			listMap.put(key, cell);
 		}
-		return buildGroupActivityResponse(companyId, groupList.get(0), listMap, totalStore, now);
+		return buildGroupActivityResponse(companyId, primary, listMap, totalStore, now);
 	}
 
 	private Map<Long, Integer> buildGroupItemPriceMap(long companyId, List<PromotionGroupsRelGoods> rels) {

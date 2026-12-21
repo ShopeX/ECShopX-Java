@@ -279,6 +279,39 @@ class ItemLogisticsStoreEnricherDeliveryDisplayTest {
 	}
 
 	@Test
+	void applyCartLines_writesLogisticsStoreFrozenFromSupplierPool() {
+		Items sku = new Items();
+		sku.setItemId(100L);
+		sku.setSupplierItemId(357);
+		sku.setCompanyId(141L);
+		when(itemsRepository.listByCompanyAndItemIdsPreservingOrder(eq(141L), org.mockito.ArgumentMatchers.anyList()))
+				.thenReturn(List.of(sku));
+		cn.shopex.ecshopx.supplier.domain.SupplierItems si = new cn.shopex.ecshopx.supplier.domain.SupplierItems();
+		si.setItemId(357L);
+		si.setStore(50);
+		si.setStoreFrozen(20);
+		when(supplierItemsRepository.getByItemIdAndCompany(357L, 141L)).thenReturn(si);
+		when(distributorDeliveryCapabilityService.resolveForFront(141L, 9L))
+				.thenReturn(DistributorDeliveryCapability.of(true, true, true));
+
+		Map<String, Object> line = new HashMap<>();
+		line.put("item_id", 100L);
+		line.put("shop_id", 9L);
+		line.put("store", 10);
+		line.put("store_frozen", 10);
+		line.put("is_total_store", false);
+
+		Map<String, Object> skuRow = new HashMap<>();
+		skuRow.put("logistics_store", 50);
+		enricher.applyCartLinesDisplayStoreAfterOverlay(
+				141L, List.of(line), Map.of(100L, skuRow));
+
+		assertEquals(10, line.get("cart_local_store_book"));
+		assertEquals(50, line.get("logistics_store"));
+		assertEquals(20, line.get("logistics_store_frozen"));
+	}
+
+	@Test
 	void enrichDetailForWxapp_totalStoreSupplier_keepsPoolStoreWithoutShopScreen() {
 		Map<String, Object> detail = distributorDetailAfterMerge();
 		detail.put("is_total_store", true);

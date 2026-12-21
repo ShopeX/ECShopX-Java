@@ -454,7 +454,9 @@ public class DistributorItemsRelListCoreService {
 				distributorItemsRepository.listByDistributorAndItemIds(companyId, distributorId, itemIds).stream()
 						.collect(Collectors.toMap(DistributorItems::getItemId, x -> x, (a, b) -> a));
 		Map<Long, Integer> platformSumByGoods = new LinkedHashMap<>();
+		Map<Long, Integer> platformFrozenSumByGoods = new LinkedHashMap<>();
 		Map<Long, Integer> shopSumByGoods = new LinkedHashMap<>();
+		Map<Long, Integer> shopFrozenSumByGoods = new LinkedHashMap<>();
 		for (Items sku : skus) {
 			Long gid = sku.getGoodsId();
 			if (gid == null || gid <= 0) {
@@ -462,26 +464,38 @@ public class DistributorItemsRelListCoreService {
 			}
 			long itemId = sku.getItemId() != null ? sku.getItemId() : 0L;
 			int platformStore = sku.getStore() != null ? sku.getStore() : 0;
+			int platformFrozen = sku.getStoreFrozen() != null ? sku.getStoreFrozen() : 0;
 			DistributorItems di = itemId > 0 ? diByItem.get(itemId) : null;
 			int shopStore = di != null && di.getStore() != null ? di.getStore().intValue() : 0;
+			int shopFrozen =
+					di != null && di.getStoreFrozen() != null ? di.getStoreFrozen().intValue() : 0;
 			platformSumByGoods.merge(gid, platformStore, Integer::sum);
+			platformFrozenSumByGoods.merge(gid, platformFrozen, Integer::sum);
 			shopSumByGoods.merge(gid, shopStore, Integer::sum);
+			shopFrozenSumByGoods.merge(gid, shopFrozen, Integer::sum);
 		}
 		for (Map<String, Object> r : rows) {
 			long gid = longVal(r.get("goods_id"));
 			if (gid <= 0) {
 				continue;
 			}
+			int platformAvailable = 0;
 			if (platformSumByGoods.containsKey(gid)) {
 				int platformTotal = platformSumByGoods.get(gid);
+				int platformFrozen = platformFrozenSumByGoods.getOrDefault(gid, 0);
+				platformAvailable = Math.max(0, platformTotal - platformFrozen);
 				r.put("platform_store", platformTotal);
 				r.put("logistics_store", platformTotal);
+				r.put("platform_store_frozen", platformFrozen);
 			}
 			if (shopSumByGoods.containsKey(gid)) {
 				int shopTotal = shopSumByGoods.get(gid);
+				int shopFrozen = shopFrozenSumByGoods.getOrDefault(gid, 0);
+				int shopAvailable = Math.max(0, shopTotal - shopFrozen);
 				r.put("store", shopTotal);
 				r.put("distributor_store", shopTotal);
-				r.put("v_store", shopTotal != 0 ? 1 : 0);
+				r.put("store_frozen", shopFrozen);
+				r.put("v_store", shopAvailable != 0 || platformAvailable != 0 ? 1 : 0);
 			}
 		}
 	}

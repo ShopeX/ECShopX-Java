@@ -379,6 +379,22 @@ public class ItemLogisticsStoreEnricher {
 		if (lines == null || lines.isEmpty() || companyId <= 0L) {
 			return;
 		}
+		List<Long> itemIdsForFrozen = new ArrayList<>();
+		for (Map<String, Object> line : lines) {
+			if (isActivitySkipDisplay(line)) {
+				continue;
+			}
+			boolean ruleConsumer =
+					itemsCategoryDistributorIdResolver.isOnlineInventoryRuleConsumerEnabled(companyId);
+			if (!ruleConsumer && !Boolean.FALSE.equals(line.get("is_total_store"))) {
+				continue;
+			}
+			long itemId = toLong(line.get("item_id"));
+			if (itemId > 0L) {
+				itemIdsForFrozen.add(itemId);
+			}
+		}
+		Map<Long, Integer> logisticsFrozenByItem = mapLogisticsFrozenByPlatformItemIds(companyId, itemIdsForFrozen);
 		for (Map<String, Object> line : lines) {
 			if (isActivitySkipDisplay(line)) {
 				continue;
@@ -404,8 +420,32 @@ public class ItemLogisticsStoreEnricher {
 			int local = toInt(line.get("store"));
 			line.put("cart_local_store_book", local);
 			line.put("logistics_store", logistics);
+			int logisticsFrozen = logisticsFrozenByItem.getOrDefault(itemId, 0);
+			if (logisticsFrozen == 0 && sku != null && sku.containsKey("logistics_store_frozen")) {
+				logisticsFrozen = toInt(sku.get("logistics_store_frozen"));
+			}
+			line.put("logistics_store_frozen", logisticsFrozen);
 			line.put("store", cap.combineDisplayStore(local, logistics));
 		}
+	}
+
+	public Map<Long, Integer> mapLogisticsFrozenByPlatformItemIds(long companyId, Collection<Long> platformItemIds) {
+		if (companyId <= 0L || platformItemIds == null || platformItemIds.isEmpty()) {
+			return Map.of();
+		}
+		List<Long> ids = platformItemIds.stream().filter(id -> id != null && id > 0L).distinct().toList();
+		if (ids.isEmpty()) {
+			return Map.of();
+		}
+		List<Items> rows = itemsRepository.listByCompanyAndItemIdsPreservingOrder(companyId, ids);
+		Map<Long, Integer> out = new HashMap<>();
+		for (Items it : rows) {
+			if (it.getItemId() == null) {
+				continue;
+			}
+			out.put(it.getItemId(), Math.max(0, resolveLogisticsFrozen(companyId, it)));
+		}
+		return out;
 	}
 
 	public static boolean isActivitySkipDisplay(Map<String, Object> row) {
