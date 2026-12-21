@@ -26,6 +26,8 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import cn.shopex.ecshopx.common.exception.ResourceException;
+
 import cn.shopex.ecshopx.common.resource.OrderResourceLine;
 import cn.shopex.ecshopx.common.resource.OrderStockResourcePort;
 import java.util.Map;
@@ -74,6 +76,23 @@ class OrderStockFreezeMigrationServiceTest {
 
 		assertEquals(0, summary.poolsTouched());
 		assertEquals(0, summary.unitsMigrated());
+		verify(orderStockResourcePort, never()).migrateLegacyOpenFreeze(anyLong(), any(), anyInt());
+	}
+
+	@Test
+	void migrateCompany_skipsBucketWhenReadFrozenFails() {
+		OrderResourceLine probe = platformLine(16L);
+		OrderStockFreezePoolBuckets.Bucket bucket =
+				new OrderStockFreezePoolBuckets.Bucket("PLATFORM:16", "item=16", probe, 3);
+		when(occupancyService.expectedBuckets(1L)).thenReturn(Map.of(bucket.bucketKey(), bucket));
+		when(orderStockResourcePort.readFrozen(1L, probe))
+				.thenThrow(new ResourceException("积分商品库存池不存在"));
+
+		var summary = migrationService.migrateCompany(1L);
+
+		assertEquals(0, summary.poolsTouched());
+		assertEquals(0, summary.unitsMigrated());
+		assertEquals(1, summary.bucketsSkippedUnreadable());
 		verify(orderStockResourcePort, never()).migrateLegacyOpenFreeze(anyLong(), any(), anyInt());
 	}
 

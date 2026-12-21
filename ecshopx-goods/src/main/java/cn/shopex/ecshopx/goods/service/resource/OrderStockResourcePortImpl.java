@@ -345,15 +345,19 @@ public class OrderStockResourcePortImpl implements OrderStockResourcePort {
 	}
 
 	@Override
+	public long supplierItemIdOfPlatformItem(long companyId, long itemId) {
+		if (itemId <= 0L) {
+			return 0L;
+		}
+		return supplierItemIdOfPlatform(companyId, itemId);
+	}
+
+	@Override
 	public int readFrozen(long companyId, OrderResourceLine line) {
 		if (line == null || line.getItemId() <= 0L) {
 			return 0;
 		}
-		try {
-			return frozenOf(companyId, line);
-		} catch (RuntimeException ex) {
-			return 0;
-		}
+		return frozenOf(companyId, line);
 	}
 
 	@Override

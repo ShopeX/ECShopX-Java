@@ -38,7 +38,7 @@ public final class OrderStockFreezePoolBuckets {
 			if (line == null || line.getQty() <= 0 || line.getItemId() <= 0L) {
 				continue;
 			}
-			for (Part part : expand(line)) {
+			for (Part part : expand(companyId, port, line)) {
 				String bucketKey = port.stockFreezeBucketKey(companyId, part.probe);
 				if (bucketKey == null || bucketKey.isBlank()) {
 					continue;
@@ -57,7 +57,7 @@ public final class OrderStockFreezePoolBuckets {
 		return buckets;
 	}
 
-	private static List<Part> expand(OrderResourceLine line) {
+	private static List<Part> expand(long companyId, OrderStockResourcePort port, OrderResourceLine line) {
 		String poolSkip = line.getPoolType() == null ? "" : line.getPoolType().trim().toUpperCase(Locale.ROOT);
 		if ("LIMIT".equals(poolSkip) || "SECKILL_QUOTA".equals(poolSkip)) {
 			return List.of();
@@ -120,11 +120,12 @@ public final class OrderStockFreezePoolBuckets {
 										+ line.getItemId()));
 			}
 			if (warehouseQty > 0) {
-				String whPool = line.getSupplierId() > 0L ? "SUPPLIER" : "PLATFORM";
+				long supplierItemId = port.supplierItemIdOfPlatformItem(companyId, line.getItemId());
+				String whPool = supplierItemId > 0L ? "SUPPLIER" : "PLATFORM";
 				OrderResourceLine whLine = copyLine(line, warehouseQty, whPool);
 				String whLabel =
 						"SUPPLIER".equals(whPool)
-								? "supplier=" + line.getSupplierId() + " item=" + line.getItemId()
+								? "supplier=" + supplierItemId + " item=" + line.getItemId()
 								: "item=" + line.getItemId();
 				parts.add(partOf(whLine, warehouseQty, whLabel));
 			}

@@ -250,6 +250,22 @@ class OrderStockResourcePortImplTest {
 	}
 
 	@Test
+	void readFrozen_propagatesWhenPoolMissing() {
+		OrderResourceLine line =
+				new OrderResourceLine(1L, 16L, 1, "PLATFORM", 0L, 0L, 0, "logistics", "normal", false, false);
+		when(itemsMapper.selectOne(any())).thenReturn(null);
+		assertThrows(ResourceException.class, () -> port.readFrozen(1L, line));
+	}
+
+	@Test
+	void supplierItemIdOfPlatformItem_readsFromPlatformSku() {
+		Items platform = item(16L, 10, 0);
+		platform.setSupplierItemId(99);
+		when(itemsMapper.selectOne(any())).thenReturn(platform);
+		assertEquals(99L, port.supplierItemIdOfPlatformItem(1L, 16L));
+	}
+
+	@Test
 	void supplierPoolFreezeUsesSupplierItems() {
 		Items platform = item(16L, 0, 0);
 		platform.setSupplierItemId(99);

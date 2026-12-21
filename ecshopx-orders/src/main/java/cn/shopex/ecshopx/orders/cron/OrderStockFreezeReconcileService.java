@@ -42,7 +42,17 @@ public class OrderStockFreezeReconcileService {
 		var buckets = occupancyService.expectedBuckets(companyId);
 		List<String> drift = new ArrayList<>();
 		for (var bucket : buckets.values()) {
-			int actual = orderStockResourcePort.readFrozen(companyId, bucket.probe());
+			int actual;
+			try {
+				actual = orderStockResourcePort.readFrozen(companyId, bucket.probe());
+			} catch (RuntimeException ex) {
+				drift.add(
+						bucket.reportLabel()
+								+ " expectedFrozen="
+								+ bucket.expectedFrozen()
+								+ " actualFrozen=unreadable");
+				continue;
+			}
 			if (actual == bucket.expectedFrozen()) {
 				continue;
 			}

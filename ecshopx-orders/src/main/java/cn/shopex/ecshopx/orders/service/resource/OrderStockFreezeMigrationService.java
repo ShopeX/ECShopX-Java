@@ -47,8 +47,20 @@ public class OrderStockFreezeMigrationService {
 		Map<String, OrderStockFreezePoolBuckets.Bucket> buckets = occupancyService.expectedBuckets(companyId);
 		int poolsTouched = 0;
 		int unitsMigrated = 0;
+		int bucketsSkippedUnreadable = 0;
 		for (OrderStockFreezePoolBuckets.Bucket bucket : buckets.values()) {
-			int actual = orderStockResourcePort.readFrozen(companyId, bucket.probe());
+			int actual;
+			try {
+				actual = orderStockResourcePort.readFrozen(companyId, bucket.probe());
+			} catch (RuntimeException ex) {
+				bucketsSkippedUnreadable++;
+				log.error(
+						"[stock-freeze-migration] companyId={} bucket={} readFrozen failed, skip bucket",
+						companyId,
+						bucket.bucketKey(),
+						ex);
+				continue;
+			}
 			int gap = bucket.expectedFrozen() - actual;
 			if (gap <= 0) {
 				continue;
@@ -65,7 +77,7 @@ public class OrderStockFreezeMigrationService {
 					bucket.expectedFrozen(),
 					actual);
 		}
-		return new MigrationSummary(poolsTouched, unitsMigrated, buckets.size());
+		return new MigrationSummary(poolsTouched, unitsMigrated, buckets.size(), bucketsSkippedUnreadable);
 	}
 
 	private static OrderResourceLine gapLine(OrderResourceLine probe, int gap) {
@@ -87,9 +99,10 @@ public class OrderStockFreezeMigrationService {
 		return line;
 	}
 
-	public record MigrationSummary(int poolsTouched, int unitsMigrated, int bucketsSeen) {
+	public record MigrationSummary(
+			int poolsTouched, int unitsMigrated, int bucketsSeen, int bucketsSkippedUnreadable) {
 		static MigrationSummary empty() {
-			return new MigrationSummary(0, 0, 0);
+			return new MigrationSummary(0, 0, 0, 0);
 		}
 	}
 }

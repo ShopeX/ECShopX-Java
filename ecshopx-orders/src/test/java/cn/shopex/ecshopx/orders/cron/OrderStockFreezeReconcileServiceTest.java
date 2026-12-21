@@ -20,6 +20,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.when;
 
+import cn.shopex.ecshopx.common.exception.ResourceException;
+
 import cn.shopex.ecshopx.common.resource.OrderResourceLine;
 import cn.shopex.ecshopx.common.resource.OrderStockResourcePort;
 import cn.shopex.ecshopx.orders.service.resource.OrderStockFreezeOccupancyService;
@@ -55,6 +57,20 @@ class OrderStockFreezeReconcileServiceTest {
 		List<String> drift = reconcileService.reconcile(1L);
 
 		assertEquals(List.of("item=16 expectedFrozen=3 actualFrozen=1"), drift);
+	}
+
+	@Test
+	void reconcile_marksBucketUnreadableWhenReadFrozenFails() {
+		OrderResourceLine probe = platformLine(16L);
+		OrderStockFreezePoolBuckets.Bucket bucket =
+				new OrderStockFreezePoolBuckets.Bucket("PLATFORM:16", "item=16", probe, 3);
+		when(occupancyService.expectedBuckets(1L)).thenReturn(Map.of(bucket.bucketKey(), bucket));
+		when(orderStockResourcePort.readFrozen(1L, probe))
+				.thenThrow(new ResourceException("积分商品库存池不存在"));
+
+		List<String> drift = reconcileService.reconcile(1L);
+
+		assertEquals(List.of("item=16 expectedFrozen=3 actualFrozen=unreadable"), drift);
 	}
 
 	@Test

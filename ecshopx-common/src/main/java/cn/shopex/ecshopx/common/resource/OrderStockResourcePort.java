@@ -84,7 +84,14 @@ public interface OrderStockResourcePort {
 				&& leftover.getItemId() == open.getItemId();
 	}
 
-	/** 读取订单行路由到的库存池当前冻结量。 */
+	/**
+	 * 平台 SKU 关联的供应商货品 ID；无则 0。与 DUAL 仓段及 SUPPLIER 冻结路由一致。
+	 */
+	default long supplierItemIdOfPlatformItem(long companyId, long itemId) {
+		return 0L;
+	}
+
+	/** 读取订单行路由到的库存池当前冻结量；池不存在或读取失败时抛出 {@link cn.shopex.ecshopx.common.exception.ResourceException}。 */
 	default int readFrozen(long companyId, OrderResourceLine line) {
 		return 0;
 	}
