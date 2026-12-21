@@ -752,7 +752,6 @@ class NormalOrderCancelResourceReleaseTest {
 		when(normalOrdersMapper.selectList(any())).thenReturn(List.of(order));
 		when(normalOrdersItemsMapper.selectList(any())).thenReturn(List.of(item));
 		when(orderPromotionsMapper.selectList(any())).thenReturn(List.of());
-		when(normalOrdersMapper.selectOne(any())).thenReturn(order);
 
 		cronService.scheduleCancelOrders();
 
@@ -1001,37 +1000,29 @@ class NormalOrderCancelResourceReleaseTest {
 
 	@Test
 	void partialCancelLeftoverScanIsCompanyScoped() {
-		NormalOrders order = unpaidOrder();
-		order.setPayStatus("PAYED");
-		order.setOrderStatus("PAYED");
-		NormalOrdersItems item = unpaidItem(3, 0, 1);
 		when(normalOrdersMapper.selectCount(any())).thenReturn(0L);
-		when(normalOrdersItemsMapper.selectList(any())).thenReturn(List.of(item));
-		when(normalOrdersMapper.selectOne(any())).thenReturn(order);
-		when(orderPromotionsMapper.selectList(any())).thenReturn(List.of());
+		when(normalOrdersMapper.selectList(any())).thenReturn(List.of());
 
 		cronService.scheduleCancelOrders();
 
 		@SuppressWarnings("unchecked")
-		ArgumentCaptor<LambdaQueryWrapper<NormalOrdersItems>> cap =
+		ArgumentCaptor<LambdaQueryWrapper<NormalOrders>> cap =
 				ArgumentCaptor.forClass(LambdaQueryWrapper.class);
-		verify(normalOrdersItemsMapper, org.mockito.Mockito.atLeastOnce()).selectList(cap.capture());
-		boolean sawUnscopedCancelScan = false;
-		boolean sawCompanyScopedScan = false;
-		for (LambdaQueryWrapper<NormalOrdersItems> wrapper : cap.getAllValues()) {
+		verify(normalOrdersMapper, org.mockito.Mockito.atLeastOnce()).selectList(cap.capture());
+		boolean sawPayedPendingBound = false;
+		boolean sawAgeDrop = false;
+		for (LambdaQueryWrapper<NormalOrders> wrapper : cap.getAllValues()) {
 			String sql =
 					String.valueOf(wrapper.getSqlSegment()) + String.valueOf(wrapper.getParamNameValuePairs());
-			boolean cancelScan = sql.contains("cancel_item_num");
-			boolean companyScoped = sql.contains("company_id");
-			if (cancelScan && !companyScoped) {
-				sawUnscopedCancelScan = true;
-			}
-			if (cancelScan && companyScoped) {
-				sawCompanyScopedScan = true;
+			if (sql.contains("PAYED") && sql.contains("cancel_resource_pending")) {
+				sawPayedPendingBound = true;
+				if (sql.contains("update_time")) {
+					sawAgeDrop = true;
+				}
 			}
 		}
-		org.junit.jupiter.api.Assertions.assertFalse(sawUnscopedCancelScan);
-		org.junit.jupiter.api.Assertions.assertTrue(sawCompanyScopedScan);
+		org.junit.jupiter.api.Assertions.assertTrue(sawPayedPendingBound);
+		org.junit.jupiter.api.Assertions.assertFalse(sawAgeDrop);
 	}
 
 	@Test
@@ -1140,7 +1131,151 @@ class NormalOrderCancelResourceReleaseTest {
 		releaseService.releaseAlreadyCanceledQty(1L, 100L, Map.of(11L, 1));
 
 		verify(stockPort).releaseStock(eq(1L), eq(100L), argThat(lines -> lines.get(0).getQty() == 1));
-		verify(stockPort, never()).leftoverReleaseQty(eq(1L), any(), anyInt());
+	}
+
+	@Test
+	void writingPartialCancelQtyMarksCancelResourcePending() {
+		NormalOrders order = unpaidOrder();
+		order.setPayStatus("PAYED");
+		order.setOrderStatus("PAYED");
+		order.setCancelResourcePending(0);
+		NormalOrdersItems item = unpaidItem(3, 0, 1);
+		when(normalOrdersMapper.selectOne(any())).thenReturn(order);
+		when(normalOrdersItemsMapper.selectList(any())).thenReturn(List.of(item));
+		when(orderPromotionsMapper.selectList(any())).thenReturn(List.of());
+
+		releaseService.releaseAlreadyCanceledQty(1L, 100L, Map.of(11L, 1));
+
+		@SuppressWarnings("unchecked")
+		ArgumentCaptor<LambdaUpdateWrapper<NormalOrders>> cap =
+				ArgumentCaptor.forClass(LambdaUpdateWrapper.class);
+		verify(normalOrdersMapper, org.mockito.Mockito.atLeastOnce()).update(eq(null), cap.capture());
+		boolean sawPending = false;
+		for (LambdaUpdateWrapper<NormalOrders> wrapper : cap.getAllValues()) {
+			String sql = String.valueOf(wrapper.getSqlSet()) + wrapper.getParamNameValuePairs();
+			if (sql.contains("cancel_resource_pending") && sql.contains("1")) {
+				sawPending = true;
+			}
+		}
+		org.junit.jupiter.api.Assertions.assertTrue(sawPending);
+	}
+
+	@Test
+	void payedPartialCancelLeftoverScanIsBoundedWithoutAgingOut() {
+		when(normalOrdersMapper.selectCount(any())).thenReturn(0L);
+		when(normalOrdersMapper.selectList(any())).thenReturn(List.of());
+
+		cronService.scheduleCancelOrders();
+
+		@SuppressWarnings("unchecked")
+		ArgumentCaptor<LambdaQueryWrapper<NormalOrders>> cap =
+				ArgumentCaptor.forClass(LambdaQueryWrapper.class);
+		verify(normalOrdersMapper, org.mockito.Mockito.atLeastOnce()).selectList(cap.capture());
+		boolean sawPayedPendingBound = false;
+		for (LambdaQueryWrapper<NormalOrders> wrapper : cap.getAllValues()) {
+			String sql =
+					String.valueOf(wrapper.getSqlSegment()) + String.valueOf(wrapper.getParamNameValuePairs());
+			if (sql.contains("PAYED") && sql.contains("cancel_resource_pending")) {
+				sawPayedPendingBound = true;
+				org.junit.jupiter.api.Assertions.assertFalse(sql.contains("update_time"));
+			}
+		}
+		org.junit.jupiter.api.Assertions.assertTrue(
+				sawPayedPendingBound, "PAYED leftover scan must bound by cancel_resource_pending");
+	}
+
+	@Test
+	void oldPayedPartialCancelLeftoverStillRetriesWithoutAgeDrop() {
+		NormalOrders order = unpaidOrder();
+		order.setPayStatus("PAYED");
+		order.setOrderStatus("PAYED");
+		order.setCancelResourcePending(1);
+		order.setUpdateTime((int) (System.currentTimeMillis() / 1000L) - 8 * 24 * 3600);
+		NormalOrdersItems item = unpaidItem(3, 0, 1);
+		when(normalOrdersMapper.selectCount(any())).thenReturn(0L);
+		when(normalOrdersMapper.selectList(any())).thenReturn(List.of(order));
+		when(normalOrdersItemsMapper.selectList(any())).thenReturn(List.of(item));
+		when(orderPromotionsMapper.selectList(any())).thenReturn(List.of());
+		when(stockPort.leftoverReleaseQty(eq(1L), any(), anyInt())).thenReturn(1);
+
+		cronService.scheduleCancelOrders();
+
+		verify(stockPort).releaseStock(eq(1L), eq(100L), anyList());
+	}
+
+	@Test
+	void successfulPayedPartialCancelClearsPendingThenLaterCancelSetsPendingAgain() {
+		NormalOrders order = unpaidOrder();
+		order.setPayStatus("PAYED");
+		order.setOrderStatus("PAYED");
+		order.setCancelResourcePending(1);
+		NormalOrdersItems item = unpaidItem(3, 0, 1);
+		when(normalOrdersMapper.selectOne(any())).thenReturn(order);
+		when(normalOrdersItemsMapper.selectList(any())).thenReturn(List.of(item));
+		when(orderPromotionsMapper.selectList(any())).thenReturn(List.of());
+		when(stockPort.leftoverReleaseQty(eq(1L), any(), anyInt())).thenReturn(0);
+
+		releaseService.releaseAlreadyCanceledQty(1L, 100L, Map.of(11L, 1));
+		releaseService.retryReleaseFromCancelQty(order);
+
+		@SuppressWarnings("unchecked")
+		ArgumentCaptor<LambdaUpdateWrapper<NormalOrders>> firstCap =
+				ArgumentCaptor.forClass(LambdaUpdateWrapper.class);
+		verify(normalOrdersMapper, org.mockito.Mockito.atLeastOnce()).update(eq(null), firstCap.capture());
+		boolean sawCleared = false;
+		for (LambdaUpdateWrapper<NormalOrders> wrapper : firstCap.getAllValues()) {
+			String sql = String.valueOf(wrapper.getSqlSet()) + wrapper.getParamNameValuePairs();
+			if (sql.contains("cancel_resource_pending") && sql.contains("0")) {
+				sawCleared = true;
+			}
+		}
+		org.junit.jupiter.api.Assertions.assertTrue(sawCleared);
+
+		org.mockito.Mockito.clearInvocations(normalOrdersMapper);
+		item.setCancelItemNum(2);
+		releaseService.releaseAlreadyCanceledQty(1L, 100L, Map.of(11L, 1));
+
+		@SuppressWarnings("unchecked")
+		ArgumentCaptor<LambdaUpdateWrapper<NormalOrders>> secondCap =
+				ArgumentCaptor.forClass(LambdaUpdateWrapper.class);
+		verify(normalOrdersMapper, org.mockito.Mockito.atLeastOnce()).update(eq(null), secondCap.capture());
+		boolean sawPendingAgain = false;
+		for (LambdaUpdateWrapper<NormalOrders> wrapper : secondCap.getAllValues()) {
+			String sql = String.valueOf(wrapper.getSqlSet()) + wrapper.getParamNameValuePairs();
+			if (sql.contains("cancel_resource_pending") && sql.contains("1")) {
+				sawPendingAgain = true;
+			}
+		}
+		org.junit.jupiter.api.Assertions.assertTrue(sawPendingAgain);
+	}
+
+	@Test
+	void unfinishedEmployeeRestoreKeepsPayedPartialCancelPending() {
+		NormalOrders order = unpaidOrder();
+		order.setPayStatus("PAYED");
+		order.setOrderStatus("PAYED");
+		order.setOrderClass("employee_purchase");
+		order.setCancelResourcePending(1);
+		NormalOrdersItems item = unpaidItem(3, 0, 3);
+		when(normalOrdersItemsMapper.selectList(any())).thenReturn(List.of(item));
+		when(orderPromotionsMapper.selectList(any())).thenReturn(List.of());
+		when(stockPort.leftoverReleaseQty(eq(1L), any(), anyInt())).thenReturn(0);
+		when(employeePurchaseOrderCancelRestorePort.isShareStore(1L, 100L)).thenReturn(false);
+		when(employeePurchaseOrderCancelRestorePort.isCancelRestoreDone(1L, 100L)).thenReturn(false);
+
+		releaseService.retryReleaseFromCancelQty(order);
+
+		@SuppressWarnings("unchecked")
+		ArgumentCaptor<LambdaUpdateWrapper<NormalOrders>> cap =
+				ArgumentCaptor.forClass(LambdaUpdateWrapper.class);
+		verify(normalOrdersMapper, org.mockito.Mockito.atLeast(0)).update(eq(null), cap.capture());
+		for (LambdaUpdateWrapper<NormalOrders> wrapper : cap.getAllValues()) {
+			String sql = String.valueOf(wrapper.getSqlSet()) + wrapper.getParamNameValuePairs();
+			org.junit.jupiter.api.Assertions.assertFalse(
+					sql.contains("cancel_resource_pending") && sql.contains("0"),
+					"unfinished employee restore must keep cancel_resource_pending=1");
+		}
+		verify(employeePurchaseOrderCancelRestorePort).restoreOnOrderCancel(100L, 1L);
 	}
 
 	@Test

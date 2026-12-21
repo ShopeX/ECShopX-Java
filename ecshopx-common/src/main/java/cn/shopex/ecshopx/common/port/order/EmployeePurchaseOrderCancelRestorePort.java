@@ -32,4 +32,9 @@ public interface EmployeePurchaseOrderCancelRestorePort {
 
 	/** 订单关联活动是否共享库存；无关联行时返回 false。 */
 	boolean isShareStore(long companyId, long orderId);
+
+	/** 取消还原是否已完成；无关联行时视为无需还原。 */
+	default boolean isCancelRestoreDone(long companyId, long orderId) {
+		return true;
+	}
 }

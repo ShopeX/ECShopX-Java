@@ -31,10 +31,8 @@ import cn.shopex.ecshopx.orders.mapper.OrderPromotionsMapper;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 
 /**
  * 取消 leftover 检测与按公司扫描。库存/未支付积分仍用未完成剩余冻结做 surplus 推断。
@@ -361,50 +359,34 @@ final class OrderCancelLeftoverRetry {
 	}
 
 	List<NormalOrders> payedPartialCancelLeftoverOrders() {
-		List<NormalOrdersItems> companyRows =
-				normalOrdersItemsMapper.selectList(
-						new LambdaQueryWrapper<NormalOrdersItems>()
-								.select(NormalOrdersItems::getCompanyId)
-								.gt(NormalOrdersItems::getCancelItemNum, 0)
-								.groupBy(NormalOrdersItems::getCompanyId));
-		if (companyRows == null || companyRows.isEmpty()) {
-			return List.of();
-		}
-		Set<Long> companyIds = new LinkedHashSet<>();
-		for (NormalOrdersItems row : companyRows) {
-			if (row != null && row.getCompanyId() != null && row.getCompanyId() > 0L) {
-				companyIds.add(row.getCompanyId());
-			}
-		}
-		List<NormalOrders> orders = new ArrayList<>();
-		for (Long companyId : companyIds) {
-			orders.addAll(payedPartialCancelLeftoverOrders(companyId));
-		}
-		return orders;
+		return payedPartialCancelLeftoverOrders(null);
 	}
 
 	List<NormalOrders> payedPartialCancelLeftoverOrders(long companyId) {
 		if (companyId <= 0L) {
 			return List.of();
 		}
-		List<NormalOrdersItems> items =
-				normalOrdersItemsMapper.selectList(
-						new LambdaQueryWrapper<NormalOrdersItems>()
-								.eq(NormalOrdersItems::getCompanyId, companyId)
-								.gt(NormalOrdersItems::getCancelItemNum, 0));
-		if (items == null || items.isEmpty()) {
+		return payedPartialCancelLeftoverOrders(Long.valueOf(companyId));
+	}
+
+	private List<NormalOrders> payedPartialCancelLeftoverOrders(Long companyId) {
+		LambdaQueryWrapper<NormalOrders> query =
+				new LambdaQueryWrapper<NormalOrders>()
+						.eq(NormalOrders::getOrderStatus, "PAYED")
+						.eq(NormalOrders::getCancelResourcePending, 1)
+						.apply(
+								"EXISTS (SELECT 1 FROM orders_normal_orders_items i"
+										+ " WHERE i.order_id = order_id AND i.company_id = company_id"
+										+ " AND IFNULL(i.cancel_item_num,0) > 0)");
+		if (companyId != null) {
+			query.eq(NormalOrders::getCompanyId, companyId);
+		}
+		List<NormalOrders> rows = normalOrdersMapper.selectList(query);
+		if (rows == null || rows.isEmpty()) {
 			return List.of();
 		}
-		Map<Long, NormalOrdersItems> seen = new LinkedHashMap<>();
-		for (NormalOrdersItems item : items) {
-			if (item == null || item.getOrderId() == null) {
-				continue;
-			}
-			seen.putIfAbsent(item.getOrderId(), item);
-		}
 		List<NormalOrders> orders = new ArrayList<>();
-		for (NormalOrdersItems item : seen.values()) {
-			NormalOrders order = loadOrder(companyId, item.getOrderId());
+		for (NormalOrders order : rows) {
 			if (order != null && "PAYED".equalsIgnoreCase(safe(order.getOrderStatus()))) {
 				orders.add(order);
 			}

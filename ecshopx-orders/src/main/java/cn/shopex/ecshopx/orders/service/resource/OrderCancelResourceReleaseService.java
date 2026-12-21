@@ -152,6 +152,7 @@ public class OrderCancelResourceReleaseService {
 		if (cancelQtyByItemId.isEmpty()) {
 			return;
 		}
+		markCancelResourcePending(order);
 		Map<Long, Integer> previousUnreleasedByItemId = new LinkedHashMap<>();
 		for (NormalOrdersItems item : items) {
 			if (item.getId() == null) {
@@ -166,7 +167,12 @@ public class OrderCancelResourceReleaseService {
 		if (!previousUnreleasedByItemId.isEmpty()) {
 			releaseLeftoverStock(order, items, previousUnreleasedByItemId);
 		}
-		releaseLines(order, items, cancelQtyByItemId, fullyCanceledRemaining, true);
+		try {
+			releaseLines(order, items, cancelQtyByItemId, fullyCanceledRemaining, true);
+		} finally {
+			restoreEmployeePurchaseNonStock(order);
+		}
+		markCancelResourcesReleasedIfDone(order);
 	}
 
 	/** 仅重试释放：按当前取消数量释放仍未释放的资源，不再增加 {@code cancel_item_num}。 */
@@ -208,7 +214,7 @@ public class OrderCancelResourceReleaseService {
 			leftoverError = e;
 		}
 		try {
-			if ("CANCEL".equalsIgnoreCase(safe(order.getOrderStatus()))) {
+			if (shouldRestoreAndMarkCancelResources(order)) {
 				restoreEmployeePurchaseNonStock(order);
 				markCancelResourcesReleasedIfDone(order);
 			}
@@ -275,6 +281,7 @@ public class OrderCancelResourceReleaseService {
 		if (claimedByItemId.isEmpty()) {
 			return false;
 		}
+		markCancelResourcePending(order);
 		boolean releaseAssetsNow = releaseAssets;
 		if (supplierScope > 0L || platformSelfOnly) {
 			releaseAssetsNow =
@@ -285,17 +292,54 @@ public class OrderCancelResourceReleaseService {
 		} finally {
 			restoreEmployeePurchaseNonStock(order);
 		}
-		if ("CANCEL".equalsIgnoreCase(safe(order.getOrderStatus()))) {
+		if (shouldRestoreAndMarkCancelResources(order)) {
 			markCancelResourcesReleasedIfDone(order);
 		}
 		return true;
+	}
+
+	private void markCancelResourcePending(NormalOrders order) {
+		if (order == null || order.getCompanyId() == null || order.getOrderId() == null) {
+			return;
+		}
+		normalOrdersMapper.update(
+				null,
+				new LambdaUpdateWrapper<NormalOrders>()
+						.eq(NormalOrders::getCompanyId, order.getCompanyId())
+						.eq(NormalOrders::getOrderId, order.getOrderId())
+						.set(NormalOrders::getCancelResourcePending, 1));
+		order.setCancelResourcePending(1);
+	}
+
+	private static boolean shouldRestoreAndMarkCancelResources(NormalOrders order) {
+		if (order == null) {
+			return false;
+		}
+		String status = safe(order.getOrderStatus());
+		return "CANCEL".equalsIgnoreCase(status) || "PAYED".equalsIgnoreCase(status);
+	}
+
+	private boolean employeeCancelRestoreUnfinished(NormalOrders order) {
+		if (order == null || employeePurchaseOrderCancelRestorePort == null) {
+			return false;
+		}
+		String orderClass = safe(order.getOrderClass());
+		if (!"employee_purchase".equalsIgnoreCase(orderClass)
+				&& !"normal_employee_purchase".equalsIgnoreCase(orderClass)) {
+			return false;
+		}
+		if (order.getCompanyId() == null || order.getOrderId() == null) {
+			return false;
+		}
+		return !employeePurchaseOrderCancelRestorePort.isCancelRestoreDone(
+				order.getCompanyId(), order.getOrderId());
 	}
 
 	private void markCancelResourcesReleasedIfDone(NormalOrders order) {
 		if (order == null || order.getCompanyId() == null || order.getOrderId() == null) {
 			return;
 		}
-		if (!"CANCEL".equalsIgnoreCase(safe(order.getOrderStatus()))) {
+		if (!shouldRestoreAndMarkCancelResources(order)) {
 			return;
 		}
 		List<NormalOrdersItems> items = loadItems(order.getCompanyId(), order.getOrderId(), 0L, false);
@@ -311,6 +355,9 @@ public class OrderCancelResourceReleaseService {
 		}
 		if (!cancelQtyByItemId.isEmpty()
 				&& leftoverResourcesRemain(order, items, cancelQtyByItemId, !hasRemainingFreeze(items))) {
+			return;
+		}
+		if (employeeCancelRestoreUnfinished(order)) {
 			return;
 		}
 		normalOrdersMapper.update(

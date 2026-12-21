@@ -30,6 +30,8 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
@@ -62,6 +64,7 @@ public class EmployeePurchaseOrderCancelRestorePortImpl implements EmployeePurch
 	}
 
 	@Override
+	@Transactional(propagation = Propagation.REQUIRES_NEW, rollbackFor = Exception.class)
 	public void restoreOnOrderCancel(long orderId, long companyId) {
 		restoreInternal(companyId, orderId, null);
 	}
@@ -76,6 +79,16 @@ public class EmployeePurchaseOrderCancelRestorePortImpl implements EmployeePurch
 	}
 
 	@Override
+	public boolean isCancelRestoreDone(long companyId, long orderId) {
+		OrdersRelActivity rel = ordersRelActivityMapper.selectById(orderId);
+		if (rel == null || !companyIdMatches(rel, companyId)) {
+			return true;
+		}
+		return Boolean.TRUE.equals(rel.getCancelRestoreDone());
+	}
+
+	@Override
+	@Transactional(propagation = Propagation.REQUIRES_NEW, rollbackFor = Exception.class)
 	public void restoreAfterRefundPassApproved(long companyId, long orderId) {
 		Optional<Map<String, Object>> headOpt = orderNormalOrderHeaderReadPort.getHeader(companyId, orderId);
 		if (headOpt.isEmpty()) {

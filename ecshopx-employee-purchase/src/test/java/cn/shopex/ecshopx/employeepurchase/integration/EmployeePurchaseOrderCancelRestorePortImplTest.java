@@ -15,6 +15,7 @@ import cn.shopex.ecshopx.employeepurchase.domain.OrdersRelActivity;
 import cn.shopex.ecshopx.employeepurchase.mapper.OrdersRelActivityMapper;
 import cn.shopex.ecshopx.employeepurchase.service.EmployeePurchaseOrderRestoreItemStoreService;
 import cn.shopex.ecshopx.employeepurchase.service.EmployeePurchasePrepaidRestoreService;
+import java.lang.reflect.Method;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
@@ -22,6 +23,8 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
 
 @ExtendWith(MockitoExtension.class)
 class EmployeePurchaseOrderCancelRestorePortImplTest {
@@ -80,6 +83,59 @@ class EmployeePurchaseOrderCancelRestorePortImplTest {
 		}
 		port.restoreOnOrderCancel(100L, 1L);
 
+		verify(employeePurchaseOrderRestoreItemStoreService, times(2))
+				.restoreItemStoreAndAggregate(eq(1L), eq(rel), anyInt(), any());
+	}
+
+	@Test
+	void restoreOnOrderCancelUsesRequiresNew() throws Exception {
+		Method method =
+				EmployeePurchaseOrderCancelRestorePortImpl.class.getMethod(
+						"restoreOnOrderCancel", long.class, long.class);
+		Transactional transactional = method.getAnnotation(Transactional.class);
+		org.junit.jupiter.api.Assertions.assertNotNull(transactional);
+		org.junit.jupiter.api.Assertions.assertEquals(Propagation.REQUIRES_NEW, transactional.propagation());
+	}
+
+	@Test
+	void failedSecondRestoreStepLeavesDoneFlagFalseAndSuccessRetryDoesNotRestoreTwice() {
+		OrdersRelActivity rel = new OrdersRelActivity();
+		rel.setOrderId(100L);
+		rel.setCompanyId(1L);
+		rel.setEnterpriseId(2L);
+		rel.setActivityId(3L);
+		rel.setUserId(9L);
+		rel.setPurchaseMode("prepaid_point");
+		rel.setPrepaidPayableFee(100);
+		rel.setRestoredPrepaidFee(0);
+		rel.setCancelRestoreDone(false);
+		when(ordersRelActivityMapper.selectById(100L)).thenReturn(rel);
+		when(orderNormalOrderItemsReadPort.listItems(1L, 100L))
+				.thenReturn(List.of(Map.of("item_id", 16L, "num", 1, "item_fee", 100)));
+		org.mockito.Mockito.doThrow(new RuntimeException("aggregate restore failed"))
+				.doNothing()
+				.when(employeePurchaseOrderRestoreItemStoreService)
+				.restoreItemStoreAndAggregate(eq(1L), eq(rel), anyInt(), any());
+
+		try {
+			port.restoreOnOrderCancel(100L, 1L);
+		} catch (RuntimeException ignored) {
+			// second restore step failed
+		}
+
+		org.junit.jupiter.api.Assertions.assertFalse(Boolean.TRUE.equals(rel.getCancelRestoreDone()));
+		verify(ordersRelActivityMapper, never()).updateById(rel);
+		verify(employeePurchasePrepaidRestoreService, times(1)).restoreRemainingOrPartial(rel, 0);
+
+		port.restoreOnOrderCancel(100L, 1L);
+
+		org.junit.jupiter.api.Assertions.assertTrue(Boolean.TRUE.equals(rel.getCancelRestoreDone()));
+		verify(employeePurchaseOrderRestoreItemStoreService, times(2))
+				.restoreItemStoreAndAggregate(eq(1L), eq(rel), anyInt(), any());
+
+		port.restoreOnOrderCancel(100L, 1L);
+
+		verify(employeePurchasePrepaidRestoreService, times(2)).restoreRemainingOrPartial(rel, 0);
 		verify(employeePurchaseOrderRestoreItemStoreService, times(2))
 				.restoreItemStoreAndAggregate(eq(1L), eq(rel), anyInt(), any());
 	}
