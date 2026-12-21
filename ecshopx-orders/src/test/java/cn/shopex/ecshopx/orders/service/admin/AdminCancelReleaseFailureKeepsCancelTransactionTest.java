@@ -1,12 +1,15 @@
 package cn.shopex.ecshopx.orders.service.admin;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.atLeastOnce;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -17,6 +20,7 @@ import cn.shopex.ecshopx.common.dispatch.NormalOrderCancelDispatchPublisher;
 import cn.shopex.ecshopx.common.dispatch.ThirdPartyTradeRefundCancelSaasErpDispatchPublisher;
 import cn.shopex.ecshopx.common.dispatch.ThirdPartyTradeUpdateDispatchPublisher;
 import cn.shopex.ecshopx.common.dispatch.TradeRefundDispatchPublisher;
+import cn.shopex.ecshopx.orders.service.admin.PartialDeliveryFulfillmentReconcileService;
 import cn.shopex.ecshopx.common.dispatch.WdtErpTradeCancelDispatchPublisher;
 import cn.shopex.ecshopx.common.order.normal.OnlineInventoryRuleConsumerPort;
 import cn.shopex.ecshopx.common.port.localdelivery.DadaLocalDeliveryFormalCancelOrderPort;
@@ -111,6 +115,9 @@ class AdminCancelReleaseFailureKeepsCancelTransactionTest {
 	@Autowired private AftersalesRefundService aftersalesRefundService;
 	@Autowired private PlatformSelfSubCancelSupport platformSelfSubCancelSupport;
 	@Autowired private ApplicationContext applicationContext;
+	@Autowired private OrderInvoiceCancelOnOrderCancelService invoiceCancelService;
+	@Autowired private PartialDeliveryFulfillmentReconcileService partialDeliveryFulfillmentReconcileService;
+	@Autowired private TradeRefundDispatchPublisher tradeRefundDispatchPublisher;
 
 	private NormalOrdersItems item;
 
@@ -120,6 +127,8 @@ class AdminCancelReleaseFailureKeepsCancelTransactionTest {
 		stockPort.failRelease.set(true);
 		stockPort.releaseCalls.set(0);
 		stockPort.leftoverQty = 0;
+		org.mockito.Mockito.reset(
+				invoiceCancelService, partialDeliveryFulfillmentReconcileService, tradeRefundDispatchPublisher);
 		org.mockito.Mockito.clearInvocations(
 				normalOrdersMapper, normalOrdersItemsMapper, statusUpdateService, cancelOrdersMapper);
 		item = unpaidItem();
@@ -193,6 +202,88 @@ class AdminCancelReleaseFailureKeepsCancelTransactionTest {
 		releaseService.retryReleaseFromCancelQty(canceled);
 
 		assertTrue(stockPort.releaseCalls.get() >= 2, "leftover retry must release after kept cancel");
+	}
+
+	@Test
+	void laterCancelTransactionFailureDoesNotReleaseResources() {
+		NormalOrders notPay = unpaidOrder("NOTPAY");
+		NormalOrders canceled = unpaidOrder("CANCEL");
+		AtomicInteger loads = new AtomicInteger();
+		when(normalOrdersMapper.selectOne(any()))
+				.thenAnswer(inv -> loads.getAndIncrement() == 0 ? notPay : canceled);
+		when(normalOrdersRelDadaMapper.selectOne(any())).thenReturn(null);
+		when(cancelOrdersMapper.insert(any(CancelOrders.class)))
+				.thenAnswer(
+						inv -> {
+							CancelOrders c = inv.getArgument(0);
+							c.setCancelId(1L);
+							return 1;
+						});
+		stockPort.failRelease.set(false);
+		doThrow(new RuntimeException("invoice cancel failed"))
+				.when(invoiceCancelService)
+				.updateInvoiceStatusCancel(1L, 100L, "cancel");
+
+		assertThrows(
+				RuntimeException.class,
+				() ->
+						adminCancelService.execute(
+								1L, "admin", 1L, 0L, 9L, "", 100L, "客户现在不想购买", Map.of(), "shop"));
+
+		assertTrue(txManager.rolledBack, "later cancel-transaction failure must roll back cancel");
+		assertFalse(txManager.committed, "rolled-back cancel must not commit");
+		assertEquals(0, stockPort.releaseCalls.get(), "release must not run if cancel rolls back before commit");
+	}
+
+	@Test
+	void postReleaseFailureKeepsAlreadyCommittedCancel() {
+		NormalOrders notPay = unpaidOrder("NOTPAY");
+		NormalOrders canceled = unpaidOrder("CANCEL");
+		AtomicInteger loads = new AtomicInteger();
+		when(normalOrdersMapper.selectOne(any()))
+				.thenAnswer(inv -> loads.getAndIncrement() == 0 ? notPay : canceled);
+		when(normalOrdersRelDadaMapper.selectOne(any())).thenReturn(null);
+		when(cancelOrdersMapper.insert(any(CancelOrders.class)))
+				.thenAnswer(
+						inv -> {
+							CancelOrders c = inv.getArgument(0);
+							c.setCancelId(1L);
+							return 1;
+						});
+		stockPort.failRelease.set(false);
+		doThrow(new RuntimeException("post-release dispatch failed"))
+				.when(tradeRefundDispatchPublisher)
+				.publish(any());
+
+		assertThrows(
+				RuntimeException.class,
+				() ->
+						adminCancelService.execute(
+								1L, "admin", 1L, 0L, 9L, "", 100L, "客户现在不想购买", Map.of(), "shop"));
+
+		assertTrue(txManager.committed, "cancel must already be committed before release");
+		assertFalse(txManager.rolledBack, "post-release failure must not roll back committed cancel");
+		assertTrue(stockPort.releaseCalls.get() >= 1, "release runs only after cancel commit");
+		verify(statusUpdateService).applyStatusUpdate(1L, 100L, 0L, "CANCEL", "SUCCESS");
+		assertTrue(item.getCancelItemNum() != null && item.getCancelItemNum() > 0);
+	}
+
+	@Test
+	void passRefundLaterFailureDoesNotReleaseResources() {
+		NormalOrders canceled = unpaidOrder("CANCEL");
+		canceled.setPayStatus("PAYED");
+		canceled.setCancelStatus("SUCCESS");
+		when(normalOrdersMapper.selectOne(any())).thenReturn(canceled);
+		stockPort.failRelease.set(false);
+		doThrow(new RuntimeException("reconcile failed"))
+				.when(partialDeliveryFulfillmentReconcileService)
+				.reconcileIfFullyProcessed(1L, 100L);
+
+		assertThrows(
+				RuntimeException.class, () -> passRefundService.updateMainOrderCancelSuccess(1L, 100L, 0L));
+
+		assertTrue(txManager.rolledBack, "later pass-refund failure must roll back cancel");
+		assertEquals(0, stockPort.releaseCalls.get(), "release must not run if cancel rolls back before commit");
 	}
 
 	private static NormalOrders unpaidOrder(String status) {
@@ -379,6 +470,21 @@ class AdminCancelReleaseFailureKeepsCancelTransactionTest {
 		}
 
 		@Bean
+		OrderInvoiceCancelOnOrderCancelService invoiceCancelService() {
+			return mock(OrderInvoiceCancelOnOrderCancelService.class);
+		}
+
+		@Bean
+		TradeRefundDispatchPublisher tradeRefundDispatchPublisher() {
+			return mock(TradeRefundDispatchPublisher.class);
+		}
+
+		@Bean
+		PartialDeliveryFulfillmentReconcileService partialDeliveryFulfillmentReconcileService() {
+			return mock(PartialDeliveryFulfillmentReconcileService.class);
+		}
+
+		@Bean
 		AdminNormalOrderFullCancelService adminCancelService(
 				NormalOrdersMapper normalOrdersMapper,
 				SupplierOrderMapper supplierOrderMapper,
@@ -386,7 +492,9 @@ class AdminCancelReleaseFailureKeepsCancelTransactionTest {
 				OrderAssociationsMapper orderAssociationsMapper,
 				NormalOrdersRelDadaMapper normalOrdersRelDadaMapper,
 				NormalOrderFullCancelItemStoreRestoreService restoreService,
-				NormalOrderStatusUpdateService statusUpdateService) {
+				NormalOrderStatusUpdateService statusUpdateService,
+				OrderInvoiceCancelOnOrderCancelService invoiceCancelService,
+				TradeRefundDispatchPublisher tradeRefundDispatchPublisher) {
 			return new AdminNormalOrderFullCancelService(
 					normalOrdersMapper,
 					supplierOrderMapper,
@@ -397,7 +505,7 @@ class AdminCancelReleaseFailureKeepsCancelTransactionTest {
 					mock(OrderSuccessTradeReadPort.class),
 					mock(AftersalesRefundService.class),
 					mock(PointMemberCancelOrderReturnPointsService.class),
-					mock(OrderInvoiceCancelOnOrderCancelService.class),
+					invoiceCancelService,
 					mock(DadaLocalDeliveryFormalCancelOrderPort.class),
 					mock(ApplicationEventPublisher.class),
 					mock(OrderProcessLogPublishPort.class),
@@ -405,7 +513,7 @@ class AdminCancelReleaseFailureKeepsCancelTransactionTest {
 					mock(JushuitanTradeCancelDispatchPublisher.class),
 					mock(WdtErpTradeCancelDispatchPublisher.class),
 					mock(NormalOrderCancelDispatchPublisher.class),
-					mock(TradeRefundDispatchPublisher.class),
+					tradeRefundDispatchPublisher,
 					mock(ThirdPartyTradeUpdateDispatchPublisher.class),
 					restoreService,
 					statusUpdateService,
@@ -427,7 +535,8 @@ class AdminCancelReleaseFailureKeepsCancelTransactionTest {
 				OrderProfitMapper orderProfitMapper,
 				NormalOrderFullCancelItemStoreRestoreService restoreService,
 				NormalOrderStatusUpdateService statusUpdateService,
-				PlatformSelfSubCancelSupport platformSelfSubCancelSupport) {
+				PlatformSelfSubCancelSupport platformSelfSubCancelSupport,
+				PartialDeliveryFulfillmentReconcileService partialDeliveryFulfillmentReconcileService) {
 			return new AdminOrderPassRefundService(
 					applicationContext,
 					aftersalesRefundService,
@@ -452,7 +561,7 @@ class AdminCancelReleaseFailureKeepsCancelTransactionTest {
 					restoreService,
 					statusUpdateService,
 					platformSelfSubCancelSupport,
-					mock(PartialDeliveryFulfillmentReconcileService.class),
+					partialDeliveryFulfillmentReconcileService,
 					mock(NormalOrderCancelDiscountRestoreService.class));
 		}
 	}
@@ -489,6 +598,7 @@ class AdminCancelReleaseFailureKeepsCancelTransactionTest {
 	static final class RecordingTxManager extends AbstractPlatformTransactionManager {
 		private final ThreadLocal<TxState> current = new ThreadLocal<>();
 		private final ThreadLocal<Integer> suspendDepth = ThreadLocal.withInitial(() -> 0);
+		private final ThreadLocal<Boolean> outerStarted = ThreadLocal.withInitial(() -> false);
 		volatile boolean committed;
 		volatile boolean rolledBack;
 
@@ -497,6 +607,7 @@ class AdminCancelReleaseFailureKeepsCancelTransactionTest {
 			rolledBack = false;
 			current.remove();
 			suspendDepth.remove();
+			outerStarted.remove();
 		}
 
 		@Override
@@ -514,7 +625,10 @@ class AdminCancelReleaseFailureKeepsCancelTransactionTest {
 		@Override
 		protected void doBegin(Object transaction, TransactionDefinition definition) {
 			TxState state = new TxState();
-			state.outer = current.get() == null && suspendDepth.get() == 0;
+			state.outer = !outerStarted.get() && current.get() == null && suspendDepth.get() == 0;
+			if (state.outer) {
+				outerStarted.set(true);
+			}
 			((TxObject) transaction).state = state;
 			current.set(state);
 		}

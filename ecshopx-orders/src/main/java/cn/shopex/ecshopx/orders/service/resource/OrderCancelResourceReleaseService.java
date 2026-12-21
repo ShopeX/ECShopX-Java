@@ -42,10 +42,12 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
- * 取消入口：先增加 {@code cancel_item_num}，再按取消数量释放冻结/已确认资源。
+ * 取消入口：先增加 {@code cancel_item_num} 并提交取消结果，再按取消数量释放冻结/已确认资源。
  * 释放失败时保留取消结果，并按本次取消数量重试释放。
  */
 @Service
@@ -181,15 +183,16 @@ public class OrderCancelResourceReleaseService {
 		if (!previousUnreleasedByItemId.isEmpty()) {
 			releaseLeftoverStock(order, items, previousUnreleasedByItemId);
 		}
-		runReleaseIsolated(
+		NormalOrders releaseOrder = order;
+		runReleaseAfterCancelCommit(
 				() -> {
 					try {
-						releaseLines(order, items, cancelQtyByItemId, fullyCanceledRemaining, true);
+						releaseLines(releaseOrder, items, cancelQtyByItemId, fullyCanceledRemaining, true);
 					} finally {
-						restoreEmployeePurchaseNonStock(order);
+						restoreEmployeePurchaseNonStock(releaseOrder);
 					}
+					markCancelResourcesReleasedIfDone(refreshCommittedOrder(releaseOrder));
 				});
-		markCancelResourcesReleasedIfDone(refreshCommittedOrder(order));
 	}
 
 	/** 仅重试释放：按当前取消数量释放仍未释放的资源，不再增加 {@code cancel_item_num}。 */
@@ -229,7 +232,7 @@ public class OrderCancelResourceReleaseService {
 				}
 				if (!cancelQtyByItemId.isEmpty()) {
 					NormalOrders releaseOrder = order;
-					runReleaseIsolated(
+					runReleaseAfterCancelCommit(
 							() ->
 									releaseLeftoverLines(
 											releaseOrder,
@@ -244,8 +247,11 @@ public class OrderCancelResourceReleaseService {
 		try {
 			NormalOrders committed = refreshCommittedOrder(order);
 			if (shouldRestoreAndMarkCancelResources(committed)) {
-				restoreEmployeePurchaseNonStock(committed);
-				markCancelResourcesReleasedIfDone(committed);
+				runReleaseAfterCancelCommit(
+						() -> {
+							restoreEmployeePurchaseNonStock(committed);
+							markCancelResourcesReleasedIfDone(committed);
+						});
 			}
 		} catch (RuntimeException e) {
 			if (leftoverError == null) {
@@ -322,19 +328,39 @@ public class OrderCancelResourceReleaseService {
 		}
 		NormalOrders releaseOrder = order;
 		boolean releaseAssetsForCall = releaseAssetsNow;
-		runReleaseIsolated(
+		runReleaseAfterCancelCommit(
 				() -> {
 					try {
 						releaseLines(releaseOrder, items, claimedByItemId, releaseAssetsForCall, true);
 					} finally {
 						restoreEmployeePurchaseNonStock(releaseOrder);
 					}
+					NormalOrders committed = refreshCommittedOrder(releaseOrder);
+					if (shouldRestoreAndMarkCancelResources(committed)) {
+						markCancelResourcesReleasedIfDone(committed);
+					}
 				});
-		NormalOrders committed = refreshCommittedOrder(order);
-		if (shouldRestoreAndMarkCancelResources(committed)) {
-			markCancelResourcesReleasedIfDone(committed);
-		}
 		return true;
+	}
+
+	private void runReleaseAfterCancelCommit(Runnable action) {
+		if (TransactionSynchronizationManager.isSynchronizationActive()) {
+			TransactionSynchronizationManager.registerSynchronization(
+					new TransactionSynchronization() {
+						@Override
+						public void afterCommit() {
+							try {
+								runReleaseIsolated(action);
+							} catch (RuntimeException e) {
+								log.error(
+										"[cancelResourceRelease] release failed after cancel commit, leftover will retry",
+										e);
+							}
+						}
+					});
+			return;
+		}
+		runReleaseIsolated(action);
 	}
 
 	private void runReleaseIsolated(Runnable action) {
