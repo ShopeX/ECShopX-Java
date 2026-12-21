@@ -128,13 +128,7 @@ public class OpenapiThirdApiV2ItemStoreUpdateService {
 		if (delta == 0) {
 			return;
 		}
-		int affected = itemsRepository.adjustItemStoreByCompanyAndItemBn(companyId, itemBn, delta);
-		if (affected == 0) {
-			return;
-		}
-		Items updated = itemsRepository.findByItemBnAndCompany(itemBn, companyId);
-		int adjustedStore = updated != null && updated.getStore() != null ? updated.getStore() : 0;
-		itemStoreService.adjustBookStock(companyId, itemId, adjustedStore, 0L);
+		itemStoreService.adjustBookStock(companyId, itemId, newStore, 0L);
 	}
 
 	private static Integer parseNonNegativeIntStrict(Object raw) {
