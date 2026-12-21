@@ -21,7 +21,6 @@ import cn.shopex.ecshopx.goods.mapper.ItemsMapper;
 import cn.shopex.ecshopx.goods.service.items.ItemStoreService;
 import cn.shopex.ecshopx.orders.mapper.JushuitanOrderFrozenQuantityMapper;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -75,7 +74,6 @@ public class JushuitanInventoryPersistService {
 				bnToItemId.put(bn.trim(), iid);
 			}
 		}
-		long nowEpochSeconds = System.currentTimeMillis() / 1000L;
 		for (Map<String, Object> val : inventorys) {
 			Object skuObj = val.get("sku_id");
 			if (skuObj == null || !StringUtils.hasText(skuObj.toString())) {
@@ -86,22 +84,15 @@ public class JushuitanInventoryPersistService {
 			if (itemId == null || itemId <= 0) {
 				continue;
 			}
-			Long freezL = jushuitanOrderFrozenQuantityMapper.sumFrozenNumForNotPayOrdersAfterCancelDeadline(
-					companyId, itemId, nowEpochSeconds);
-			double freez = freezL == null ? 0.0 : freezL.doubleValue();
 			double qty = num(val.get("qty"));
 			double virtualQty = num(val.get("virtual_qty"));
 			double purchaseQty = num(val.get("purchase_qty"));
 			double returnQty = num(val.get("return_qty"));
 			double inQty = num(val.get("in_qty"));
 			double orderLock = num(val.get("order_lock"));
-			double storeD = qty + virtualQty + purchaseQty + returnQty + inQty - orderLock - freez;
+			double storeD = qty + virtualQty + purchaseQty + returnQty + inQty - orderLock;
 			int storeInt = (int) Math.max(0L, Math.round(storeD));
-			itemsMapper.update(null, new LambdaUpdateWrapper<Items>()
-					.eq(Items::getCompanyId, companyId)
-					.eq(Items::getItemId, itemId)
-					.set(Items::getStore, storeInt));
-			itemStoreService.overwriteItemStore(itemId, storeInt, 0L);
+			itemStoreService.adjustBookStock(companyId, itemId, storeInt, 0L);
 		}
 	}
 

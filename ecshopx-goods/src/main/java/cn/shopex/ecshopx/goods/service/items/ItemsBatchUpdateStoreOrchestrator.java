@@ -52,32 +52,32 @@ public class ItemsBatchUpdateStoreOrchestrator {
 		for (ItemStoreBatchRow row : rows) {
 			if (supplier) {
 				// store 为豁免字段：只改库存，不进审、不打脏；刷 ES 重算 has_stock（全店 fanout）
-				supplierItemsRepository.updateStoreByCompanyAndProductKey(
-						companyId, row.itemId(), row.treatItemIdAsDefaultItemId(), row.store());
 				List<SupplierItems> supplierRows =
 						supplierItemsRepository.listByCompanyAndProductKey(
 								companyId, row.itemId(), row.treatItemIdAsDefaultItemId());
 				List<Long> supplierItemIds = new ArrayList<>();
 				for (SupplierItems si : supplierRows) {
 					if (si.getItemId() != null) {
-						supplierItemStoreService.saveSupplierItemStore(si.getItemId(), row.store());
+						supplierItemStoreService.adjustBookStock(companyId, si.getItemId(), row.store());
 						supplierItemIds.add(si.getItemId());
 					}
 				}
+				supplierItemsRepository.updateStoreByCompanyAndProductKey(
+						companyId, row.itemId(), row.treatItemIdAsDefaultItemId(), row.store());
 				supplierStoreSearchIndexFanout.scheduleForSupplierItemIds(companyId, supplierItemIds);
 			} else {
 				if (row.treatItemIdAsDefaultItemId()) {
-					itemsRepository.updateStoreByCompanyAndDefaultItemId(companyId, row.itemId(), row.store());
 					List<Items> siblings = itemsRepository.listByDefaultItemIdAndCompany(row.itemId(), companyId);
 					for (Items it : siblings) {
-						itemStoreService.overwriteItemStore(it.getItemId(), row.store(), 0L);
+						itemStoreService.adjustBookStock(companyId, it.getItemId(), row.store(), 0L);
 					}
+					itemsRepository.updateStoreByCompanyAndDefaultItemId(companyId, row.itemId(), row.store());
 				} else {
-					int updated =
-							itemsRepository.updateStoreByItemIds(
-									companyId, List.of(row.itemId()), row.store());
-					if (updated > 0) {
-						itemStoreService.overwriteItemStore(row.itemId(), row.store(), 0L);
+					Items existing = itemsRepository.getByItemIdAndCompany(row.itemId(), companyId);
+					if (existing != null) {
+						itemStoreService.adjustBookStock(companyId, row.itemId(), row.store(), 0L);
+						itemsRepository.updateStoreByItemIds(
+								companyId, List.of(row.itemId()), row.store());
 					}
 				}
 			}

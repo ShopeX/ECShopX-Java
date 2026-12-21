@@ -189,6 +189,7 @@ public class OperatorCartDataListFacadeImpl implements OperatorCartDataListFacad
 		row.put("price", unitFen);
 		row.put("sale_price", unitFen);
 		row.put("store", (long) dto.getStore());
+		row.put("store_frozen", (long) dto.getStoreFrozen());
 		row.put("item_name", dto.getItemName() != null ? dto.getItemName() : "");
 		row.put("item_category", dto.getItemCategory());
 		row.put("brand_id", dto.getBrandId());
@@ -221,6 +222,7 @@ public class OperatorCartDataListFacadeImpl implements OperatorCartDataListFacad
 		row.put("price", unitFen);
 		row.put("sale_price", unitFen);
 		row.put("store", (long) dto.getStore());
+		row.put("store_frozen", (long) dto.getStoreFrozen());
 
 		if (dto.isSaleDisabled()) {
 			row.put("approve_status", "instock");

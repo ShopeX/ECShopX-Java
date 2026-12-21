@@ -140,7 +140,7 @@ class OnlineRuleInventoryServiceTest {
 		item.setSupplierItemId(723);
 		item.setStore(99);
 		when(itemsMapper.selectOne(any())).thenReturn(item);
-		when(supplierItemStoreService.getStoreFromDb(COMPANY, 723L)).thenReturn(7);
+		when(supplierItemStoreService.getAvailableFromDb(COMPANY, 723L)).thenReturn(7);
 		when(supplierItemStoreService.minusSupplierItemStore(723L, 2, COMPANY)).thenReturn(true);
 		EffectiveSource source = new EffectiveSource(false, true, true, EffectiveSource.SOURCE_GLOBAL);
 		when(inventoryRuleOverrideService.getEffectiveSource(COMPANY, DISTRIBUTOR, ITEM)).thenReturn(source);
@@ -501,6 +501,7 @@ class OnlineRuleInventoryServiceTest {
 		item.setStore(99);
 		when(itemsMapper.selectOne(any())).thenReturn(item);
 		when(supplierItemStoreService.getStoreFromDb(COMPANY, 723L)).thenReturn(warehouse);
+		when(supplierItemStoreService.getAvailableFromDb(COMPANY, 723L)).thenReturn(warehouse);
 	}
 
 	@Test

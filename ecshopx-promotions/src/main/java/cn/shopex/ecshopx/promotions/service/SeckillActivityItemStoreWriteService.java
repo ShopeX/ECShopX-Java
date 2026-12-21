@@ -16,6 +16,10 @@
 
 package cn.shopex.ecshopx.promotions.service;
 
+import cn.shopex.ecshopx.common.exception.ResourceException;
+import cn.shopex.ecshopx.promotions.domain.SeckillRelGoods;
+import cn.shopex.ecshopx.promotions.mapper.SeckillRelGoodsMapper;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import java.time.Instant;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -28,12 +32,30 @@ public class SeckillActivityItemStoreWriteService {
 	private static final Logger log = LoggerFactory.getLogger(SeckillActivityItemStoreWriteService.class);
 
 	private final StringRedisTemplate stringRedisTemplate;
+	private final SeckillRelGoodsMapper seckillRelGoodsMapper;
 
-	public SeckillActivityItemStoreWriteService(StringRedisTemplate stringRedisTemplate) {
+	public SeckillActivityItemStoreWriteService(
+			StringRedisTemplate stringRedisTemplate, SeckillRelGoodsMapper seckillRelGoodsMapper) {
 		this.stringRedisTemplate = stringRedisTemplate;
+		this.seckillRelGoodsMapper = seckillRelGoodsMapper;
 	}
 
 	public void hsetStore(long companyId, long seckillId, long itemId, int store) {
+		int frozen = 0;
+		SeckillRelGoods rel =
+				seckillRelGoodsMapper.selectOne(
+						new LambdaQueryWrapper<SeckillRelGoods>()
+								.eq(SeckillRelGoods::getCompanyId, companyId)
+								.eq(SeckillRelGoods::getSeckillId, seckillId)
+								.eq(SeckillRelGoods::getItemId, itemId)
+								.last("LIMIT 1"));
+		if (rel != null && rel.getActivityStoreFrozen() != null) {
+			frozen = rel.getActivityStoreFrozen();
+		}
+		if (store < frozen) {
+			throw new ResourceException("账面库存不能小于冻结数量");
+		}
+		int available = Math.max(0, store - frozen);
 		String key = "seckillActivityItemStore:" + companyId + ":" + seckillId;
 		String field = "store_" + itemId;
 		log.debug(
@@ -41,8 +63,8 @@ public class SeckillActivityItemStoreWriteService {
 				companyId,
 				seckillId,
 				itemId,
-				store);
-		stringRedisTemplate.opsForHash().put(key, field, String.valueOf(store));
+				available);
+		stringRedisTemplate.opsForHash().put(key, field, String.valueOf(available));
 	}
 
 	public void expireAtEndPlusOneDay(long companyId, long seckillId, int activityEndTimeEpochSeconds) {

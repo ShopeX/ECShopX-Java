@@ -85,6 +85,7 @@ public class OperatorCartSkuLoadFacadeImpl implements OperatorCartSkuLoadFacade 
 			dto.setItemName(it.getItemName());
 			dto.setUnitPriceFen(it.getPrice() != null ? it.getPrice() : 0);
 			int rawStore = it.getStore() != null ? it.getStore() : 0;
+			dto.setStoreFrozen(it.getStoreFrozen() == null ? 0 : it.getStoreFrozen());
 			// 店务 cartdatalist 先 load 再 replace：有门店时展示口径与加购一致，不合并 logistics
 			if (distributorId > 0L) {
 				dto.setStore(Math.max(0, rawStore));
@@ -146,6 +147,10 @@ public class OperatorCartSkuLoadFacadeImpl implements OperatorCartSkuLoadFacade 
 						? Math.max(0, itemLogisticsStoreEnricher.resolveLogisticsStore(companyId, it))
 						: it.getStore() != null ? Math.max(0, it.getStore()) : 0;
 				r.setWarehouseStore(wh);
+				boolean supplierSku = DistributorSupplierPlatformCommercialPolicy.isSupplierPlatformSku(it);
+				r.setWarehouseStoreFrozen(supplierSku
+						? Math.max(0, itemLogisticsStoreEnricher.resolveLogisticsFrozen(companyId, it))
+						: (it.getStoreFrozen() == null ? 0 : it.getStoreFrozen()));
 				r.setLogisticsStore(Math.max(0, itemLogisticsStoreEnricher.resolveLogisticsStore(companyId, it)));
 			}
 			DistributorItems di = bySku.get(r.getItemId());
@@ -162,6 +167,7 @@ public class OperatorCartSkuLoadFacadeImpl implements OperatorCartSkuLoadFacade 
 			}
 			int shopStore = di.getStore() != null ? Math.max(0, di.getStore().intValue()) : 0;
 			r.setDistributorStore(shopStore);
+			r.setStoreFrozen(di.getStoreFrozen() == null ? 0 : di.getStoreFrozen().intValue());
 			if (Boolean.FALSE.equals(di.getIsCanSale())) {
 				r.setStore(0);
 				continue;
@@ -337,6 +343,7 @@ public class OperatorCartSkuLoadFacadeImpl implements OperatorCartSkuLoadFacade 
 		dto.setItemName(it.getItemName());
 		dto.setUnitPriceFen(it.getPrice() != null ? it.getPrice() : 0);
 		int localStore = it.getStore() != null ? it.getStore() : 0;
+		dto.setStoreFrozen(it.getStoreFrozen() == null ? 0 : it.getStoreFrozen());
 		String st = it.getSpecialType();
 		dto.setSpecialType(st != null && !st.isBlank() ? st : "normal");
 		dto.setSaleDisabled(false);
@@ -354,9 +361,13 @@ public class OperatorCartSkuLoadFacadeImpl implements OperatorCartSkuLoadFacade 
 
 		if (productModel != null && "standard".equalsIgnoreCase(productModel)) {
 			dto.setIsTotalStore(null);
-			dto.setWarehouseStore(DistributorSupplierPlatformCommercialPolicy.isSupplierPlatformSku(it)
+			boolean supplierSku = DistributorSupplierPlatformCommercialPolicy.isSupplierPlatformSku(it);
+			dto.setWarehouseStore(supplierSku
 					? Math.max(0, itemLogisticsStoreEnricher.resolveLogisticsStore(companyId, it))
 					: Math.max(0, localStore));
+			dto.setWarehouseStoreFrozen(supplierSku
+					? Math.max(0, itemLogisticsStoreEnricher.resolveLogisticsFrozen(companyId, it))
+					: (it.getStoreFrozen() == null ? 0 : it.getStoreFrozen()));
 			LambdaQueryWrapper<DistributorItems> dw = new LambdaQueryWrapper<>();
 			dw.eq(DistributorItems::getCompanyId, companyId).eq(DistributorItems::getDistributorId, distributorId)
 					.eq(DistributorItems::getItemId, itemId);
@@ -368,6 +379,7 @@ public class OperatorCartSkuLoadFacadeImpl implements OperatorCartSkuLoadFacade 
 				}
 				int shopStore = di.getStore() != null ? Math.max(0, di.getStore().intValue()) : 0;
 				dto.setDistributorStore(shopStore);
+				dto.setStoreFrozen(di.getStoreFrozen() == null ? 0 : di.getStoreFrozen().intValue());
 				if (Boolean.FALSE.equals(di.getIsCanSale())) {
 					dto.setStore(0);
 					return dto;
@@ -402,6 +414,7 @@ public class OperatorCartSkuLoadFacadeImpl implements OperatorCartSkuLoadFacade 
 					}
 				}
 				dto.setDistributorStore(localStore);
+				dto.setStoreFrozen(di.getStoreFrozen() == null ? 0 : di.getStoreFrozen().intValue());
 			}
 			if (Boolean.FALSE.equals(di.getIsCanSale())) {
 				dto.setStore(0);

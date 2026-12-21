@@ -53,6 +53,9 @@ class WxappStandardDistributorSkuListReplaceServiceTest {
 		list.add(row);
 
 		// ECX-11188/F-235：规则感知合并可售（未命中覆盖规则 → 全局，池库存 3）
+		when(onlineRuleInventoryService.mergedBookBatch(
+				eq(38L), eq(3370L), org.mockito.ArgumentMatchers.anyList()))
+				.thenReturn(java.util.Map.of(8254L, 3));
 		when(onlineRuleInventoryService.mergedSellableBatch(
 				eq(38L), eq(3370L), org.mockito.ArgumentMatchers.anyList()))
 				.thenReturn(java.util.Map.of(8254L, 3));
@@ -83,6 +86,8 @@ class WxappStandardDistributorSkuListReplaceServiceTest {
 			row.put("price", 350);
 			return null;
 		}).when(salespersonCartDistributorSkuReplaceService).apply(38L, 129L, list);
+		when(onlineRuleInventoryService.mergedBookBatch(38L, 129L, List.of(10711L)))
+				.thenReturn(Map.of(10711L, 8));
 		when(onlineRuleInventoryService.mergedSellableBatch(38L, 129L, List.of(10711L)))
 				.thenReturn(Map.of(10711L, 8));
 

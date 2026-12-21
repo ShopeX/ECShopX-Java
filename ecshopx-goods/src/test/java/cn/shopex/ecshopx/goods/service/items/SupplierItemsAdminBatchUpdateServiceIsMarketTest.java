@@ -169,7 +169,7 @@ class SupplierItemsAdminBatchUpdateServiceIsMarketTest {
 		service.batchUpdateItems(38L, filter, patch);
 
 		verify(supplierItemsRepository, never()).updateIsSyncPlatformByGoodsId(anyLong(), anyLong(), anyInt());
-		verify(supplierItemStoreService).saveSupplierItemStore(9001L, 10);
+		verify(supplierItemStoreService).adjustBookStock(38L, 9001L, 10);
 		verify(supplierStoreSearchIndexFanout).scheduleForSupplierItemIds(38L, List.of(9001L));
 	}
 

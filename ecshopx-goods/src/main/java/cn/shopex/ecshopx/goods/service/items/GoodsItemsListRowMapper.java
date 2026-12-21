@@ -139,6 +139,7 @@ public final class GoodsItemsListRowMapper {
 		m.put("item_name", it.getItemName());
 		putNum(m, "price", it.getPrice());
 		putNum(m, "store", it.getStore());
+		putNum(m, "store_frozen", it.getStoreFrozen());
 		m.put("nospec", parseNospecBoolean(it.getNospec()));
 		m.put("item_category", it.getItemCategory());
 		m.put("item_main_cat_id", parseMainCatId(it.getItemCategory()));

@@ -440,13 +440,20 @@ public class EmployeePurchaseCartAddService {
 			if (st instanceof Number) {
 				store = ((Number) st).intValue();
 			}
-			if (store < reqNum) {
+			int frozen = 0;
+			Object fz = itemInfo.get("store_frozen");
+			if (fz instanceof Number) {
+				frozen = ((Number) fz).intValue();
+			}
+			if (Math.max(0, store - frozen) < reqNum) {
 				throw new ResourceException("活动库存不足");
 			}
 		} else {
 			int actStore =
 					activityItem.getActivityStore() == null ? 0 : activityItem.getActivityStore();
-			if (actStore < reqNum) {
+			int actFrozen =
+					activityItem.getActivityStoreFrozen() == null ? 0 : activityItem.getActivityStoreFrozen();
+			if (Math.max(0, actStore - actFrozen) < reqNum) {
 				throw new ResourceException("活动库存不足");
 			}
 		}

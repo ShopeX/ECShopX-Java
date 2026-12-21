@@ -311,14 +311,14 @@ public class WxappH5PackageCartSupport {
 		if (base == null) {
 			throw new ResourceException("商品不存在");
 		}
-		int store = base.getStore() != null ? base.getStore() : 0;
+		int store = availableOf(base.getStore(), base.getStoreFrozen());
 		if (shopId > 0L && "distributor".equals(shopType)) {
 			var row = distributorItemSkuInfoForStoreService.findRow(companyId, itemId, shopId);
 			if (row != null && (row.getIsTotalStore() == null || !Boolean.TRUE.equals(row.getIsTotalStore()))) {
-				store = row.getStore() == null ? 0 : row.getStore().intValue();
+				store = availableOf(row.getStore(), row.getStoreFrozen());
 			}
 		}
-		store = itemLogisticsStoreEnricher.combineEffectiveStore(companyId, shopId, store, base);
+		store = itemLogisticsStoreEnricher.combineEffectiveAvailable(companyId, shopId, store, base);
 		if (store < num) {
 			throw new ResourceException("库存不足");
 		}
@@ -539,5 +539,11 @@ public class WxappH5PackageCartSupport {
 		} catch (NumberFormatException e) {
 			return 0;
 		}
+	}
+
+	private static int availableOf(Number book, Number frozen) {
+		int b = book == null ? 0 : book.intValue();
+		int f = frozen == null ? 0 : frozen.intValue();
+		return Math.max(0, b - f);
 	}
 }

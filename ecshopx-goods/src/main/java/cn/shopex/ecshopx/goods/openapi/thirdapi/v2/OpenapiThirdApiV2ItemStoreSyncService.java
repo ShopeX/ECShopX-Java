@@ -127,8 +127,7 @@ public class OpenapiThirdApiV2ItemStoreSyncService {
 		if (currentStore != null && currentStore == store) {
 			return;
 		}
-		itemsRepository.updateSingleItemStoreIfExists(itemId, store);
-		itemStoreService.saveItemStore(itemId, store, 0L);
+		itemStoreService.adjustBookStock(companyId, itemId, store, 0L);
 	}
 
 	@Transactional(rollbackFor = Exception.class)
@@ -169,7 +168,7 @@ public class OpenapiThirdApiV2ItemStoreSyncService {
 		if (existingOpt.isPresent()) {
 			distributorItemsRepository.updateColumnsByDistributorCompanyItem(
 					distributorId, companyId, itemId, null, null, (long) store, null);
-			itemStoreService.saveItemStore(itemId, store, distributorId);
+			itemStoreService.adjustBookStock(companyId, itemId, store, distributorId);
 			return;
 		}
 
@@ -188,7 +187,7 @@ public class OpenapiThirdApiV2ItemStoreSyncService {
 		created.setStore((long) store);
 		created.setPrice(intToLong(itemInfo.getPrice()));
 		distributorItemsRepository.insert(created);
-		itemStoreService.saveItemStore(itemId, store, distributorId);
+		itemStoreService.adjustBookStock(companyId, itemId, store, distributorId);
 	}
 
 	private static Integer parseNonNegativeIntStrict(Object raw) {

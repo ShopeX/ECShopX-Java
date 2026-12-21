@@ -174,19 +174,14 @@ public class WdtErpSyncService {
 			return;
 		}
 		long itemId = item.getItemId();
-		long freeZ = 0L;
-		Long hold = normalOrdersItemsMapper.sumUnpaidHoldingNumForItem(companyId, itemId, System.currentTimeMillis() / 1000L);
-		if (hold != null) {
-			freeZ = hold;
-		}
-		int quantity = toBoundedStockQuantity(synStockNumber(stockInfo) - freeZ);
+		int quantity = toBoundedStockQuantity(synStockNumber(stockInfo));
 		long stockShop = toLongAny(stockInfo.get("shop_id"));
 		boolean shopMatches = settingShopId == stockShop;
 		boolean isStandard = "standard".equals(productModel);
 		boolean useMainItemStore = shopMatches || !isStandard;
 		boolean result;
 		if (useMainItemStore) {
-			result = runMainStoreBranch(itemId, quantity);
+			result = runMainStoreBranch(companyId, itemId, quantity);
 		} else {
 			Distributor d =
 					distributorMapper.selectOne(
@@ -207,29 +202,22 @@ public class WdtErpSyncService {
 		}
 	}
 
-	private boolean runMainStoreBranch(long itemId, int quantity) {
-		boolean saveOk = itemStoreService.saveItemStoreForWdtSync(itemId, quantity, 0L);
-		if (!saveOk) {
+	private boolean runMainStoreBranch(long companyId, long itemId, int quantity) {
+		try {
+			itemStoreService.adjustBookStock(companyId, itemId, quantity, 0L);
+			return true;
+		} catch (ResourceException ex) {
 			return false;
 		}
-		itemsRepository.updateSingleItemStoreIfExists(itemId, quantity);
-		return true;
 	}
 
 	private boolean runDistributorStoreBranch(long companyId, long distributorId, long itemId, int quantity) {
-		boolean saveOk = itemStoreService.saveItemStoreForWdtSync(itemId, quantity, distributorId);
-		if (!saveOk) {
+		try {
+			itemStoreService.adjustBookStock(companyId, itemId, quantity, distributorId);
+			return true;
+		} catch (ResourceException ex) {
 			return false;
 		}
-		int n =
-				distributorItemsMapper.update(
-						null,
-						new UpdateWrapper<DistributorItems>()
-								.eq("company_id", companyId)
-								.eq("distributor_id", distributorId)
-								.eq("item_id", itemId)
-								.set("store", (long) quantity));
-		return n > 0;
 	}
 
 	private static long synStockNumber(Map<String, Object> stockInfo) {

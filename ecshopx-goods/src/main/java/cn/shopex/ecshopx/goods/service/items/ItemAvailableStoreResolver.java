@@ -60,13 +60,13 @@ public class ItemAvailableStoreResolver {
 			}
 			if (itemId > 0L) {
 				if ("ziti".equalsIgnoreCase(receiptType) || "merchant".equalsIgnoreCase(receiptType)) {
-					return onlineRuleInventoryService.storePoolSellable(companyId, distributorId, itemId);
+					return Math.max(0, onlineRuleInventoryService.storePoolSellable(companyId, distributorId, itemId));
 				}
-				return onlineRuleInventoryService.mergedSellable(
+				return Math.max(0, onlineRuleInventoryService.mergedSellable(
 						onlineRuleInventoryService.effectiveSource(companyId, distributorId, itemId),
-						companyId, distributorId, itemId);
+						companyId, distributorId, itemId));
 			}
-			return Math.max(0, intVal(ctx.get("store"), 0));
+			return availableOf(ctx, "store", "store_frozen");
 		}
 		if (isLogistics(receiptType)) {
 			long supplierId = longVal(ctx.get("supplier_id"), 0L);
@@ -75,12 +75,12 @@ public class ItemAvailableStoreResolver {
 				if (supplierItemId > 0L) {
 					return Math.max(0, supplierItemStoreService.resolveSupplierItemStore(companyId, supplierItemId));
 				}
-				return Math.max(0, intVal(ctx.get("logistics_store"), 0));
+				return availableOf(ctx, "logistics_store", frozenKeyForLogistics(ctx));
 			}
-			return Math.max(0, intVal(ctx.get("store"), 0));
+			return availableOf(ctx, "store", "store_frozen");
 		}
 		if (!resolveTotalStore(ctx)) {
-			return Math.max(0, intVal(ctx.get("store"), 0));
+			return availableOf(ctx, "store", "store_frozen");
 		}
 		int store = intVal(ctx.get("store"), 0);
 		int logistics = intVal(ctx.get("logistics_store"), 0);
@@ -88,7 +88,21 @@ public class ItemAvailableStoreResolver {
 		if (local < 0) {
 			local = store;
 		}
-		return Math.max(0, local);
+		return Math.max(0, local - intVal(ctx.get("store_frozen"), 0));
+	}
+
+	private static int availableOf(Map<String, Object> ctx, String bookKey, String frozenKey) {
+		return Math.max(0, intVal(ctx.get(bookKey), 0) - intVal(ctx.get(frozenKey), 0));
+	}
+
+	private static String frozenKeyForLogistics(Map<String, Object> ctx) {
+		if (ctx.containsKey("logistics_store_frozen")) {
+			return "logistics_store_frozen";
+		}
+		if (ctx.containsKey("supplier_store_frozen")) {
+			return "supplier_store_frozen";
+		}
+		return "store_frozen";
 	}
 
 	/**

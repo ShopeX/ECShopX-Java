@@ -116,7 +116,7 @@ class SupplierItemsAddServiceSyncPlatformIfNeededTest {
 		org.junit.jupiter.api.Assertions.assertEquals("", patch.auditReason());
 		org.junit.jupiter.api.Assertions.assertNull(patch.auditDate());
 		verify(itemsRepository, never()).updateByItemId(anyLong(), anyLong(), any());
-		verify(itemStoreService, times(2)).overwriteItemStore(anyLong(), eq(42), eq(0L));
+		verify(itemStoreService, times(2)).adjustBookStock(eq(7001L), anyLong(), eq(42), eq(0L));
 		verify(goodsSearchIndexDirtyFanout).scheduleUpsertForDefaultItem(7001L, 6001L);
 		verify(goodsSearchIndexDirtyFanout).scheduleUpsertForDefaultItem(7001L, 5001L);
 	}

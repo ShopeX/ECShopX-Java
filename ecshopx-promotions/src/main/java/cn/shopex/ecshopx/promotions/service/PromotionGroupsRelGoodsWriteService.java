@@ -252,7 +252,7 @@ public class PromotionGroupsRelGoodsWriteService {
 
 			companysRedisTemplate
 					.opsForValue()
-					.set(redisStoreKey(actId, item.itemId()), String.valueOf(item.activityStore()));
+					.set(redisStoreKey(actId, item.itemId()), String.valueOf(Math.max(0L, item.activityStore())));
 		}
 
 		for (long removedItemId : removedItemIds) {
@@ -299,6 +299,11 @@ public class PromotionGroupsRelGoodsWriteService {
 			if (item == null) {
 				continue;
 			}
+			long frozen = row.getActivityStoreFrozen() == null ? 0L : row.getActivityStoreFrozen();
+			if (item.activityStore() < frozen) {
+				throw new ResourceException(
+						messageSource.getMessage("promotions.groups.store_invalid", null, locale));
+			}
 			promotionGroupsRelGoodsMapper.update(
 					null,
 					new LambdaUpdateWrapper<PromotionGroupsRelGoods>()
@@ -309,7 +314,9 @@ public class PromotionGroupsRelGoodsWriteService {
 
 			companysRedisTemplate
 					.opsForValue()
-					.set(redisStoreKey(actId, itemId), String.valueOf(item.activityStore()));
+					.set(
+							redisStoreKey(actId, itemId),
+							String.valueOf(Math.max(0L, item.activityStore() - frozen)));
 		}
 
 		companysRedisTemplate.delete(legacyRedisStoreKey(actId));

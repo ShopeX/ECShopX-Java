@@ -292,7 +292,7 @@ public class SupplierItemsAddService {
 		if (!specRows.isEmpty()) {
 			supplierItemsAttrPersistenceService.saveItemSpecAttr(ctx.getCompanyId(), itemId, specRows, specImages);
 		}
-		supplierItemStoreService.saveSupplierItemStore(itemId, toInt(work.get("store")));
+		supplierItemStoreService.adjustBookStock(ctx.getCompanyId(), itemId, toInt(work.get("store")));
 		return itemId;
 	}
 
@@ -319,7 +319,7 @@ public class SupplierItemsAddService {
 			if (itemId == null) {
 				continue;
 			}
-			itemStoreService.overwriteItemStore(itemId, store, 0L);
+			itemStoreService.adjustBookStock(companyId, itemId, store, 0L);
 		}
 		scheduleSearchIndexUpsertForLinkedPlatformItems(companyId, linked);
 	}

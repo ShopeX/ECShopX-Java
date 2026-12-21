@@ -128,7 +128,22 @@ public class SupplierItemStoreService {
 				// fall through to DB
 			}
 		}
-		return getStoreFromDb(companyId, supplierItemId);
+		return getAvailableFromDb(companyId, supplierItemId);
+	}
+
+	public int getFrozenFromDb(long companyId, long supplierItemId) {
+		if (companyId <= 0L || supplierItemId <= 0L) {
+			return 0;
+		}
+		SupplierItems row = supplierItemsRepository.getByItemIdAndCompany(supplierItemId, companyId);
+		if (row == null || row.getStoreFrozen() == null) {
+			return 0;
+		}
+		return row.getStoreFrozen();
+	}
+
+	public int getAvailableFromDb(long companyId, long supplierItemId) {
+		return Math.max(0, getStoreFromDb(companyId, supplierItemId) - getFrozenFromDb(companyId, supplierItemId));
 	}
 
 	private static String redisKey(long supplierItemId) {

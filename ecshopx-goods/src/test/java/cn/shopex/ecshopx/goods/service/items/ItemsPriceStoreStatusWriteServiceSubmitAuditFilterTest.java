@@ -53,6 +53,9 @@ class ItemsPriceStoreStatusWriteServiceSubmitAuditFilterTest {
 	@Mock
 	private GoodsSearchIndexDirtyFanout goodsSearchIndexDirtyFanout;
 
+	@Mock
+	private ItemStoreService itemStoreService;
+
 	@InjectMocks
 	private ItemsPriceStoreStatusWriteService service;
 

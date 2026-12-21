@@ -73,6 +73,7 @@ public class ActivityCreateService {
 	private final EnterpriseConfigService enterpriseConfigService;
 	private final EmployeePurchaseActivityItemsCategoryRedisService
 			employeePurchaseActivityItemsCategoryRedisService;
+	private final EmployeePurchaseActivityItemStoreRedisService employeePurchaseActivityItemStoreRedisService;
 
 	public ActivityCreateService(
 			ActivitiesMapper activitiesMapper,
@@ -90,7 +91,8 @@ public class ActivityCreateService {
 			ActivityPassphraseAdminService activityPassphraseAdminService,
 			EnterpriseConfigService enterpriseConfigService,
 			EmployeePurchaseActivityItemsCategoryRedisService
-					employeePurchaseActivityItemsCategoryRedisService) {
+					employeePurchaseActivityItemsCategoryRedisService,
+			EmployeePurchaseActivityItemStoreRedisService employeePurchaseActivityItemStoreRedisService) {
 		this.activitiesMapper = activitiesMapper;
 		this.activityEnterprisesMapper = activityEnterprisesMapper;
 		this.objectMapper = objectMapper;
@@ -107,6 +109,7 @@ public class ActivityCreateService {
 		this.enterpriseConfigService = enterpriseConfigService;
 		this.employeePurchaseActivityItemsCategoryRedisService =
 				employeePurchaseActivityItemsCategoryRedisService;
+		this.employeePurchaseActivityItemStoreRedisService = employeePurchaseActivityItemStoreRedisService;
 	}
 
 	@Transactional(rollbackFor = Exception.class)
@@ -716,8 +719,10 @@ public class ActivityCreateService {
 			w.set(ActivityItems::getActivityPrice, parseIntForActivityItemPatch(merged.get("activity_price"), "活动价格"));
 			anyPatch = true;
 		}
+		Integer activityStorePatch = null;
 		if (branchKeyTruthy(merged, "activity_store")) {
-			w.set(ActivityItems::getActivityStore, parseIntForActivityItemPatch(merged.get("activity_store"), "活动库存"));
+			activityStorePatch = parseIntForActivityItemPatch(merged.get("activity_store"), "活动库存");
+			w.set(ActivityItems::getActivityStore, activityStorePatch);
 			anyPatch = true;
 		}
 		if (branchKeyTruthy(merged, "limit_fee")) {
@@ -740,7 +745,15 @@ public class ActivityCreateService {
 			throw new BadRequestException("更新内容不能为空");
 		}
 
+		if (activityStorePatch != null) {
+			assertActivityStoreNotBelowFrozen(companyId, activityId, itemIds, allSpec, activityStorePatch);
+		}
+
 		activityItemsMapper.update(null, w);
+
+		if (activityStorePatch != null) {
+			syncActivityStoreRedis(companyId, activityId, itemIds, allSpec);
+		}
 
 		if (shelfStatusPatch != null) {
 			employeePurchaseActivityItemsCategoryRedisService.store(companyId, activityId, jwtDistributorId);
@@ -749,6 +762,51 @@ public class ActivityCreateService {
 		LinkedHashMap<String, Object> out = new LinkedHashMap<>();
 		out.put("status", true);
 		return out;
+	}
+
+	private void assertActivityStoreNotBelowFrozen(
+			long companyId, long activityId, List<Long> itemIds, boolean allSpec, int bookStore) {
+		for (ActivityItems row : listActivityItemsForStorePatch(companyId, activityId, itemIds, allSpec)) {
+			int frozen = row.getActivityStoreFrozen() == null ? 0 : row.getActivityStoreFrozen();
+			if (bookStore < frozen) {
+				throw new ResourceException("账面库存不能小于冻结数量");
+			}
+		}
+	}
+
+	private void syncActivityStoreRedis(long companyId, long activityId, List<Long> itemIds, boolean allSpec) {
+		for (ActivityItems row : listActivityItemsForStorePatch(companyId, activityId, itemIds, allSpec)) {
+			if (row.getItemId() == null) {
+				continue;
+			}
+			int book = row.getActivityStore() == null ? 0 : row.getActivityStore();
+			int frozen = row.getActivityStoreFrozen() == null ? 0 : row.getActivityStoreFrozen();
+			employeePurchaseActivityItemStoreRedisService.syncAvailable(
+					companyId, activityId, row.getItemId(), book, frozen);
+		}
+	}
+
+	private List<ActivityItems> listActivityItemsForStorePatch(
+			long companyId, long activityId, List<Long> itemIds, boolean allSpec) {
+		var q = Wrappers.<ActivityItems>lambdaQuery()
+				.eq(ActivityItems::getCompanyId, companyId)
+				.eq(ActivityItems::getActivityId, activityId);
+		if (allSpec) {
+			ActivityItems exist = activityItemsMapper.selectOne(
+					Wrappers.<ActivityItems>lambdaQuery()
+							.eq(ActivityItems::getCompanyId, companyId)
+							.eq(ActivityItems::getActivityId, activityId)
+							.in(ActivityItems::getItemId, itemIds)
+							.last("LIMIT 1"));
+			if (exist == null || exist.getGoodsId() == null) {
+				return List.of();
+			}
+			q.eq(ActivityItems::getGoodsId, exist.getGoodsId());
+		} else {
+			q.in(ActivityItems::getItemId, itemIds);
+		}
+		List<ActivityItems> rows = activityItemsMapper.selectList(q);
+		return rows == null ? List.of() : rows;
 	}
 
 	public Map<String, Object> activeActivity(String activityId, Map<String, Object> operatorJwt) {

@@ -100,7 +100,7 @@ class SupplierItemsReviewGoodsServiceShopBarcodeDualWriteTest {
 		verify(itemsRepository).insert(created.capture());
 		// ECX-11778：首次同步店铺副本销售价取供应商价、初始库存为 0
 		org.assertj.core.api.Assertions.assertThat(created.getValue().getDistributorId()).isEqualTo(88);
-		verify(itemStoreService).overwriteItemStore(9101L, 0, 88L);
+		verify(itemStoreService).adjustBookStock(7001L, 9101L, 0, 88L);
 		verify(itemsBarcodeRepository).saveBarcode(eq(7001L), eq(88L), eq(9101L), eq(9101L), eq("690088"));
 	}
 
@@ -148,7 +148,7 @@ class SupplierItemsReviewGoodsServiceShopBarcodeDualWriteTest {
 		org.assertj.core.api.Assertions.assertThat(patch.getValue().getCostPrice()).isEqualTo(800);
 		org.assertj.core.api.Assertions.assertThat(patch.getValue().getMarketPrice()).isEqualTo(1500);
 		org.assertj.core.api.Assertions.assertThat(patch.getValue().getStore()).isNull();
-		verify(itemStoreService, never()).overwriteItemStore(anyLong(), anyInt(), anyLong());
+		verify(itemStoreService, never()).adjustBookStock(anyLong(), anyLong(), anyInt(), anyLong());
 		verify(itemsRepository, never()).insert(any());
 	}
 }

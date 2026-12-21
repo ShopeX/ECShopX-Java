@@ -97,12 +97,12 @@ class WxappH5CartAddSupportPresaleStockTest {
 		when(itemSpecImageLookupService.resolveDisplayPic(eq(COMPANY), eq(ITEM), any())).thenReturn("pic.jpg");
 
 		when(distributorItemSkuInfoForStoreService.findRow(COMPANY, ITEM, SHOP)).thenReturn(null);
-		when(itemLogisticsStoreEnricher.combineEffectiveStore(eq(COMPANY), eq(SHOP), eq(1), eq(base))).thenReturn(1);
+		when(itemLogisticsStoreEnricher.combineEffectiveAvailable(eq(COMPANY), eq(SHOP), eq(1), eq(base))).thenReturn(1);
 		when(onlineRuleInventoryService.effectiveSource(COMPANY, SHOP, ITEM))
 				.thenReturn(new EffectiveSource(true, true, true, EffectiveSource.SOURCE_GLOBAL));
 		when(onlineRuleInventoryService.mergedSellable(any(), eq(COMPANY), eq(SHOP), eq(ITEM))).thenReturn(0);
 		when(goodsPresaleStatusPort.activePresaleItemIds(eq(COMPANY), eq(List.of(ITEM)))).thenReturn(Set.of(ITEM));
-		when(presaleSkuStockResolver.resolve(COMPANY, base)).thenReturn(2);
+		when(presaleSkuStockResolver.resolveAvailable(COMPANY, base)).thenReturn(2);
 		when(wxappGoodsItemsDetailPromotionActivityService.getCurrentActivityByItemId(
 						COMPANY, ITEM, SHOP, 1L))
 				.thenReturn(null);
@@ -134,9 +134,9 @@ class WxappH5CartAddSupportPresaleStockTest {
 		when(itemsRepository.getByItemIdAndCompany(ITEM, COMPANY)).thenReturn(base);
 		when(itemSpecImageLookupService.resolveDisplayPic(eq(COMPANY), eq(ITEM), any())).thenReturn("pic.jpg");
 		when(distributorItemSkuInfoForStoreService.findRow(COMPANY, ITEM, SHOP)).thenReturn(null);
-		when(itemLogisticsStoreEnricher.combineEffectiveStore(eq(COMPANY), eq(SHOP), eq(0), eq(base))).thenReturn(0);
+		when(itemLogisticsStoreEnricher.combineEffectiveAvailable(eq(COMPANY), eq(SHOP), eq(0), eq(base))).thenReturn(0);
 		when(goodsPresaleStatusPort.activePresaleItemIds(eq(COMPANY), eq(List.of(ITEM)))).thenReturn(Set.of(ITEM));
-		when(presaleSkuStockResolver.resolve(COMPANY, base)).thenReturn(1);
+		when(presaleSkuStockResolver.resolveAvailable(COMPANY, base)).thenReturn(1);
 		when(wxappGoodsItemsDetailPromotionActivityService.getCurrentActivityByItemId(
 						COMPANY, ITEM, SHOP, 1L))
 				.thenReturn(null);

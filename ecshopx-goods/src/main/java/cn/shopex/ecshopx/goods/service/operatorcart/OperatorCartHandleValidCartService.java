@@ -82,7 +82,7 @@ public class OperatorCartHandleValidCartService {
 				continue;
 			}
 
-			long store = toLong(itemRow.get("store"));
+			long store = Math.max(0L, toLong(itemRow.get("store")) - toLong(itemRow.get("store_frozen")));
 			long cartNum = toLong(cartdata.get("num"));
 			if (cartNum > store) {
 				// 库存不足：仅内存按剩余库存参与计价，不回写购物车

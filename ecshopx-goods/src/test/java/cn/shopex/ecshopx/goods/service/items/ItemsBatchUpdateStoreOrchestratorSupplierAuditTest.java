@@ -65,7 +65,7 @@ class ItemsBatchUpdateStoreOrchestratorSupplierAuditTest {
 		verify(supplierItemsRepository).updateStoreByCompanyAndProductKey(38L, 337L, true, 12);
 		verify(supplierItemsRepository, never())
 				.updateAuditStatusByCompanyAndProductKey(anyLong(), anyLong(), anyBoolean(), anyString());
-		verify(supplierItemStoreService).saveSupplierItemStore(9001L, 12);
+		verify(supplierItemStoreService).adjustBookStock(38L, 9001L, 12);
 		verify(supplierStoreSearchIndexFanout).scheduleForSupplierItemIds(38L, List.of(9001L));
 	}
 }

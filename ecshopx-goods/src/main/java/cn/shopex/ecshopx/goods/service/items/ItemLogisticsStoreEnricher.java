@@ -71,6 +71,31 @@ public class ItemLogisticsStoreEnricher {
 		return loadSupplierStore(companyId, supplierItemId);
 	}
 
+	/** 供应商共享库存冻结数量。 */
+	public int resolveLogisticsFrozen(long companyId, Items item) {
+		if (item == null || companyId <= 0L) {
+			return 0;
+		}
+		long supplierItemId = item.getSupplierItemId() != null ? item.getSupplierItemId().longValue() : 0L;
+		if (supplierItemId <= 0L) {
+			return 0;
+		}
+		SupplierItems row = supplierItemsRepository.getByItemIdAndCompany(supplierItemId, companyId);
+		return row == null || row.getStoreFrozen() == null ? 0 : row.getStoreFrozen();
+	}
+
+	/** 加购校验用供应商可用库存 = 账面 − 冻结。 */
+	public int resolveLogisticsAvailable(long companyId, Items item) {
+		if (item == null || companyId <= 0L) {
+			return 0;
+		}
+		long supplierItemId = item.getSupplierItemId() != null ? item.getSupplierItemId().longValue() : 0L;
+		if (supplierItemId <= 0L) {
+			return 0;
+		}
+		return loadSupplierAvailable(companyId, supplierItemId);
+	}
+
 	/**
 	 * 加购/校验用有效库存：仅供应商商品按归属店配送方式合成本地与共享库存；非供应商直接返回本地库存。
 	 * {@code requestDistributorId} 保留兼容，配送解析以 {@link Items#getDistributorId()} 为准。
@@ -81,6 +106,16 @@ public class ItemLogisticsStoreEnricher {
 		}
 		long ownerDistributorId = ownerDistributorId(item);
 		return combineEffectiveStore(companyId, ownerDistributorId, localStore, resolveLogisticsStore(companyId, item));
+	}
+
+	/** 加购可买：本地可用与供应商可用按配送能力合成。 */
+	public int combineEffectiveAvailable(long companyId, long requestDistributorId, int localAvailable, Items item) {
+		if (!isSupplierGoods(item)) {
+			return Math.max(localAvailable, 0);
+		}
+		long ownerDistributorId = ownerDistributorId(item);
+		return combineEffectiveStore(
+				companyId, ownerDistributorId, localAvailable, resolveLogisticsAvailable(companyId, item));
 	}
 
 	/**
@@ -468,6 +503,13 @@ public class ItemLogisticsStoreEnricher {
 		private int loadSupplierStore(long companyId, long supplierItemId) {
 			SupplierItems row = supplierItemsRepository.getByItemIdAndCompany(supplierItemId, companyId);
 			return supplierRawStore(row);
+		}
+
+		private int loadSupplierAvailable(long companyId, long supplierItemId) {
+			SupplierItems row = supplierItemsRepository.getByItemIdAndCompany(supplierItemId, companyId);
+			int book = supplierRawStore(row);
+			int frozen = row == null || row.getStoreFrozen() == null ? 0 : row.getStoreFrozen();
+			return Math.max(0, book - frozen);
 		}
 
 		/**

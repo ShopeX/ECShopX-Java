@@ -103,7 +103,7 @@ class DistributorItemsUpdateOrchestratorImplSearchIndexHookTest {
 			assertThat(patch.getValue().price()).contains(2500L);
 		} else {
 			assertThat(patch.getValue().store()).contains(12L);
-			verify(itemStoreService).overwriteItemStore(10621L, 12, 269L);
+			verify(itemStoreService).adjustBookStock(38L, 10621L, 12, 269L);
 		}
 		if ("price".equals(field)) {
 			verify(searchIndexSyncScheduler).scheduleUpsert(38L, 269L, 10621L);

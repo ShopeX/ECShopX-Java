@@ -241,25 +241,25 @@ public class ItemStoreService {
 					.eq(DistributorItems::getDistributorId, distributorId)
 					.eq(DistributorItems::getItemId, itemId)
 					.last("LIMIT 1"));
-			if (rel == null) {
-				throw new ResourceException("门店商品库存记录不存在");
+			if (rel != null) {
+				int frozen = rel.getStoreFrozen() == null ? 0 : rel.getStoreFrozen().intValue();
+				if (bookStore < frozen) {
+					throw new ResourceException("账面库存不能小于冻结数量");
+				}
+				int rows = distributorItemsMapper.update(
+						null,
+						new LambdaUpdateWrapper<DistributorItems>()
+								.eq(DistributorItems::getCompanyId, companyId)
+								.eq(DistributorItems::getDistributorId, distributorId)
+								.eq(DistributorItems::getItemId, itemId)
+								.set(DistributorItems::getStore, (long) bookStore));
+				if (rows < 1) {
+					throw new ResourceException("门店商品库存记录不存在");
+				}
+				syncAvailableCache(itemId, bookStore, frozen, distributorId);
+				itemStoreUpdatedEventBusPublisher.publish(itemId, bookStore, distributorId);
+				return;
 			}
-			int frozen = rel.getStoreFrozen() == null ? 0 : rel.getStoreFrozen().intValue();
-			if (bookStore < frozen) {
-				throw new ResourceException("账面库存不能小于冻结数量");
-			}
-			int rows = distributorItemsMapper.update(
-					null,
-					new LambdaUpdateWrapper<DistributorItems>()
-							.eq(DistributorItems::getCompanyId, companyId)
-							.eq(DistributorItems::getDistributorId, distributorId)
-							.eq(DistributorItems::getItemId, itemId)
-							.set(DistributorItems::getStore, (long) bookStore));
-			if (rows < 1) {
-				throw new ResourceException("门店商品库存记录不存在");
-			}
-			syncAvailableCache(itemId, bookStore, frozen, distributorId);
-			return;
 		}
 		Items item = itemsMapper.selectOne(new LambdaQueryWrapper<Items>()
 				.eq(Items::getCompanyId, companyId)
@@ -281,7 +281,8 @@ public class ItemStoreService {
 		if (rows < 1) {
 			throw new ResourceException("商品库存记录不存在");
 		}
-		syncAvailableCache(itemId, bookStore, frozen, 0L);
-		itemStoreUpdatedEventBusPublisher.publish(itemId, bookStore, 0L);
+		long redisDistributorId = distributorId > 0L ? distributorId : 0L;
+		syncAvailableCache(itemId, bookStore, frozen, redisDistributorId);
+		itemStoreUpdatedEventBusPublisher.publish(itemId, bookStore, redisDistributorId);
 	}
 }

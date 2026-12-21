@@ -81,7 +81,8 @@ class ActivityCreateServiceAheadActivityTest {
 						activityPassphraseSyncService,
 						activityPassphraseAdminService,
 						enterpriseConfigService,
-						employeePurchaseActivityItemsCategoryRedisService);
+						employeePurchaseActivityItemsCategoryRedisService,
+						org.mockito.Mockito.mock(EmployeePurchaseActivityItemStoreRedisService.class));
 	}
 
 	@Test

@@ -65,6 +65,7 @@ public class SalespersonCartDistributorSkuReplaceService {
 					if (di.getStore() != null) {
 						row.put("store", di.getStore());
 					}
+					row.put("store_frozen", di.getStoreFrozen() == null ? 0 : di.getStoreFrozen());
 				}
 				row.put("goods_can_sale", di.getGoodsCanSale());
 				row.put("is_can_sale", di.getIsCanSale());

@@ -99,7 +99,7 @@ class WxappH5CartAddSupportPlatformStoreTest {
 		di.setPrice(9900L);
 		di.setIsCanSale(true);
 		when(distributorItemSkuInfoForStoreService.findRow(COMPANY, ITEM, SHOP)).thenReturn(di);
-		when(itemLogisticsStoreEnricher.combineEffectiveStore(eq(COMPANY), eq(SHOP), eq(100), eq(base)))
+		when(itemLogisticsStoreEnricher.combineEffectiveAvailable(eq(COMPANY), eq(SHOP), eq(100), eq(base)))
 				.thenReturn(100);
 		when(wxappGoodsItemsDetailPromotionActivityService.getCurrentActivityByItemId(
 						COMPANY, ITEM, SHOP, 1L))
@@ -161,7 +161,7 @@ class WxappH5CartAddSupportPlatformStoreTest {
 		shop.setIsCanSale(true);
 		shop.setIsTotalStore(false);
 		when(distributorItemSkuInfoForStoreService.findRow(COMPANY, ITEM, SHOP)).thenReturn(shop);
-		when(itemLogisticsStoreEnricher.combineEffectiveStore(COMPANY, SHOP, 9, supplier)).thenReturn(9);
+		when(itemLogisticsStoreEnricher.combineEffectiveAvailable(COMPANY, SHOP, 9, supplier)).thenReturn(9);
 		Map<String, Object> result = support.formatAddCartData(new HashMap<>(Map.of(
 				"company_id", COMPANY, "item_id", ITEM, "shop_id", SHOP,
 				"shop_type", "distributor", "num", 6, "user_id", 0L)), null);

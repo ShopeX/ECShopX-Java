@@ -172,13 +172,13 @@ public class OperatorCartFastBuyFacadeImpl implements OperatorCartFastBuyFacade 
 			OperatorCartSkuRowDto sku,
 			Map<String, Object> itemInfo) {
 		if (productModel != null && "standard".equalsIgnoreCase(productModel)) {
-			int shopStock = Math.max(0, sku.getStore());
+			int shopStock = Math.max(0, sku.getStore() - sku.getStoreFrozen());
 			int warehouseStock = 0;
 			if (shopStock <= 0
 					&& inventoryRuleOverrideService
 							.getOfflineEffectiveSource(companyId, distributorId, itemId)
 							.offlineWarehouseSellable()) {
-				warehouseStock = Math.max(0, sku.getWarehouseStore());
+				warehouseStock = Math.max(0, sku.getWarehouseStore() - sku.getWarehouseStoreFrozen());
 			}
 			return new int[] {shopStock, warehouseStock};
 		}
@@ -229,13 +229,14 @@ public class OperatorCartFastBuyFacadeImpl implements OperatorCartFastBuyFacade 
 		if (DistributorPlatformStoreBuySupport.isSkuHeadquartersShipment(itemInfo)) {
 			return 0;
 		}
-		return Math.max(0, intVal(itemInfo.get("store")));
+		return Math.max(0, intVal(itemInfo.get("store")) - intVal(itemInfo.get("store_frozen")));
 	}
 
 	static Map<String, Object> skuToItemInfo(OperatorCartSkuRowDto sku, String productModel) {
 		Map<String, Object> m = new LinkedHashMap<>();
 		m.put("item_id", sku.getItemId());
 		m.put("store", sku.getStore());
+		m.put("store_frozen", sku.getStoreFrozen());
 		m.put("logistics_store", sku.getLogisticsStore());
 		boolean platform = productModel != null && "platform".equalsIgnoreCase(productModel);
 		if (!platform) {

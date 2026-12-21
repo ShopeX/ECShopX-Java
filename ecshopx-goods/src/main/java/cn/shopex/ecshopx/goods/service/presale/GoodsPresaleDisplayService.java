@@ -67,14 +67,15 @@ public class GoodsPresaleDisplayService {
 			Map<String, Object> view = baseView(config, now);
 			List<Items> skus = itemsRepository.listByCompanyIdAndGoodsId(companyId, goodsId, false);
 			long stockTotal = sumPresaleStock(companyId, skus);
+			long availableTotal = sumPresaleAvailable(companyId, skus);
 			view.put("presale_stock_total", stockTotal);
 			putPresalePayableFields(view, config, listCardPriceFen(skus));
 			boolean inWindow = "in_progress".equals(view.get("presale_status"));
-			view.put("buyable", inWindow && stockTotal > 0);
+			view.put("buyable", inWindow && availableTotal > 0);
 			if (!inWindow) {
 				view.put("buyable_reason", now < ((Number) view.get("presale_sale_start")).longValue()
 						? "未到支付时间" : "预售已结束");
-			} else if (stockTotal <= 0) {
+			} else if (availableTotal <= 0) {
 				view.put("buyable_reason", "预售库存不足");
 			}
 			result.add(view);
@@ -174,13 +175,13 @@ public class GoodsPresaleDisplayService {
 		GoodsPresaleConfig config = presaleConfigRepository.findByCompanyAndGoods(companyId, goodsId);
 		Map<String, Object> view = baseView(config, now);
 		if (Boolean.TRUE.equals(view.get("is_presale"))) {
-			long stockTotal = sumPresaleStock(companyId, skus);
+			long availableTotal = sumPresaleAvailable(companyId, skus);
 			boolean inWindow = "in_progress".equals(view.get("presale_status"));
-			view.put("buyable", inWindow && stockTotal > 0);
+			view.put("buyable", inWindow && availableTotal > 0);
 			if (!inWindow) {
 				view.put("buyable_reason", now < ((Number) view.get("presale_sale_start")).longValue()
 						? "未到支付时间" : "预售已结束");
-			} else if (stockTotal <= 0) {
+			} else if (availableTotal <= 0) {
 				view.put("buyable_reason", "预售库存不足");
 			}
 			resolveAnchorSku(skus, anchorItemId)
@@ -203,6 +204,17 @@ public class GoodsPresaleDisplayService {
 		long total = 0L;
 		for (Items sku : skus) {
 			total += resolvePresaleStock(companyId, sku);
+		}
+		return total;
+	}
+
+	private long sumPresaleAvailable(long companyId, List<Items> skus) {
+		if (skus == null || skus.isEmpty()) {
+			return 0L;
+		}
+		long total = 0L;
+		for (Items sku : skus) {
+			total += presaleSkuStockResolver.resolveAvailable(companyId, sku);
 		}
 		return total;
 	}
@@ -317,14 +329,15 @@ public class GoodsPresaleDisplayService {
 			long companyId,
 			long distributorId) {
 		int stock = resolvePresaleStock(companyId, sku);
+		int available = presaleSkuStockResolver.resolveAvailable(companyId, sku);
 		target.put("presale_stock", stock);
 		int mergedPrice = toInt(target.get("price"));
 		putPresalePayableFields(target, config, resolvePresalePriceFen(companyId, sku, distributorId, mergedPrice));
 		if (qtyByItemId != null && qtyByItemId.containsKey(sku.getItemId())) {
 			int qty = qtyByItemId.get(sku.getItemId());
-			target.put("purchasable", stock >= qty);
-			target.put("purchasable_qty", Math.min(qty, stock));
-			if (stock < qty) {
+			target.put("purchasable", available >= qty);
+			target.put("purchasable_qty", Math.min(qty, available));
+			if (available < qty) {
 				target.put("reason", "预售库存不足");
 			}
 		}

@@ -6,6 +6,7 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -165,7 +166,7 @@ class SupplierItemsReviewGoodsServiceAuditSyncSplitTest {
 		org.assertj.core.api.Assertions.assertThat(created.getValue().getPrice()).isEqualTo(1200);
 		// ECX-11778：首次同步库存为 0，不取供应商库存
 		org.assertj.core.api.Assertions.assertThat(created.getValue().getStore()).isZero();
-		verify(itemStoreService).overwriteItemStore(9001L, 0, 0L);
+		verify(itemStoreService).adjustBookStock(7001L, 9001L, 0, 0L);
 		verify(itemsBarcodeRepository).saveBarcode(eq(7001L), eq(0L), eq(9001L), eq(9001L), eq("690001"));
 	}
 	@org.junit.jupiter.params.ParameterizedTest
@@ -202,7 +203,7 @@ class SupplierItemsReviewGoodsServiceAuditSyncSplitTest {
 		org.assertj.core.api.Assertions.assertThat(patch.getValue().getMarketPrice()).isEqualTo(1500);
 		org.assertj.core.api.Assertions.assertThat(patch.getValue().getStore()).isNull();
 		org.assertj.core.api.Assertions.assertThat(patch.getValue().getPresaleStock()).isEqualTo(33);
-		verify(itemStoreService, never()).overwriteItemStore(anyLong(), anyInt(), anyLong());
+		verify(itemStoreService, never()).adjustBookStock(anyLong(), anyLong(), anyInt(), anyLong());
 	}
 
 }

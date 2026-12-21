@@ -75,7 +75,7 @@ public class WxappH5CartListService {
 	 * SKU fields merged into cart lines (narrow per-line column map). Do not
 	 * {@code putAll(sku)} — avoids fat DTO keys and wrong {@code item_type} from SKU.
 	 */
-	private static final String[] SKU_NARROW_KEYS_BASE = {"item_name", "pics", "approve_status", "brief"};
+	private static final String[] SKU_NARROW_KEYS_BASE = {"item_name", "pics", "approve_status", "brief", "store", "store_frozen"};
 
 	private static final String[] SKU_NARROW_KEYS_POINTSMALL = {
 		"item_name",
@@ -83,6 +83,7 @@ public class WxappH5CartListService {
 		"approve_status",
 		"brief",
 		"store",
+		"store_frozen",
 		"market_price",
 		"goods_id",
 		"item_category",
@@ -106,6 +107,7 @@ public class WxappH5CartListService {
 		"approve_status",
 		"brief",
 		"store",
+		"store_frozen",
 		"market_price",
 		"goods_id",
 		"item_category",
@@ -1215,7 +1217,7 @@ public class WxappH5CartListService {
 			}
 			long itemId = longObj(line.get("item_id"));
 			Map<String, Object> sku = skuByItem != null ? skuByItem.get(itemId) : null;
-			int itemStore = sku == null ? 0 : intQty(sku.get("store"));
+			int itemStore = sku == null ? 0 : Math.max(0, intQty(sku.get("store")) - intQty(sku.get("store_frozen")));
 			if (itemStore <= 0) {
 				if (invalidLines != null) {
 					invalidLines.add(line);
@@ -1277,7 +1279,6 @@ public class WxappH5CartListService {
 							? presaleStock
 							: itemAvailableStoreResolver.resolveAvailableForCartDisplay(companyId, line);
 			if (available <= 0) {
-				line.put("store", 0);
 				invalidLines.add(line);
 				long cartId = longObj(line.get("cart_id"));
 				Cart c = cartById.get(cartId);

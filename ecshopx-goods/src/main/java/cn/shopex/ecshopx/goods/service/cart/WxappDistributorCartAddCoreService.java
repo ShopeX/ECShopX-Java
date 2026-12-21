@@ -179,7 +179,7 @@ public class WxappDistributorCartAddCoreService {
 		String pics = itemSpecImageLookupService.resolveDisplayPic(companyId, itemId, baseItem.getPics());
 		int price = baseItem.getPrice() != null ? baseItem.getPrice() : 0;
 		String approve = baseItem.getApproveStatus() != null ? baseItem.getApproveStatus() : "";
-		int hqStore = baseItem.getStore() != null ? baseItem.getStore() : 0;
+		int hqStore = availableOf(baseItem.getStore(), baseItem.getStoreFrozen());
 		int effectiveStore = hqStore;
 		if (shopId > 0L && shopType != null && !"community".equals(shopType)) {
 			DistributorItems row = distributorItemSkuInfoForStoreService.findRow(companyId, itemId, shopId);
@@ -191,8 +191,7 @@ public class WxappDistributorCartAddCoreService {
 					price = row.getPrice().intValue();
 				}
 				if (!supplierSku && !totalStore) {
-					long distStore = row.getStore() == null ? 0L : row.getStore();
-					effectiveStore = (int) Math.min(distStore, Integer.MAX_VALUE);
+					effectiveStore = availableOf(row.getStore(), row.getStoreFrozen());
 				}
 				boolean canSale = row.getIsCanSale() == null || Boolean.TRUE.equals(row.getIsCanSale());
 				if (!canSale) {
@@ -208,7 +207,7 @@ public class WxappDistributorCartAddCoreService {
 				}
 			}
 		}
-		effectiveStore = itemLogisticsStoreEnricher.combineEffectiveStore(
+		effectiveStore = itemLogisticsStoreEnricher.combineEffectiveAvailable(
 				companyId, shopId, effectiveStore, baseItem);
 		if (shopId > 0L && !"community".equals(shopType)
 				&& productModelResolver.isOnlineInventoryRuleConsumerEnabled(companyId)) {
@@ -273,6 +272,12 @@ public class WxappDistributorCartAddCoreService {
 		}
 		int comma = pics.indexOf(',');
 		return comma > 0 ? pics.substring(0, comma).trim() : pics.trim();
+	}
+
+	private static int availableOf(Number book, Number frozen) {
+		int b = book == null ? 0 : book.intValue();
+		int f = frozen == null ? 0 : frozen.intValue();
+		return Math.max(0, b - f);
 	}
 
 	private record ResolvedSku(String itemName, String pics, int price, String approveStatus, int effectiveStore) {}

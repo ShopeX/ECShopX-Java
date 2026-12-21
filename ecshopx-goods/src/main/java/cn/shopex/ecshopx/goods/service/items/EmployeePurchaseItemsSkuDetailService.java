@@ -114,6 +114,7 @@ public class EmployeePurchaseItemsSkuDetailService {
 		if (item.getStore() != null) {
 			m.put("store", item.getStore());
 		}
+		m.put("store_frozen", item.getStoreFrozen() == null ? 0 : item.getStoreFrozen());
 		if (item.getItemType() != null) {
 			m.put("item_type", item.getItemType());
 		}

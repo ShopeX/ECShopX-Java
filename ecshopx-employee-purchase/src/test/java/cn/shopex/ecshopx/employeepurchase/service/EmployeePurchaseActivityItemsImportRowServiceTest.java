@@ -70,7 +70,8 @@ class EmployeePurchaseActivityItemsImportRowServiceTest {
 				activityGoodsMapper,
 				distributorItemsRepository,
 				categoryRedisService,
-				employeePurchasePresaleItemGuard);
+				employeePurchasePresaleItemGuard,
+				org.mockito.Mockito.mock(EmployeePurchaseActivityItemStoreRedisService.class));
 	}
 
 	@Test

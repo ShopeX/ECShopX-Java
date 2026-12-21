@@ -49,18 +49,21 @@ public class ItemsPriceStoreStatusWriteService {
 	private final ItemCreatePromotionGuardService itemCreatePromotionGuardService;
 	private final ItemsTableLangSyncAfterMainUpdateService itemsTableLangSyncAfterMainUpdateService;
 	private final GoodsSearchIndexDirtyFanout goodsSearchIndexDirtyFanout;
+	private final ItemStoreService itemStoreService;
 
 	public ItemsPriceStoreStatusWriteService(
 			SupplierItemsAdminBatchUpdateService supplierItemsAdminBatchUpdateService,
 			ItemsRepository itemsRepository,
 			ItemCreatePromotionGuardService itemCreatePromotionGuardService,
 			ItemsTableLangSyncAfterMainUpdateService itemsTableLangSyncAfterMainUpdateService,
-			GoodsSearchIndexDirtyFanout goodsSearchIndexDirtyFanout) {
+			GoodsSearchIndexDirtyFanout goodsSearchIndexDirtyFanout,
+			ItemStoreService itemStoreService) {
 		this.supplierItemsAdminBatchUpdateService = supplierItemsAdminBatchUpdateService;
 		this.itemsRepository = itemsRepository;
 		this.itemCreatePromotionGuardService = itemCreatePromotionGuardService;
 		this.itemsTableLangSyncAfterMainUpdateService = itemsTableLangSyncAfterMainUpdateService;
 		this.goodsSearchIndexDirtyFanout = goodsSearchIndexDirtyFanout;
+		this.itemStoreService = itemStoreService;
 	}
 
 	public void updateFromRequest(long companyId, String operatorTypeJwt, Map<String, Object> merged) {
@@ -105,6 +108,9 @@ public class ItemsPriceStoreStatusWriteService {
 					companyId, List.of(priceCheckRow.getGoodsId()), priceMap);
 		}
 		List<String> auditIn = plan.auditStatusFilterProcessing ? AUDIT_STATUS_ELIGIBLE_FOR_SUBMIT : null;
+		if (plan.storeOrNull != null) {
+			syncPlatformBookStock(companyId, itemId, goodsId, plan.storeOrNull);
+		}
 		ItemsPriceStoreStatusPatch platformPatch = toItemsPatch(plan);
 		itemsRepository.updateByItemsPriceStoreFilter(companyId, itemId, goodsId, auditIn, platformPatch);
 		if (itemId != null) {
@@ -112,6 +118,21 @@ public class ItemsPriceStoreStatusWriteService {
 					companyId, itemId, merged);
 		}
 		scheduleSearchIndexUpsert(companyId, itemId, goodsId, priceCheckRow);
+	}
+
+	private void syncPlatformBookStock(long companyId, Long itemId, Long goodsId, int bookStore) {
+		if (itemId != null && itemId > 0L) {
+			itemStoreService.adjustBookStock(companyId, itemId, bookStore, 0L);
+			return;
+		}
+		if (goodsId == null || goodsId <= 0L) {
+			return;
+		}
+		for (Items row : itemsRepository.listByCompanyIdAndGoodsId(companyId, goodsId, false)) {
+			if (row.getItemId() != null && row.getItemId() > 0L) {
+				itemStoreService.adjustBookStock(companyId, row.getItemId(), bookStore, 0L);
+			}
+		}
 	}
 
 	private void scheduleSearchIndexUpsert(

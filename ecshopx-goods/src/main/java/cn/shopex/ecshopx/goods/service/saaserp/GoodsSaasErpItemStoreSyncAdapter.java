@@ -26,7 +26,6 @@ import cn.shopex.ecshopx.goods.mapper.ItemsMapper;
 import cn.shopex.ecshopx.goods.service.items.ItemStoreService;
 import cn.shopex.ecshopx.promotions.service.WdtErpSyncInventoryPromotionSupport;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -120,14 +119,7 @@ public class GoodsSaasErpItemStoreSyncAdapter implements SaasErpItemStoreSyncPor
 	}
 
 	private void syncPlatformStore(long companyId, long itemId, int store) {
-		itemStoreService.overwriteItemStore(itemId, store, 0L);
-		LambdaUpdateWrapper<Items> update = new LambdaUpdateWrapper<>();
-		update.eq(Items::getItemId, itemId);
-		if (companyId > 0L) {
-			update.eq(Items::getCompanyId, companyId);
-		}
-		update.set(Items::getStore, store);
-		itemsMapper.update(null, update);
+		itemStoreService.adjustBookStock(companyId, itemId, store, 0L);
 	}
 
 	private void syncDistributorStore(long companyId, String shopCode, long itemId, int store) {
@@ -166,14 +158,7 @@ public class GoodsSaasErpItemStoreSyncAdapter implements SaasErpItemStoreSyncPor
 					itemId);
 			return;
 		}
-		itemStoreService.overwriteItemStore(itemId, store, distributorId);
-		LambdaUpdateWrapper<DistributorItems> update = new LambdaUpdateWrapper<>();
-		update.eq(DistributorItems::getDistributorId, distributorId).eq(DistributorItems::getItemId, itemId);
-		if (companyId > 0L) {
-			update.eq(DistributorItems::getCompanyId, companyId);
-		}
-		update.set(DistributorItems::getStore, (long) store);
-		distributorItemsMapper.update(null, update);
+		itemStoreService.adjustBookStock(companyId, itemId, store, distributorId);
 	}
 
 	private static List<String> collectProductBns(List<Map<String, Object>> rows) {

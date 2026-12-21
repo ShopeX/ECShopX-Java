@@ -189,7 +189,7 @@ public class WxappH5CartAddSupport {
 		if (!"drug".equals(item.getSpecialType()) && "drug".equals(shopType)) {
 			throw new ResourceException("药品清单只支持处方药");
 		}
-		int store = item.getStore() != null ? item.getStore() : 0;
+		int store = availableOf(item.getStore(), item.getStoreFrozen());
 		int logisticsStore = 0;
 		if ("package".equals(stringVal(params.get("activity_type")))) {
 			if (store < num) {
@@ -336,7 +336,7 @@ public class WxappH5CartAddSupport {
 		String pics = itemSpecImageLookupService.resolveDisplayPic(companyId, itemId, baseItem.getPics());
 		int price = baseItem.getPrice() != null ? baseItem.getPrice() : 0;
 		String approve = baseItem.getApproveStatus() != null ? baseItem.getApproveStatus() : "";
-		int hqStore = baseItem.getStore() != null ? baseItem.getStore() : 0;
+		int hqStore = availableOf(baseItem.getStore(), baseItem.getStoreFrozen());
 		int effectiveStore = hqStore;
 		if (shopId > 0L && shopType != null && !"community".equals(shopType)) {
 			DistributorItems row = distributorItemSkuInfoForStoreService.findRow(companyId, itemId, shopId);
@@ -356,8 +356,7 @@ public class WxappH5CartAddSupport {
 				} else {
 					boolean totalStore = row.getIsTotalStore() == null || Boolean.TRUE.equals(row.getIsTotalStore());
 					if (!supplierSku && !totalStore) {
-						long distStore = row.getStore() == null ? 0L : row.getStore();
-						effectiveStore = (int) Math.min(distStore, Integer.MAX_VALUE);
+						effectiveStore = availableOf(row.getStore(), row.getStoreFrozen());
 					}
 					boolean canSale = row.getIsCanSale() == null || Boolean.TRUE.equals(row.getIsCanSale());
 					if (!canSale) {
@@ -374,7 +373,7 @@ public class WxappH5CartAddSupport {
 				}
 			}
 		}
-		effectiveStore = itemLogisticsStoreEnricher.combineEffectiveStore(
+		effectiveStore = itemLogisticsStoreEnricher.combineEffectiveAvailable(
 				companyId, shopId, effectiveStore, baseItem);
 		// ECX-11188/F-235：standard 按生效规则合并可售；platform 保持 items 口径
 		if (itemsCategoryDistributorIdResolver.isOnlineInventoryRuleConsumerEnabled(companyId)
@@ -386,7 +385,7 @@ public class WxappH5CartAddSupport {
 					itemId);
 		}
 		if (goodsPresaleStatusPort.activePresaleItemIds(companyId, List.of(itemId)).contains(itemId)) {
-			effectiveStore = presaleSkuStockResolver.resolve(companyId, baseItem);
+			effectiveStore = presaleSkuStockResolver.resolveAvailable(companyId, baseItem);
 		}
 		return new ResolvedSku(itemName, pics, price, approve, effectiveStore);
 	}
@@ -432,7 +431,7 @@ public class WxappH5CartAddSupport {
 		int sellable = r.effectiveStore();
 		// 进行中预售：单扣预售池（与下单 OrderCreatePresalePortImpl 一致），不走门店/线上规则可售库存
 		if (goodsPresaleStatusPort.activePresaleItemIds(companyId, List.of(itemId)).contains(itemId)) {
-			sellable = baseItem.getPresaleStock() != null ? baseItem.getPresaleStock() : 0;
+			sellable = presaleSkuStockResolver.resolveAvailable(companyId, baseItem);
 		}
 		if (sellable < num) {
 			throw new ResourceException("库存不足");
@@ -554,6 +553,12 @@ public class WxappH5CartAddSupport {
 				}
 			}
 		}
+	}
+
+	private static int availableOf(Number book, Number frozen) {
+		int b = book == null ? 0 : book.intValue();
+		int f = frozen == null ? 0 : frozen.intValue();
+		return Math.max(0, b - f);
 	}
 
 	private record ResolvedSku(String itemName, String pics, int price, String approveStatus, int effectiveStore) {}

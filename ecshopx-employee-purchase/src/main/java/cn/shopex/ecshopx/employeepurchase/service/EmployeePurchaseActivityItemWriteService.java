@@ -40,18 +40,21 @@ public class EmployeePurchaseActivityItemWriteService {
 	private final EmployeePurchaseActivityItemInsertMapper employeePurchaseActivityItemInsertMapper;
 	private final EmployeePurchaseActivityItemsCategoryRedisService employeePurchaseActivityItemsCategoryRedisService;
 	private final EmployeePurchasePresaleItemGuard employeePurchasePresaleItemGuard;
+	private final EmployeePurchaseActivityItemStoreRedisService employeePurchaseActivityItemStoreRedisService;
 
 	public EmployeePurchaseActivityItemWriteService(
 			ActivitiesMapper activitiesMapper,
 			ItemsMapper itemsMapper,
 			EmployeePurchaseActivityItemInsertMapper employeePurchaseActivityItemInsertMapper,
 			EmployeePurchaseActivityItemsCategoryRedisService employeePurchaseActivityItemsCategoryRedisService,
-			EmployeePurchasePresaleItemGuard employeePurchasePresaleItemGuard) {
+			EmployeePurchasePresaleItemGuard employeePurchasePresaleItemGuard,
+			EmployeePurchaseActivityItemStoreRedisService employeePurchaseActivityItemStoreRedisService) {
 		this.activitiesMapper = activitiesMapper;
 		this.itemsMapper = itemsMapper;
 		this.employeePurchaseActivityItemInsertMapper = employeePurchaseActivityItemInsertMapper;
 		this.employeePurchaseActivityItemsCategoryRedisService = employeePurchaseActivityItemsCategoryRedisService;
 		this.employeePurchasePresaleItemGuard = employeePurchasePresaleItemGuard;
+		this.employeePurchaseActivityItemStoreRedisService = employeePurchaseActivityItemStoreRedisService;
 	}
 
 	@Transactional(rollbackFor = Exception.class)
@@ -120,6 +123,14 @@ public class EmployeePurchaseActivityItemWriteService {
 			}
 			if (!itemInsertRows.isEmpty()) {
 				employeePurchaseActivityItemInsertMapper.insertIgnoreActivityItems(itemInsertRows);
+				boolean shareStore = Boolean.TRUE.equals(activity.getIfShareStore());
+				if (!shareStore) {
+					for (ActivityItemInsertRow ir : itemInsertRows) {
+						int book = ir.getActivityStore() == null ? 0 : ir.getActivityStore();
+						employeePurchaseActivityItemStoreRedisService.syncAvailable(
+								companyId, activityId, ir.getItemId(), book, 0);
+					}
+				}
 			}
 			List<ActivityGoodsInsertRow> goodsRows = new ArrayList<>(goodsByGoodsId.values());
 			if (!goodsRows.isEmpty()) {

@@ -138,7 +138,9 @@ public class CheckoutCartLogisticsSupplierStoreClampService {
 			return presaleSellable.getOrDefault(itemId, 0);
 		}
 		if (ctx != null && Boolean.TRUE.equals(ctx.get("is_presale"))) {
-			return Math.max(0, intVal(ctx.get("presale_stock"), intVal(ctx.get("store"), 0)));
+			int book = intVal(ctx.get("presale_stock"), intVal(ctx.get("store"), 0));
+			int frozen = intVal(ctx.get("presale_stock_frozen"), 0);
+			return Math.max(0, book - frozen);
 		}
 		if (!itemsCategoryDistributorIdResolver.isOnlineInventoryRuleConsumerEnabled(companyId)) {
 			return itemAvailableStoreResolver.resolveAvailable(companyId, receiptType, ctx);
@@ -168,8 +170,17 @@ public class CheckoutCartLogisticsSupplierStoreClampService {
 			if (line.containsKey("store")) {
 				ctx.put("store", line.get("store"));
 			}
+			if (line.containsKey("store_frozen")) {
+				ctx.put("store_frozen", line.get("store_frozen"));
+			}
 			if (line.containsKey("logistics_store")) {
 				ctx.put("logistics_store", line.get("logistics_store"));
+			}
+			if (line.containsKey("logistics_store_frozen")) {
+				ctx.put("logistics_store_frozen", line.get("logistics_store_frozen"));
+			}
+			if (line.containsKey("presale_stock_frozen")) {
+				ctx.put("presale_stock_frozen", line.get("presale_stock_frozen"));
 			}
 			if (line.containsKey("is_total_store")) {
 				ctx.put("is_total_store", line.get("is_total_store"));
@@ -196,7 +207,6 @@ public class CheckoutCartLogisticsSupplierStoreClampService {
 		line.put("cart_num", num);
 		line.put("logistics_store", Math.max(logisticsStore, 0));
 		if (num <= available) {
-			line.put("store", Math.max(available, 0));
 			return;
 		}
 		int clamped = Math.max(available, 0);
@@ -211,7 +221,6 @@ public class CheckoutCartLogisticsSupplierStoreClampService {
 			adjustments.add(tip);
 		}
 		line.put("num", clamped);
-		line.put("store", clamped);
 		if (clamped <= 0) {
 			it.remove();
 			if (invalidLines != null) {

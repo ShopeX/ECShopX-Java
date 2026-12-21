@@ -49,6 +49,7 @@ public class EmployeePurchaseActivityItemsImportRowService {
 	private final DistributorItemsRepository distributorItemsRepository;
 	private final EmployeePurchaseActivityItemsCategoryRedisService employeePurchaseActivityItemsCategoryRedisService;
 	private final EmployeePurchasePresaleItemGuard employeePurchasePresaleItemGuard;
+	private final EmployeePurchaseActivityItemStoreRedisService employeePurchaseActivityItemStoreRedisService;
 
 	public EmployeePurchaseActivityItemsImportRowService(
 			ActivitiesMapper activitiesMapper,
@@ -57,7 +58,8 @@ public class EmployeePurchaseActivityItemsImportRowService {
 			ActivityGoodsMapper activityGoodsMapper,
 			DistributorItemsRepository distributorItemsRepository,
 			EmployeePurchaseActivityItemsCategoryRedisService employeePurchaseActivityItemsCategoryRedisService,
-			EmployeePurchasePresaleItemGuard employeePurchasePresaleItemGuard) {
+			EmployeePurchasePresaleItemGuard employeePurchasePresaleItemGuard,
+			EmployeePurchaseActivityItemStoreRedisService employeePurchaseActivityItemStoreRedisService) {
 		this.activitiesMapper = activitiesMapper;
 		this.itemsMapper = itemsMapper;
 		this.activityItemsMapper = activityItemsMapper;
@@ -65,6 +67,7 @@ public class EmployeePurchaseActivityItemsImportRowService {
 		this.distributorItemsRepository = distributorItemsRepository;
 		this.employeePurchaseActivityItemsCategoryRedisService = employeePurchaseActivityItemsCategoryRedisService;
 		this.employeePurchasePresaleItemGuard = employeePurchasePresaleItemGuard;
+		this.employeePurchaseActivityItemStoreRedisService = employeePurchaseActivityItemStoreRedisService;
 	}
 
 	@Transactional(rollbackFor = Exception.class)
@@ -139,7 +142,15 @@ public class EmployeePurchaseActivityItemsImportRowService {
 			entity.setCreated(now);
 			entity.setUpdated(now);
 			activityItemsMapper.insert(entity);
+			if (!ifShareStore) {
+				employeePurchaseActivityItemStoreRedisService.syncAvailable(
+						companyId, activityPk, item.getItemId(), activityStore, 0);
+			}
 		} else {
+			int frozen = existing.getActivityStoreFrozen() == null ? 0 : existing.getActivityStoreFrozen();
+			if (!ifShareStore && activityStore < frozen) {
+				throw new cn.shopex.ecshopx.common.exception.ResourceException("账面库存不能小于冻结数量");
+			}
 			var update = Wrappers.<ActivityItems>lambdaUpdate()
 					.eq(ActivityItems::getCompanyId, companyId)
 					.eq(ActivityItems::getActivityId, activityPk)
@@ -155,6 +166,10 @@ public class EmployeePurchaseActivityItemsImportRowService {
 				update.set(ActivityItems::getActivityStore, activityStore);
 			}
 			activityItemsMapper.update(null, update);
+			if (!ifShareStore) {
+				employeePurchaseActivityItemStoreRedisService.syncAvailable(
+						companyId, activityPk, item.getItemId(), activityStore, frozen);
+			}
 		}
 
 		ActivityGoods goodsProbe =

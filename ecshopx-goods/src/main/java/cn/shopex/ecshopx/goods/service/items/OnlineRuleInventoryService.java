@@ -103,23 +103,55 @@ public class OnlineRuleInventoryService {
 		}
 	}
 
-	/** 合并可售（单商品，DB 口径，与展示/加购校验一致）。 */
+	/** 合并可售（单商品，可用 = 账面 − 冻结）。 */
 	public int mergedSellable(EffectiveSource src, long companyId, long distributorId, long itemId) {
+		long warehouse = src.warehouseEnabled() ? readWarehouseAvailable(companyId, itemId) : 0L;
+		long store = src.storeEnabled() && distributorId > 0L ? readStorePoolAvailable(companyId, distributorId, itemId) : 0L;
+		return (int) Math.min(warehouse + store, Integer.MAX_VALUE);
+	}
+
+	/** 合并账面（展示用，不扣冻结）。 */
+	public int mergedBook(EffectiveSource src, long companyId, long distributorId, long itemId) {
 		long warehouse = src.warehouseEnabled() ? readWarehouseStore(companyId, itemId) : 0L;
 		long store = src.storeEnabled() && distributorId > 0L ? readStorePoolStore(companyId, distributorId, itemId) : 0L;
 		return (int) Math.min(warehouse + store, Integer.MAX_VALUE);
 	}
 
-	/** 自提/同城可售只计门店池。 */
+	/** 自提/同城可售只计门店池可用库存。 */
 	public int storePoolSellable(long companyId, long distributorId, long itemId) {
 		if (distributorId <= 0L) {
 			return 0;
 		}
-		return (int) Math.min(readStorePoolStore(companyId, distributorId, itemId), Integer.MAX_VALUE);
+		return (int) Math.min(readStorePoolAvailable(companyId, distributorId, itemId), Integer.MAX_VALUE);
 	}
 
 	/** 合并可售（批量）：列表/详情多 SKU 一次解析来源 + 池库存。 */
 	public Map<Long, Integer> mergedSellableBatch(long companyId, long distributorId, List<Long> itemIds) {
+		Map<Long, Integer> out = new LinkedHashMap<>();
+		if (itemIds == null || itemIds.isEmpty()) {
+			return out;
+		}
+		List<Long> ids = itemIds.stream().filter(id -> id != null && id > 0L).distinct().toList();
+		if (ids.isEmpty()) {
+			return out;
+		}
+		Map<Long, EffectiveSource> sources =
+				inventoryRuleOverrideService.getEffectiveSourceBatch(companyId, distributorId, ids);
+		Map<Long, Long> warehouse = readWarehouseAvailables(companyId, ids);
+		Map<Long, Long> storePool = distributorId > 0L
+				? readStorePoolAvailables(companyId, distributorId, ids)
+				: Map.of();
+		for (Long itemId : ids) {
+			EffectiveSource src = sources.getOrDefault(itemId, new EffectiveSource(true, false, true, EffectiveSource.SOURCE_GLOBAL));
+			long merged = (src.warehouseEnabled() ? warehouse.getOrDefault(itemId, 0L) : 0L)
+					+ (src.storeEnabled() ? storePool.getOrDefault(itemId, 0L) : 0L);
+			out.put(itemId, (int) Math.min(merged, Integer.MAX_VALUE));
+		}
+		return out;
+	}
+
+	/** 合并账面（批量，详情/列表 {@code store} 展示）。 */
+	public Map<Long, Integer> mergedBookBatch(long companyId, long distributorId, List<Long> itemIds) {
 		Map<Long, Integer> out = new LinkedHashMap<>();
 		if (itemIds == null || itemIds.isEmpty()) {
 			return out;
@@ -170,7 +202,7 @@ public class OnlineRuleInventoryService {
 				}
 			}
 		}
-		Map<Long, Integer> merged = mergedSellableBatch(companyId, distributorId, ids);
+		Map<Long, Integer> merged = mergedBookBatch(companyId, distributorId, ids);
 		Integer mainMerged = merged.get(mainItemId);
 		if (mainMerged != null) {
 			data.put("store", mainMerged);
@@ -401,7 +433,7 @@ public class OnlineRuleInventoryService {
 		}
 		try {
 			EffectiveSource src = inventoryRuleOverrideService.getOfflineEffectiveSource(companyId, distributorId, itemId);
-			if (!src.offlineWarehouseSellable() || readStorePoolStore(companyId, distributorId, itemId) > 0L) {
+			if (!src.offlineWarehouseSellable() || readStorePoolAvailable(companyId, distributorId, itemId) > 0L) {
 				observability.deductFail(
 						companyId, "pos", "warehouse", "no_source", distributorId, itemId);
 				return null;
@@ -509,12 +541,34 @@ public class OnlineRuleInventoryService {
 		return item == null || item.getStore() == null ? 0L : item.getStore();
 	}
 
+	private long readWarehouseAvailable(long companyId, long itemId) {
+		Items item = itemsMapper.selectOne(new LambdaQueryWrapper<Items>()
+				.eq(Items::getCompanyId, companyId)
+				.eq(Items::getItemId, itemId));
+		if (item != null && item.getSupplierItemId() != null && item.getSupplierItemId() > 0) {
+			return supplierItemStoreService.getAvailableFromDb(companyId, item.getSupplierItemId().longValue());
+		}
+		int book = item == null || item.getStore() == null ? 0 : item.getStore();
+		int frozen = item == null || item.getStoreFrozen() == null ? 0 : item.getStoreFrozen();
+		return Math.max(0, book - frozen);
+	}
+
 	private long readStorePoolStore(long companyId, long distributorId, long itemId) {
 		DistributorItems rel = distributorItemsMapper.selectOne(new LambdaQueryWrapper<DistributorItems>()
 				.eq(DistributorItems::getCompanyId, companyId)
 				.eq(DistributorItems::getDistributorId, distributorId)
 				.eq(DistributorItems::getItemId, itemId));
 		return rel == null || rel.getStore() == null ? 0L : rel.getStore();
+	}
+
+	private long readStorePoolAvailable(long companyId, long distributorId, long itemId) {
+		DistributorItems rel = distributorItemsMapper.selectOne(new LambdaQueryWrapper<DistributorItems>()
+				.eq(DistributorItems::getCompanyId, companyId)
+				.eq(DistributorItems::getDistributorId, distributorId)
+				.eq(DistributorItems::getItemId, itemId));
+		long book = rel == null || rel.getStore() == null ? 0L : rel.getStore();
+		long frozen = rel == null || rel.getStoreFrozen() == null ? 0L : rel.getStoreFrozen();
+		return Math.max(0L, book - frozen);
 	}
 
 	private Map<Long, Long> readWarehouseStores(long companyId, List<Long> itemIds) {
@@ -530,6 +584,20 @@ public class OnlineRuleInventoryService {
 		return out;
 	}
 
+	private Map<Long, Long> readWarehouseAvailables(long companyId, List<Long> itemIds) {
+		Map<Long, Long> out = new HashMap<>();
+		for (Items item : itemsMapper.selectList(new LambdaQueryWrapper<Items>()
+				.eq(Items::getCompanyId, companyId)
+				.in(Items::getItemId, itemIds))) {
+			long stock = item.getSupplierItemId() != null && item.getSupplierItemId() > 0
+					? supplierItemStoreService.getAvailableFromDb(companyId, item.getSupplierItemId().longValue())
+					: Math.max(0, (item.getStore() == null ? 0 : item.getStore())
+							- (item.getStoreFrozen() == null ? 0 : item.getStoreFrozen()));
+			out.put(item.getItemId(), stock);
+		}
+		return out;
+	}
+
 	private Map<Long, Long> readStorePoolStores(long companyId, long distributorId, List<Long> itemIds) {
 		Map<Long, Long> out = new HashMap<>();
 		for (DistributorItems rel : distributorItemsMapper.selectList(new LambdaQueryWrapper<DistributorItems>()
@@ -537,6 +605,19 @@ public class OnlineRuleInventoryService {
 				.eq(DistributorItems::getDistributorId, distributorId)
 				.in(DistributorItems::getItemId, itemIds))) {
 			out.put(rel.getItemId(), rel.getStore() == null ? 0L : rel.getStore());
+		}
+		return out;
+	}
+
+	private Map<Long, Long> readStorePoolAvailables(long companyId, long distributorId, List<Long> itemIds) {
+		Map<Long, Long> out = new HashMap<>();
+		for (DistributorItems rel : distributorItemsMapper.selectList(new LambdaQueryWrapper<DistributorItems>()
+				.eq(DistributorItems::getCompanyId, companyId)
+				.eq(DistributorItems::getDistributorId, distributorId)
+				.in(DistributorItems::getItemId, itemIds))) {
+			long book = rel.getStore() == null ? 0L : rel.getStore();
+			long frozen = rel.getStoreFrozen() == null ? 0L : rel.getStoreFrozen();
+			out.put(rel.getItemId(), Math.max(0L, book - frozen));
 		}
 		return out;
 	}

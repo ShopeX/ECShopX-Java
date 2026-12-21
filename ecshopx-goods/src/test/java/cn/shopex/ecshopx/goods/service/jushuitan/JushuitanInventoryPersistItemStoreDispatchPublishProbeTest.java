@@ -1,8 +1,7 @@
 package cn.shopex.ecshopx.goods.service.jushuitan;
 
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyLong;
-import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -55,16 +54,12 @@ class JushuitanInventoryPersistItemStoreDispatchPublishProbeTest {
 	private JushuitanInventoryPersistService jushuitanInventoryPersistService;
 
 	@Test
-	void persistInventoriesFromJushuitan_invokesSaveItemStore_withExpectedStoreAfterFrozenDeduction() {
+	void persistInventoriesFromJushuitan_invokesAdjustBookStock_withWarehouseQty() {
 		Items row = new Items();
 		row.setCompanyId(COMPANY_ID);
 		row.setItemBn(SKU_BN);
 		row.setItemId(ITEM_ID);
 		when(itemsMapper.selectList(any())).thenReturn(List.of(row));
-		when(jushuitanOrderFrozenQuantityMapper.sumFrozenNumForNotPayOrdersAfterCancelDeadline(
-						eq(COMPANY_ID), eq(ITEM_ID), anyLong()))
-				.thenReturn(2L);
-		when(itemsMapper.update(any(), any())).thenReturn(1);
 
 		Map<String, Object> inv = new LinkedHashMap<>();
 		inv.put("sku_id", SKU_BN);
@@ -75,17 +70,13 @@ class JushuitanInventoryPersistItemStoreDispatchPublishProbeTest {
 		inv.put("in_qty", 0);
 		inv.put("order_lock", 0);
 
-		double qty = 10.0;
-		double freez = 2.0;
-		int expectedStore = (int) Math.max(0L, Math.round(qty - freez));
-
 		jushuitanInventoryPersistService.persistInventoriesFromJushuitan(COMPANY_ID, List.of(inv));
 
-		verify(itemStoreService).overwriteItemStore(ITEM_ID, expectedStore, 0L);
+		verify(itemStoreService).adjustBookStock(COMPANY_ID, ITEM_ID, 10, 0L);
 	}
 
 	@Test
-	void persistInventoriesFromJushuitan_whenSaveItemStoreCalled_publisherReceivesPublishWithSameTriple() {
+	void persistInventoriesFromJushuitan_whenAdjustBookStockCalled_publisherReceivesPublishWithSameTriple() {
 		ItemStoreUpdatedEventBusPublisher publisher = mock(ItemStoreUpdatedEventBusPublisher.class);
 		@SuppressWarnings("unchecked")
 		StringRedisTemplate redisTemplate = mock(StringRedisTemplate.class);
@@ -96,7 +87,7 @@ class JushuitanInventoryPersistItemStoreDispatchPublishProbeTest {
 		ItemStoreService realItemStoreService = new ItemStoreService(
 				redisTemplate,
 				mock(ItemWarningStoreRedisAccessor.class),
-				mock(ItemsMapper.class),
+				itemsMapper,
 				mock(DistributorItemsMapper.class),
 				publisher);
 
@@ -107,11 +98,11 @@ class JushuitanInventoryPersistItemStoreDispatchPublishProbeTest {
 		row.setCompanyId(COMPANY_ID);
 		row.setItemBn(SKU_BN);
 		row.setItemId(ITEM_ID);
+		row.setStore(10);
+		row.setStoreFrozen(3);
 		when(itemsMapper.selectList(any())).thenReturn(List.of(row));
-		when(jushuitanOrderFrozenQuantityMapper.sumFrozenNumForNotPayOrdersAfterCancelDeadline(
-						eq(COMPANY_ID), eq(ITEM_ID), anyLong()))
-				.thenReturn(3L);
-		when(itemsMapper.update(any(), any())).thenReturn(1);
+		when(itemsMapper.selectOne(any())).thenReturn(row);
+		when(itemsMapper.update(isNull(), any())).thenReturn(1);
 
 		Map<String, Object> inv = new LinkedHashMap<>();
 		inv.put("sku_id", SKU_BN);
@@ -122,11 +113,11 @@ class JushuitanInventoryPersistItemStoreDispatchPublishProbeTest {
 		inv.put("in_qty", 0);
 		inv.put("order_lock", 2);
 
-		double storeD = 20.0 + 1.0 + 0.0 + 0.0 + 0.0 - 2.0 - 3.0;
-		int expectedStore = (int) Math.max(0L, Math.round(storeD));
+		int expectedBook = (int) Math.max(0L, Math.round(20.0 + 1.0 + 0.0 + 0.0 + 0.0 - 2.0));
 
 		persistService.persistInventoriesFromJushuitan(COMPANY_ID, List.of(inv));
 
-		verify(publisher).publish(ITEM_ID, expectedStore, 0L);
+		verify(publisher).publish(ITEM_ID, expectedBook, 0L);
+		verify(valueOps).set("item_store:55", "16");
 	}
 }

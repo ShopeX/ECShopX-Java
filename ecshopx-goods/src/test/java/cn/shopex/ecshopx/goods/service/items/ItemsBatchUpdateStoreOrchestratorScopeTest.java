@@ -56,18 +56,20 @@ class ItemsBatchUpdateStoreOrchestratorScopeTest {
 
 	@Test
 	void batchUpdate_nonDefault_usesCompanyScopedUpdate_andSkipsRedisWhenNoRow() {
-		when(itemsRepository.updateStoreByItemIds(eq(100L), eq(List.of(42L)), eq(9))).thenReturn(0);
+		when(itemsRepository.getByItemIdAndCompany(eq(42L), eq(100L))).thenReturn(null);
 
 		orchestrator.batchUpdate(
 				100L, "admin", List.of(new ItemStoreBatchRow(42L, 9, false)));
 
-		verify(itemsRepository).updateStoreByItemIds(eq(100L), eq(List.of(42L)), eq(9));
+		verify(itemsRepository, never()).updateStoreByItemIds(eq(100L), eq(List.of(42L)), eq(9));
 		verify(itemsRepository, never()).updateSingleItemStoreIfExists(anyLong(), anyInt());
-		verify(itemStoreService, never()).overwriteItemStore(anyLong(), anyInt(), anyLong());
+		verify(itemStoreService, never()).adjustBookStock(anyLong(), anyLong(), anyInt(), anyLong());
 	}
 
 	@Test
 	void batchUpdate_nonDefault_savesRedisOnlyWhenCompanyUpdateHits() {
+		when(itemsRepository.getByItemIdAndCompany(eq(42L), eq(100L)))
+				.thenReturn(new cn.shopex.ecshopx.goods.domain.Items());
 		when(itemsRepository.updateStoreByItemIds(eq(100L), eq(List.of(42L)), eq(9))).thenReturn(1);
 
 		orchestrator.batchUpdate(
@@ -75,6 +77,6 @@ class ItemsBatchUpdateStoreOrchestratorScopeTest {
 
 		verify(itemsRepository).updateStoreByItemIds(eq(100L), eq(List.of(42L)), eq(9));
 		verify(itemsRepository, never()).updateSingleItemStoreIfExists(anyLong(), anyInt());
-		verify(itemStoreService).overwriteItemStore(eq(42L), eq(9), eq(0L));
+		verify(itemStoreService).adjustBookStock(eq(100L), eq(42L), eq(9), eq(0L));
 	}
 }

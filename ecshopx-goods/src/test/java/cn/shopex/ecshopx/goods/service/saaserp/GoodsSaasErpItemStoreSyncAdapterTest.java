@@ -111,7 +111,7 @@ class GoodsSaasErpItemStoreSyncAdapterTest {
 
 		adapter.sync(companyId, List.of(Map.of("product_bn", "ACT-BN", "product_store", 3)));
 
-		verify(itemStoreService, never()).overwriteItemStore(any(Long.class), any(Integer.class), any(Long.class));
+		verify(itemStoreService, never()).adjustBookStock(any(Long.class), any(Long.class), any(Integer.class), any(Long.class));
 	}
 
 	@Test
@@ -124,24 +124,20 @@ class GoodsSaasErpItemStoreSyncAdapterTest {
 		DistributorItems distributorItem = new DistributorItems();
 		distributorItem.setIsTotalStore(false);
 		when(distributorItemsMapper.selectOne(any())).thenReturn(distributorItem);
-		when(distributorItemsMapper.update(any(), any())).thenReturn(1);
-
 		adapter.sync(
 				companyId,
 				List.of(Map.of("product_bn", "SKU-A", "product_store", 5, "store_code", "SHOP-1")));
 
-		verify(itemStoreService).overwriteItemStore(itemId, 5, distributorId);
+		verify(itemStoreService).adjustBookStock(companyId, itemId, 5, distributorId);
 	}
 
 	@Test
 	void sync_withoutStoreCode_callsSaveItemStoreWithZeroDistributorId() {
 		Items item = item("SKU-B", itemId);
 		when(itemsMapper.selectList(any())).thenReturn(List.of(item));
-		when(itemsMapper.update(any(), any())).thenReturn(1);
-
 		adapter.sync(companyId, List.of(Map.of("product_bn", "SKU-B", "product_store", 8)));
 
-		verify(itemStoreService).overwriteItemStore(itemId, 8, 0L);
+		verify(itemStoreService).adjustBookStock(companyId, itemId, 8, 0L);
 	}
 
 	@Test
@@ -149,10 +145,9 @@ class GoodsSaasErpItemStoreSyncAdapterTest {
 		Items itemA = item("SKU-OK", itemId);
 		Items itemB = item("SKU-FAIL", 200L);
 		when(itemsMapper.selectList(any())).thenReturn(List.of(itemA, itemB));
-		when(itemsMapper.update(any(), any())).thenReturn(1);
 		doThrow(new RuntimeException("redis down"))
 				.when(itemStoreService)
-				.overwriteItemStore(eq(200L), eq(2), eq(0L));
+				.adjustBookStock(eq(companyId), eq(200L), eq(2), eq(0L));
 
 		assertThatCode(() -> adapter.sync(
 						companyId,
@@ -161,7 +156,7 @@ class GoodsSaasErpItemStoreSyncAdapterTest {
 								Map.of("product_bn", "SKU-OK", "product_store", 9))))
 				.doesNotThrowAnyException();
 
-		verify(itemStoreService).overwriteItemStore(itemId, 9, 0L);
+		verify(itemStoreService).adjustBookStock(companyId, itemId, 9, 0L);
 	}
 
 	private static Items item(String bn, long id) {

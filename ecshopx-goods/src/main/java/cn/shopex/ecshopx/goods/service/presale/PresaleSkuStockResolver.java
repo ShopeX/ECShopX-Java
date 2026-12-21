@@ -54,4 +54,29 @@ public class PresaleSkuStockResolver {
 		}
 		return fromPlatform;
 	}
+
+	/** 预售可用库存 = 账面 − 对应冻结。 */
+	public int resolveAvailable(long companyId, Items sku) {
+		if (sku == null) {
+			return 0;
+		}
+		Integer platformStock = sku.getPresaleStock();
+		int fromPlatform = platformStock == null ? 0 : platformStock;
+		int frozen = sku.getPresaleStockFrozen() == null ? 0 : sku.getPresaleStockFrozen();
+		Integer supplierItemId = sku.getSupplierItemId();
+		if (supplierItemId == null || supplierItemId <= 0) {
+			return Math.max(0, fromPlatform - frozen);
+		}
+		SupplierItems supplierSku =
+				supplierItemsRepository.getByItemIdAndCompany(supplierItemId.longValue(), companyId);
+		if (supplierSku == null || supplierSku.getPresaleStock() == null) {
+			return Math.max(0, fromPlatform - frozen);
+		}
+		if (platformStock == null) {
+			int supplierFrozen =
+					supplierSku.getPresaleStockFrozen() == null ? 0 : supplierSku.getPresaleStockFrozen();
+			return Math.max(0, supplierSku.getPresaleStock() - supplierFrozen);
+		}
+		return Math.max(0, fromPlatform - frozen);
+	}
 }

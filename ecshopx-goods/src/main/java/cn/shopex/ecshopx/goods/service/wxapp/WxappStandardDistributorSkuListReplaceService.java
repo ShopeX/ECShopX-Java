@@ -108,14 +108,18 @@ public class WxappStandardDistributorSkuListReplaceService {
 			}
 			itemIds.add(rowItemId);
 		}
-		Map<Long, Integer> merged = onlineRuleInventoryService.mergedSellableBatch(companyId, distributorId, itemIds);
+		Map<Long, Integer> book = onlineRuleInventoryService.mergedBookBatch(companyId, distributorId, itemIds);
+		Map<Long, Integer> sellable = onlineRuleInventoryService.mergedSellableBatch(companyId, distributorId, itemIds);
 		for (Map<String, Object> row : list) {
-			Integer m = merged.get(longVal(row.get("item_id")));
-			if (m == null) {
-				continue;
+			long itemId = longVal(row.get("item_id"));
+			Integer bookStore = book.get(itemId);
+			if (bookStore != null) {
+				row.put("store", bookStore);
 			}
-			row.put("store", m);
-			row.put("v_store", m != 0 ? 1 : 0);
+			Integer available = sellable.get(itemId);
+			if (available != null) {
+				row.put("v_store", available != 0 ? 1 : 0);
+			}
 		}
 		// C 端可售库存已走库存规则；旧开关对前端无意义，不落列表响应
 		for (Map<String, Object> row : list) {

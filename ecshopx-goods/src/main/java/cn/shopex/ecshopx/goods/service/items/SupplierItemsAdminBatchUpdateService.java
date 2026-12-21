@@ -107,7 +107,7 @@ public class SupplierItemsAdminBatchUpdateService {
 					.toList();
 			int store = patch.getStore();
 			for (Long supplierItemId : supplierItemIds) {
-				supplierItemStoreService.saveSupplierItemStore(supplierItemId, store);
+				supplierItemStoreService.adjustBookStock(companyId, supplierItemId, store);
 			}
 			supplierStoreSearchIndexFanout.scheduleForSupplierItemIds(companyId, supplierItemIds);
 		}

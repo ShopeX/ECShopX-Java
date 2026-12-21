@@ -114,7 +114,7 @@ class CheckoutCartLogisticsSupplierStoreClampServiceTest {
 		assertEquals(5, tips.get(0).get("original_num"));
 		assertEquals(2, tips.get(0).get("available_num"));
 		assertEquals(2, line.get("num"));
-		assertEquals(2, line.get("store"));
+		assertEquals(99, line.get("store"));
 	}
 
 	@Test

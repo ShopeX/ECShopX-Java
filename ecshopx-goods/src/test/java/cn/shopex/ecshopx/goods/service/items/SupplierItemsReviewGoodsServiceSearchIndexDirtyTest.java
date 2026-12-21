@@ -86,7 +86,7 @@ class SupplierItemsReviewGoodsServiceSearchIndexDirtyTest {
 
 		sut.syncToShop(7001L, 88L, 42L);
 
-		verify(itemStoreService).overwriteItemStore(eq(9101L), eq(99), eq(88L));
+		verify(itemStoreService).adjustBookStock(eq(7001L), eq(9101L), eq(0), eq(88L));
 		verify(searchIndexSyncScheduler).scheduleUpsert(7001L, 88L, 9101L);
 	}
 
@@ -122,7 +122,7 @@ class SupplierItemsReviewGoodsServiceSearchIndexDirtyTest {
 
 		verify(searchIndexSyncScheduler).scheduleUpsert(7001L, 0L, 9001L);
 		verify(searchIndexSyncScheduler).scheduleUpsert(7001L, 88L, 9201L);
-		verify(itemStoreService).overwriteItemStore(eq(9201L), eq(50), eq(88L));
+		verify(itemStoreService).adjustBookStock(eq(7001L), eq(9201L), eq(0), eq(88L));
 	}
 
 	private static SupplierItems baseApprovedSupplier() {

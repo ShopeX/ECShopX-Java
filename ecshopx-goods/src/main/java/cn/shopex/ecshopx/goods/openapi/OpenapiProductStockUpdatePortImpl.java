@@ -92,7 +92,7 @@ public class OpenapiProductStockUpdatePortImpl implements OpenapiProductStockUpd
 			if (!isPhpEmptyShopCode(value.get("shop_code"))) {
 				handleShopBranch(companyId, value, skuId, updateError);
 			} else {
-				handleHeadquartersBranch(item, value, skuId, updateError);
+				handleHeadquartersBranch(companyId, item, value, skuId, updateError);
 			}
 		}
 
@@ -113,13 +113,12 @@ public class OpenapiProductStockUpdatePortImpl implements OpenapiProductStockUpd
 		return data;
 	}
 
-	private void handleHeadquartersBranch(Items item, Map<String, Object> value, String skuId,
+	private void handleHeadquartersBranch(long companyId, Items item, Map<String, Object> value, String skuId,
 			List<Map<String, Object>> updateError) {
 		long itemId = item.getItemId();
 		int store = parseStockWeak(value.get("stock"));
 		try {
-			itemStoreService.overwriteItemStore(itemId, store, 0L);
-			itemsRepository.updateSingleItemStoreIfExists(itemId, store);
+			itemStoreService.adjustBookStock(companyId, itemId, store, 0L);
 		} catch (Exception e) {
 			Map<String, Object> err = new LinkedHashMap<>();
 			err.put("sku_id", skuId);

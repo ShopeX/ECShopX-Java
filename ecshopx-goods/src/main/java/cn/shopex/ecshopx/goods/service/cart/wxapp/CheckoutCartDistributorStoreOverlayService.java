@@ -142,6 +142,9 @@ public class CheckoutCartDistributorStoreOverlayService {
 		if (di.getStore() != null) {
 			target.put("store", di.getStore().intValue());
 		}
+		if (di.getStoreFrozen() != null) {
+			target.put("store_frozen", di.getStoreFrozen().intValue());
+		}
 	}
 
 	/** platform：仅覆门店价与可售标记，库存保持 {@code items} 口径，不读铺货表 {@code is_total_store}。 */
@@ -182,7 +185,7 @@ public class CheckoutCartDistributorStoreOverlayService {
 			target.put("logistics_store", platformStore);
 		}
 		int merged =
-				onlineRuleInventoryService.mergedSellable(
+				onlineRuleInventoryService.mergedBook(
 						onlineRuleInventoryService.effectiveSource(companyId, distributorId, itemId),
 						companyId,
 						distributorId,

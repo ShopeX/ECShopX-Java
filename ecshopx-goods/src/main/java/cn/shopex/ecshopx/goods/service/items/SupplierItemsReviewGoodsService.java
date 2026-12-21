@@ -234,7 +234,7 @@ public class SupplierItemsReviewGoodsService
 				itemsRepository.insert(row);
 				rsItem = row;
 				syncItemSpec(rsItem.getItemId(), supplierSkuId, companyId);
-				persistPoolItemStore(rsItem.getItemId());
+				persistPoolItemStore(companyId, rsItem.getItemId());
 				if (Boolean.TRUE.equals(v.getIsDefault())) {
 					defaultItemId = rsItem.getItemId();
 				}
@@ -350,7 +350,7 @@ public class SupplierItemsReviewGoodsService
 				itemsRepository.insert(row);
 				rsItem = row;
 				syncItemSpec(rsItem.getItemId(), supplierSkuId, companyId);
-				persistShopItemStore(rsItem.getItemId(), distributorId);
+				persistShopItemStore(companyId, rsItem.getItemId(), distributorId);
 				if (Boolean.TRUE.equals(v.getIsDefault())) {
 					defaultItemId = rsItem.getItemId();
 				}
@@ -512,18 +512,18 @@ public class SupplierItemsReviewGoodsService
 	}
 
 	/** ECX-11778: 首次同步初始库存为 0（供应商库存不带入），再次同步不覆盖已有库存。 */
-	private void persistPoolItemStore(long poolItemId) {
+	private void persistPoolItemStore(long companyId, long poolItemId) {
 		if (poolItemId <= 0L) {
 			return;
 		}
-		itemStoreService.overwriteItemStore(poolItemId, 0, 0L);
+		itemStoreService.adjustBookStock(companyId, poolItemId, 0, 0L);
 	}
 
-	private void persistShopItemStore(long shopItemId, long distributorId) {
+	private void persistShopItemStore(long companyId, long shopItemId, long distributorId) {
 		if (shopItemId <= 0L || distributorId <= 0L) {
 			return;
 		}
-		itemStoreService.overwriteItemStore(shopItemId, 0, distributorId);
+		itemStoreService.adjustBookStock(companyId, shopItemId, 0, distributorId);
 	}
 
 	private Items mapSupplierToNewPoolItem(SupplierItems v, long supplierSkuId, long companyId) {

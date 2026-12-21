@@ -16,6 +16,9 @@
 
 package cn.shopex.ecshopx.pointsmall.service;
 
+import cn.shopex.ecshopx.common.exception.ResourceException;
+import cn.shopex.ecshopx.pointsmall.domain.PointsmallItems;
+import cn.shopex.ecshopx.pointsmall.mapper.PointsmallItemsMapper;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
@@ -24,18 +27,30 @@ import org.springframework.stereotype.Service;
 public class PointsmallItemStoreRedisWriteService {
 
 	private final StringRedisTemplate companysRedisTemplate;
+	private final PointsmallItemsMapper pointsmallItemsMapper;
 
 	public PointsmallItemStoreRedisWriteService(
-			@Qualifier("companysRedisTemplate") StringRedisTemplate companysRedisTemplate) {
+			@Qualifier("companysRedisTemplate") StringRedisTemplate companysRedisTemplate,
+			PointsmallItemsMapper pointsmallItemsMapper) {
 		this.companysRedisTemplate = companysRedisTemplate;
+		this.pointsmallItemsMapper = pointsmallItemsMapper;
 	}
 
 	public void save(long itemId, int store) {
 		if (itemId <= 0) {
 			return;
 		}
+		int frozen = 0;
+		PointsmallItems row = pointsmallItemsMapper.selectById(itemId);
+		if (row != null && row.getStoreFrozen() != null) {
+			frozen = row.getStoreFrozen();
+		}
+		if (store < frozen) {
+			throw new ResourceException("账面库存不能小于冻结数量");
+		}
+		int available = Math.max(0, store - frozen);
 		String key = "pointsmall_item_store:" + itemId;
-		companysRedisTemplate.opsForValue().set(key, String.valueOf(store));
+		companysRedisTemplate.opsForValue().set(key, String.valueOf(available));
 	}
 
 	public void deleteItemStore(long itemId) {

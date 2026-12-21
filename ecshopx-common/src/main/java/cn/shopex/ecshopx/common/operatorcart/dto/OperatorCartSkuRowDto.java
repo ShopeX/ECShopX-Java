@@ -28,8 +28,12 @@ public class OperatorCartSkuRowDto {
 	/** 销售单价，分 */
 	private int unitPriceFen;
 	private int store;
+	/** 对应池冻结数量；可买判断用 store − storeFrozen。 */
+	private int storeFrozen;
 	/** 线下规则仓库池（items.store）；店务 fastbuy 用，加购不读。 */
 	private int warehouseStore;
+	/** 仓库池冻结数量；fastbuy 可买用 warehouseStore − warehouseStoreFrozen。 */
+	private int warehouseStoreFrozen;
 	/** 配送维度总部库存标记（店铺商品 is_total_store）；null 表示未知。 */
 	private Boolean isTotalStore;
 	/** 供应商共享/物流仓可售库存。 */

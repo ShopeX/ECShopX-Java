@@ -81,10 +81,15 @@ public class PresaleCartSellableSupport {
 				continue;
 			}
 			line.put("is_presale", Boolean.TRUE);
-			line.put("presale_stock", stock);
-			// 列表/结算展示库存均用预售池，避免后续门店 overlay 用 items.store 覆盖
-			line.put("store", stock);
-			line.put("logistics_store", stock);
+			// 可买判断用可用预售库存；展示 presale_stock / store 仍写预售账面
+			int book = stock;
+			Items sku = itemsRepository.getByItemIdAndCompany(itemId, companyId);
+			if (sku != null) {
+				book = presaleSkuStockResolver.resolve(companyId, sku);
+			}
+			line.put("presale_stock", book);
+			line.put("store", book);
+			line.put("logistics_store", book);
 		}
 		return presaleSellable;
 	}
@@ -104,7 +109,7 @@ public class PresaleCartSellableSupport {
 			if (row.getItemId() == null) {
 				continue;
 			}
-			int stock = presaleSkuStockResolver.resolve(companyId, row);
+			int stock = presaleSkuStockResolver.resolveAvailable(companyId, row);
 			out.put(row.getItemId(), stock);
 		}
 		return out;

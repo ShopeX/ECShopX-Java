@@ -187,10 +187,8 @@ class WdtErpSyncServiceScheduleSyncInventoryTest {
 		it.setItemId(100L);
 		it.setItemBn("BN1");
 		when(itemsRepository.findByItemBnAndCompany("BN1", 1L)).thenReturn(it);
-		when(normalOrdersItemsMapper.sumUnpaidHoldingNumForItem(eq(1L), eq(100L), anyLong())).thenReturn(1L);
-		when(itemStoreService.saveItemStoreForWdtSync(100L, 7, 0L)).thenReturn(true);
 		service.scheduleSyncInventory();
-		verify(itemsRepository).updateSingleItemStoreIfExists(100L, 7);
+		verify(itemStoreService).adjustBookStock(1L, 100L, 8, 0L);
 		verify(wdtErpInventoryPort).acknowledgeSuccess(eq(1L), eq("R1"), eq(st), any(), any(), any());
 	}
 
@@ -214,9 +212,8 @@ class WdtErpSyncServiceScheduleSyncInventoryTest {
 		d.setDistributorId(7L);
 		d.setWdtShopId(99L);
 		when(distributorMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(d);
-		when(itemStoreService.saveItemStoreForWdtSync(200L, 4, 7L)).thenReturn(true);
-		when(distributorItemsMapper.update(any(), any())).thenReturn(1);
 		service.scheduleSyncInventory();
+		verify(itemStoreService).adjustBookStock(1L, 200L, 4, 7L);
 		verify(wdtErpInventoryPort).acknowledgeSuccess(eq(1L), eq("R1"), eq(st), any(), any(), any());
 	}
 
@@ -256,10 +253,10 @@ class WdtErpSyncServiceScheduleSyncInventoryTest {
 		Items it = new Items();
 		it.setItemId(50L);
 		when(itemsRepository.findByItemBnAndCompany("BN1", 1L)).thenReturn(it);
-		when(normalOrdersItemsMapper.sumUnpaidHoldingNumForItem(eq(1L), eq(50L), anyLong())).thenReturn(0L);
-		when(itemStoreService.saveItemStoreForWdtSync(50L, 2, 0L)).thenReturn(false);
+		doThrow(new cn.shopex.ecshopx.common.exception.ResourceException("账面库存不能小于冻结数量"))
+				.when(itemStoreService)
+				.adjustBookStock(1L, 50L, 2, 0L);
 		service.scheduleSyncInventory();
-		verify(itemsRepository, never()).updateSingleItemStoreIfExists(anyLong(), anyInt());
 		verify(wdtErpInventoryPort).acknowledgeFail(eq(1L), eq("R1"), eq(st), any(), any(), any());
 	}
 
@@ -291,9 +288,9 @@ class WdtErpSyncServiceScheduleSyncInventoryTest {
 		verify(wdtErpInventoryPort, never()).acknowledgeFail(anyLong(), any(), any(), any(), any(), any());
 	}
 
-	/** §5 3-F-2-e：未支付占量扣减。 */
+	/** 旺店通同步只改账面，未支付占用已计入冻结，不再从 syn_stock 扣减。 */
 	@Test
-	void inv_unpaidHolding_reducesQuantity() {
+	void inv_unpaidHolding_writesWarehouseQtyAsBook() {
 		openSetting();
 		when(wdtErpSyncInventoryPromotionSupport.listActiveActivityItemBns(1L)).thenReturn(Set.of());
 		when(wdtErpInventoryPort.fetchWaitSyncPage(eq(1L), anyInt(), any(), any(), any()))
@@ -306,9 +303,7 @@ class WdtErpSyncServiceScheduleSyncInventoryTest {
 		Items it = new Items();
 		it.setItemId(11L);
 		when(itemsRepository.findByItemBnAndCompany("BN1", 1L)).thenReturn(it);
-		when(normalOrdersItemsMapper.sumUnpaidHoldingNumForItem(eq(1L), eq(11L), anyLong())).thenReturn(3L);
-		when(itemStoreService.saveItemStoreForWdtSync(11L, 17, 0L)).thenReturn(true);
 		service.scheduleSyncInventory();
-		verify(itemStoreService).saveItemStoreForWdtSync(11L, 17, 0L);
+		verify(itemStoreService).adjustBookStock(1L, 11L, 20, 0L);
 	}
 }

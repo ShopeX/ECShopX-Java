@@ -80,7 +80,7 @@ class CheckoutCartDistributorStoreOverlayServiceTest {
 		when(distributorItemSkuInfoForStoreService.findRow(38L, 8116L, 129L)).thenReturn(di);
 		EffectiveSource src = new EffectiveSource(true, true, true, EffectiveSource.SOURCE_GLOBAL);
 		when(onlineRuleInventoryService.effectiveSource(38L, 129L, 8116L)).thenReturn(src);
-		when(onlineRuleInventoryService.mergedSellable(src, 38L, 129L, 8116L)).thenReturn(12);
+		when(onlineRuleInventoryService.mergedBook(src, 38L, 129L, 8116L)).thenReturn(12);
 
 		Map<String, Object> gift = new LinkedHashMap<>();
 		gift.put("item_id", 8116L);
@@ -105,7 +105,7 @@ class CheckoutCartDistributorStoreOverlayServiceTest {
 		when(distributorItemSkuInfoForStoreService.findRow(38L, 8116L, 129L)).thenReturn(di);
 		EffectiveSource src = new EffectiveSource(true, false, true, EffectiveSource.SOURCE_GLOBAL);
 		when(onlineRuleInventoryService.effectiveSource(38L, 129L, 8116L)).thenReturn(src);
-		when(onlineRuleInventoryService.mergedSellable(src, 38L, 129L, 8116L)).thenReturn(20);
+		when(onlineRuleInventoryService.mergedBook(src, 38L, 129L, 8116L)).thenReturn(20);
 
 		Map<String, Object> gift = new LinkedHashMap<>();
 		gift.put("item_id", 8116L);
@@ -154,7 +154,7 @@ class CheckoutCartDistributorStoreOverlayServiceTest {
 
 		EffectiveSource source = new EffectiveSource(true, true, true, EffectiveSource.SOURCE_GLOBAL);
 		when(onlineRuleInventoryService.effectiveSource(38L, 129L, 8116L)).thenReturn(source);
-		when(onlineRuleInventoryService.mergedSellable(source, 38L, 129L, 8116L)).thenReturn(8);
+		when(onlineRuleInventoryService.mergedBook(source, 38L, 129L, 8116L)).thenReturn(8);
 
 		Map<String, Object> row = new LinkedHashMap<>();
 		row.put("item_id", 8116L);
