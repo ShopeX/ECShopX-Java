@@ -91,6 +91,7 @@ public class EmployeePurchaseOrderMinusItemStoreService {
 				longVal(od.get("order_id"), 0L));
 		List<OrderResourceLine> lines = orderResourceLineFactory.fromCreateParams(p);
 		orderStockResourcePort.freezeStock(companyId, orderId, lines);
+		writeFreezeSplitOntoItems(od, lines);
 
 		int deductFee;
 		if (PurchaseModeSupport.isPrepaidPoint(activity)) {
@@ -121,6 +122,40 @@ public class EmployeePurchaseOrderMinusItemStoreService {
 			}
 			memberActivityItemsAggregateService.addItemAggregate(
 					companyId, enterpriseId, activityId, userId, itemId, lineItemFee, num);
+		}
+	}
+
+	@SuppressWarnings("unchecked")
+	private static void writeFreezeSplitOntoItems(Map<String, Object> od, List<OrderResourceLine> lines) {
+		Object itemsRaw = od.get("items");
+		if (!(itemsRaw instanceof List<?> rawList) || lines == null) {
+			return;
+		}
+		int cursor = 0;
+		for (Object o : rawList) {
+			if (!(o instanceof Map<?, ?> raw)) {
+				continue;
+			}
+			Map<String, Object> item = (Map<String, Object>) raw;
+			long itemId = longVal(item.get("item_id"), 0L);
+			int num = intVal(item.get("num"), 0);
+			if (itemId <= 0L || num <= 0) {
+				continue;
+			}
+			while (cursor < lines.size()) {
+				OrderResourceLine line = lines.get(cursor++);
+				if (line == null) {
+					continue;
+				}
+				String pool = line.getPoolType() == null ? "" : line.getPoolType().trim();
+				if ("LIMIT".equalsIgnoreCase(pool) || "SECKILL_QUOTA".equalsIgnoreCase(pool)) {
+					continue;
+				}
+				if (line.getItemId() == itemId) {
+					item.put("store_pool_num", line.getStorePoolNum());
+					break;
+				}
+			}
 		}
 	}
 

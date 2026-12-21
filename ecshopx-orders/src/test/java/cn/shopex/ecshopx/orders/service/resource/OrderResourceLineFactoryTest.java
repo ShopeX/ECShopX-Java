@@ -84,6 +84,44 @@ class OrderResourceLineFactoryTest {
 	}
 
 	@Test
+	void employeeShareStoreLogisticsIsNotDualAndMatchesOrchestratorPool() {
+		when(onlineInventoryRuleConsumerPort.isOnlineInventoryRuleConsumerEnabled(COMPANY)).thenReturn(true);
+		NormalOrderCreateParams p = logisticsParams(10004L, 0L, true);
+		p.getParams().put("order_type", "normal_employee_purchase");
+		p.getOrderData().put("order_class", "employee_purchase");
+		p.getOrderData().put("if_share_store", true);
+		List<OrderResourceLine> lines = factory.fromCreateParams(p);
+		OrderResourceLine line = stockLine(lines);
+		assertThat(line.getPoolType()).isNotEqualTo("DUAL");
+		assertThat(line.getPoolType()).isEqualTo("PLATFORM");
+		assertThat(line.getOrderClass()).isNotEqualTo("employee_purchase");
+	}
+
+	@Test
+	void employeeShareStoreStoreStockRoutesDistributor() {
+		when(onlineInventoryRuleConsumerPort.isOnlineInventoryRuleConsumerEnabled(COMPANY)).thenReturn(true);
+		NormalOrderCreateParams p = logisticsParams(10004L, 0L, false);
+		p.getParams().put("order_type", "normal_employee_purchase");
+		p.getOrderData().put("order_class", "employee_purchase");
+		p.getOrderData().put("if_share_store", true);
+		List<OrderResourceLine> lines = factory.fromCreateParams(p);
+		assertThat(stockLine(lines).getPoolType()).isEqualTo("DISTRIBUTOR");
+	}
+
+	@Test
+	void employeeIndependentPoolKeptWhenShareStoreOff() {
+		NormalOrderCreateParams p = logisticsParams(10004L, 0L, true);
+		p.getParams().put("order_type", "normal_employee_purchase");
+		p.getParams().put("activity_id", 77L);
+		p.getOrderData().put("order_class", "employee_purchase");
+		p.getOrderData().put("if_share_store", false);
+		List<OrderResourceLine> lines = factory.fromCreateParams(p);
+		OrderResourceLine line = stockLine(lines);
+		assertThat(line.getOrderClass()).isEqualTo("employee_purchase");
+		assertThat(line.getSupplierId()).isEqualTo(77L);
+	}
+
+	@Test
 	void appendsLimitAndSeckillQuotaLines() {
 		when(onlineInventoryRuleConsumerPort.isOnlineInventoryRuleConsumerEnabled(COMPANY)).thenReturn(true);
 		NormalOrderCreateParams p = logisticsParams(10004L, 0L, true);

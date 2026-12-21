@@ -113,6 +113,8 @@ public class OrderResourceLineFactory {
 				if (employee && !employeeShareStore) {
 					lineOrderClass = "employee_purchase";
 					poolSupplierId = activityId;
+				} else if (employee && employeeShareStore) {
+					lineOrderClass = "normal";
 				} else if ("seckill".equalsIgnoreCase(orderClass)) {
 					poolSupplierId = firstLong(line.get("act_id"), line.get("seckill_id"), seckillId);
 				} else if ("groups".equalsIgnoreCase(orderClass)) {
@@ -123,6 +125,10 @@ public class OrderResourceLineFactory {
 					orderItemId = nextPersistedId(persisted, persistedCursor, itemId, stringVal(line.get("order_item_type")));
 				}
 				int storePoolNum = intVal(line.get("store_pool_num"), 0);
+				String orderItemType = stringVal(line.get("order_item_type"));
+				if (orderItemType.isEmpty()) {
+					orderItemType = gift ? "gift" : "normal";
+				}
 				lines.add(new OrderResourceLine(
 						orderItemId,
 						itemId,
@@ -134,7 +140,8 @@ public class OrderResourceLineFactory {
 						receiptType,
 						lineOrderClass,
 						presale,
-						gift));
+						gift,
+						orderItemType));
 			}
 		}
 		appendLimitLines(lines, od, orderDistributorId);
@@ -256,6 +263,16 @@ public class OrderResourceLineFactory {
 			return "GROUP";
 		}
 		if (employee && !employeeShareStore) {
+			return "PLATFORM";
+		}
+		if (employee && employeeShareStore) {
+			boolean totalStore = !Boolean.FALSE.equals(line.get("is_total_store"));
+			if ("logistics".equalsIgnoreCase(receiptType) && supplierId > 0L) {
+				return "SUPPLIER";
+			}
+			if (!totalStore && distributorId > 0L) {
+				return "DISTRIBUTOR";
+			}
 			return "PLATFORM";
 		}
 		if (!ruleConsumer && "logistics".equalsIgnoreCase(receiptType) && supplierId > 0L) {

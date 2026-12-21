@@ -26,16 +26,13 @@ import cn.shopex.ecshopx.common.resource.OrderPointResourcePort;
 import cn.shopex.ecshopx.common.resource.OrderQuotaResourcePort;
 import cn.shopex.ecshopx.common.resource.OrderResourceLine;
 import cn.shopex.ecshopx.common.resource.OrderStockResourcePort;
-import cn.shopex.ecshopx.orders.domain.NormalOrdersItems;
-import cn.shopex.ecshopx.orders.mapper.NormalOrdersItemsMapper;
 import cn.shopex.ecshopx.orders.service.normal.create.NormalOrderCreatePrePersistEnrichmentService;
 import cn.shopex.ecshopx.orders.service.normal.create.NormalOrderMarkdownApplyService;
 import cn.shopex.ecshopx.orders.service.normal.create.NormalOrderPointDeductFormatter;
 import cn.shopex.ecshopx.orders.service.resource.OrderResourceLineFactory;
-import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import cn.shopex.ecshopx.orders.service.resource.OrderRulePoolSplitPersister;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.regex.Pattern;
 import org.springframework.stereotype.Service;
@@ -58,7 +55,7 @@ public class ShopadminNormalOrderCreateTransactionalRunner {
 	private final OrderCouponResourcePort orderCouponResourcePort;
 	private final OrderPointResourcePort orderPointResourcePort;
 	private final OrderQuotaResourcePort orderQuotaResourcePort;
-	private final NormalOrdersItemsMapper normalOrdersItemsMapper;
+	private final OrderRulePoolSplitPersister orderRulePoolSplitPersister;
 
 	public ShopadminNormalOrderCreateTransactionalRunner(
 			NormalOrderPointDeductFormatter normalOrderPointDeductFormatter,
@@ -72,7 +69,7 @@ public class ShopadminNormalOrderCreateTransactionalRunner {
 			OrderCouponResourcePort orderCouponResourcePort,
 			OrderPointResourcePort orderPointResourcePort,
 			OrderQuotaResourcePort orderQuotaResourcePort,
-			NormalOrdersItemsMapper normalOrdersItemsMapper) {
+			OrderRulePoolSplitPersister orderRulePoolSplitPersister) {
 		this.normalOrderPointDeductFormatter = normalOrderPointDeductFormatter;
 		this.normalOrderMarkdownApplyService = normalOrderMarkdownApplyService;
 		this.normalOrderCreatePrePersistEnrichmentService = normalOrderCreatePrePersistEnrichmentService;
@@ -84,7 +81,7 @@ public class ShopadminNormalOrderCreateTransactionalRunner {
 		this.orderCouponResourcePort = orderCouponResourcePort;
 		this.orderPointResourcePort = orderPointResourcePort;
 		this.orderQuotaResourcePort = orderQuotaResourcePort;
-		this.normalOrdersItemsMapper = normalOrdersItemsMapper;
+		this.orderRulePoolSplitPersister = orderRulePoolSplitPersister;
 	}
 
 	@Transactional(rollbackFor = Exception.class)
@@ -121,37 +118,7 @@ public class ShopadminNormalOrderCreateTransactionalRunner {
 	}
 
 	private void persistRulePoolSplit(NormalOrderCreateParams p, List<OrderResourceLine> lines) {
-		if (lines == null || lines.isEmpty()) {
-			return;
-		}
-		long orderId = orderIdOf(p);
-		long companyId = companyIdOf(p);
-		if (orderId <= 0L || companyId <= 0L) {
-			return;
-		}
-		for (OrderResourceLine line : lines) {
-			if (line == null) {
-				continue;
-			}
-			String pool = line.getPoolType() == null ? "" : line.getPoolType().trim().toUpperCase(Locale.ROOT);
-			if (!"DUAL".equals(pool) && !"MERGED".equals(pool)) {
-				continue;
-			}
-			LambdaUpdateWrapper<NormalOrdersItems> uw = new LambdaUpdateWrapper<NormalOrdersItems>()
-					.eq(NormalOrdersItems::getOrderId, orderId)
-					.eq(NormalOrdersItems::getCompanyId, companyId)
-					.set(NormalOrdersItems::getStorePoolNum, line.getStorePoolNum())
-					.set(NormalOrdersItems::getIsTotalStore, line.getStorePoolNum() < line.getQty());
-			if (line.getOrderItemId() > 0L) {
-				uw.eq(NormalOrdersItems::getId, line.getOrderItemId());
-			} else if (line.getItemId() > 0L) {
-				uw.eq(NormalOrdersItems::getItemId, line.getItemId());
-			} else {
-				continue;
-			}
-			normalOrdersItemsMapper.update(null, uw);
-			line.setStorePoolSplitPersisted(true);
-		}
+		orderRulePoolSplitPersister.persist(companyIdOf(p), orderIdOf(p), lines);
 	}
 
 	private static void applyCrossBorderIdentityIfNeeded(NormalOrderCreateParams p) {

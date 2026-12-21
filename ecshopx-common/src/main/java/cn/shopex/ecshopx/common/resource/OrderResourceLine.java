@@ -48,6 +48,7 @@ public class OrderResourceLine {
 	private final String orderClass;
 	private final boolean presale;
 	private final boolean gift;
+	private final String orderItemType;
 
 	public OrderResourceLine(
 			long orderItemId,
@@ -61,6 +62,34 @@ public class OrderResourceLine {
 			String orderClass,
 			boolean presale,
 			boolean gift) {
+		this(
+				orderItemId,
+				itemId,
+				qty,
+				poolType,
+				distributorId,
+				supplierId,
+				storePoolNum,
+				receiptType,
+				orderClass,
+				presale,
+				gift,
+				gift ? "gift" : "normal");
+	}
+
+	public OrderResourceLine(
+			long orderItemId,
+			long itemId,
+			int qty,
+			String poolType,
+			long distributorId,
+			long supplierId,
+			int storePoolNum,
+			String receiptType,
+			String orderClass,
+			boolean presale,
+			boolean gift,
+			String orderItemType) {
 		this.orderItemId = orderItemId;
 		this.itemId = itemId;
 		this.qty = qty;
@@ -72,6 +101,8 @@ public class OrderResourceLine {
 		this.orderClass = orderClass == null ? "" : orderClass.trim();
 		this.presale = presale;
 		this.gift = gift;
+		String type = orderItemType == null ? "" : orderItemType.trim();
+		this.orderItemType = type.isEmpty() ? (gift ? "gift" : "normal") : type;
 	}
 
 	public long getOrderItemId() {
@@ -128,5 +159,9 @@ public class OrderResourceLine {
 
 	public boolean isGift() {
 		return gift;
+	}
+
+	public String getOrderItemType() {
+		return orderItemType;
 	}
 }

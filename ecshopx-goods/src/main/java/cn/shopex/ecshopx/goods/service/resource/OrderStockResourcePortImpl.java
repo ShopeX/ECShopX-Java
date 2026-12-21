@@ -395,7 +395,8 @@ public class OrderStockResourcePortImpl implements OrderStockResourcePort {
 				source.getReceiptType(),
 				source.getOrderClass(),
 				source.isPresale(),
-				source.isGift());
+				source.isGift(),
+				source.getOrderItemType());
 	}
 
 	private void applyPresale(long companyId, OrderResourceLine line, StockAction action) {
