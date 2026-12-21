@@ -118,6 +118,7 @@ class EmployeePurchaseTransactionalCancelRestoreTest {
 		when(normalOrdersItemsMapper.update(eq(null), any())).thenReturn(1);
 		when(orderPromotionsMapper.selectList(any())).thenReturn(List.of());
 		when(ordersRelActivityMapper.selectById(100L)).thenReturn(rel);
+		when(ordersRelActivityMapper.update(eq(null), any())).thenReturn(1);
 		when(orderNormalOrderItemsReadPort.listItems(1L, 100L))
 				.thenReturn(List.of(Map.of("item_id", 200L, "num", 2, "item_fee", 100)));
 
@@ -142,6 +143,7 @@ class EmployeePurchaseTransactionalCancelRestoreTest {
 		when(normalOrdersItemsMapper.update(eq(null), any())).thenReturn(1);
 		when(orderPromotionsMapper.selectList(any())).thenReturn(List.of());
 		when(ordersRelActivityMapper.selectById(100L)).thenReturn(rel);
+		when(ordersRelActivityMapper.update(eq(null), any())).thenReturn(1);
 		when(orderNormalOrderItemsReadPort.listItems(1L, 100L))
 				.thenReturn(List.of(Map.of("item_id", 200L, "num", 2, "item_fee", 100)));
 

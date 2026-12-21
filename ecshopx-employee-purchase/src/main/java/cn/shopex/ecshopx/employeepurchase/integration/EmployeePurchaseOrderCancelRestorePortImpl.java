@@ -25,6 +25,7 @@ import cn.shopex.ecshopx.employeepurchase.service.EmployeePurchaseOrderRestoreIt
 import cn.shopex.ecshopx.employeepurchase.service.EmployeePurchasePrepaidRestoreService;
 import cn.shopex.ecshopx.employeepurchase.service.passphrase.EmployeePurchasePassphraseOrderService;
 import cn.shopex.ecshopx.employeepurchase.support.PurchaseModeSupport;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -167,12 +168,20 @@ public class EmployeePurchaseOrderCancelRestorePortImpl implements EmployeePurch
 		if (items == null || items.isEmpty()) {
 			return;
 		}
+		if (!claimCancelRestore(companyId, orderId)) {
+			OrdersRelActivity latest = ordersRelActivityMapper.selectById(orderId);
+			if (latest != null && companyIdMatches(latest, companyId)) {
+				employeePurchasePassphraseOrderService.releaseQuotaOnCancel(latest);
+			}
+			markRestoredInCurrentTx(orderId);
+			return;
+		}
+		rel.setCancelRestoreDone(true);
 
 		if (PurchaseModeSupport.isPrepaidPoint(rel.getPurchaseMode())) {
 			employeePurchasePrepaidRestoreService.restoreRemainingOrPartial(rel, 0);
 			employeePurchaseOrderRestoreItemStoreService.restoreItemStoreAndAggregate(
 					companyId, rel, 0, items);
-			markCancelRestoreDone(rel);
 			markRestoredInCurrentTx(orderId);
 			return;
 		}
@@ -180,13 +189,23 @@ public class EmployeePurchaseOrderCancelRestorePortImpl implements EmployeePurch
 		int itemFee = resolveItemFee(header, items);
 		employeePurchaseOrderRestoreItemStoreService.restoreItemStoreAndAggregate(
 				companyId, rel, itemFee, items);
-		markCancelRestoreDone(rel);
 		markRestoredInCurrentTx(orderId);
 	}
 
-	private void markCancelRestoreDone(OrdersRelActivity rel) {
-		rel.setCancelRestoreDone(true);
-		ordersRelActivityMapper.updateById(rel);
+	private boolean claimCancelRestore(long companyId, long orderId) {
+		int claimed =
+				ordersRelActivityMapper.update(
+						null,
+						new LambdaUpdateWrapper<OrdersRelActivity>()
+								.eq(OrdersRelActivity::getOrderId, orderId)
+								.eq(OrdersRelActivity::getCompanyId, companyId)
+								.and(
+										w ->
+												w.isNull(OrdersRelActivity::getCancelRestoreDone)
+														.or()
+														.eq(OrdersRelActivity::getCancelRestoreDone, false))
+								.set(OrdersRelActivity::getCancelRestoreDone, true));
+		return claimed > 0;
 	}
 
 	@SuppressWarnings("unchecked")
