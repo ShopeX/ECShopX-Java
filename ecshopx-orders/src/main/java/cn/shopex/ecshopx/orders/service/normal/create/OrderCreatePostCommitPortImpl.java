@@ -104,29 +104,12 @@ public class OrderCreatePostCommitPortImpl implements OrderCreatePostCommitPort 
 			}
 		}
 		saveOrderRelZitiIfNeeded(p);
-		orderCreateCouponConsumePort.consumeIfNeeded(p);
 		orderDirectedCrowdDiscountPort.persistUserTotalDiscountIfNeeded(p);
 		Map<String, Object> pr = p.getParams();
 		long companyId = longVal(pr.get("company_id"), 0L);
 		long operatorId = longVal(pr.get("operator_id"), 0L);
 		Map<String, Object> od = p.getOrderData();
 		long userId = longVal(od != null ? od.get("user_id") : 0L, 0L);
-		int pointUse = intVal(od != null ? od.get("point_use") : 0, 0);
-		String payType = od == null ? "" : String.valueOf(od.getOrDefault("pay_type", ""));
-		String orderClassEarly = od == null ? "" : stringVal(od.get("order_class"));
-		int orderPoint = intVal(od != null ? od.get("point") : 0, 0);
-		// 积分商城（纯积分 / 混合）统一在创建时扣 order.point；失败抛错致整单回滚。
-		// 与下方普通商城「积分抵扣现金」互斥，避免双扣。
-		if ("pointsmall".equals(orderClassEarly)
-				&& orderPoint > 0
-				&& companyId > 0L
-				&& userId > 0L) {
-			pointMemberAddPointService.addPointForManualAdjustment(
-					userId, companyId, orderPoint, false, "购物扣减积分");
-		} else if (companyId > 0L && userId > 0L && pointUse > 0 && !"point".equals(payType)) {
-			pointMemberAddPointService.addPointForManualAdjustment(
-					userId, companyId, pointUse, false, "订单抵扣积分");
-		}
 		emptyCartIfSupported(p, companyId, operatorId, userId, od, pr);
 		Map<String, Object> res = p.getOrdersInsertResult();
 

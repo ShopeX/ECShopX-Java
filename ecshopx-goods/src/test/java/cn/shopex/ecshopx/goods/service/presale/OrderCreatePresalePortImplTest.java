@@ -23,7 +23,6 @@ import cn.shopex.ecshopx.goods.repository.GoodsPresaleConfigRepository;
 import cn.shopex.ecshopx.goods.repository.ItemsRepository;
 import java.util.Optional;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
@@ -98,8 +97,11 @@ class OrderCreatePresalePortImplTest {
 		Items sku = new Items();
 		sku.setItemId(ITEM_A);
 		sku.setPrice((int) price);
+		sku.setPresaleStock(100);
+		sku.setPresaleStockFrozen(0);
 		when(itemsRepository.listByCompanyIdAndGoodsId(COMPANY_ID, GOODS_ID, false))
 				.thenReturn(List.of(sku));
+		when(itemsRepository.getByItemIdAndCompany(ITEM_A, COMPANY_ID)).thenReturn(sku);
 	}
 
 	private PresaleOrderPrepareParams params(int qty) {
@@ -168,33 +170,25 @@ class OrderCreatePresalePortImplTest {
 		verify(stockService, never()).tryDecrease(anyLong(), anyInt());
 	}
 
-	/** AC-004：多 SKU 部分扣减失败时回滚已扣部分。 */
+	/** 预售准备只校验库存，不扣 presale_stock。 */
 	@Test
-	void rollsBackEarlierDecreasesWhenLaterSkuFails() {
+	void rejectsWhenPresaleStockInsufficientWithoutDeducting() {
 		int now = (int) java.time.Instant.now().getEpochSecond();
 		GoodsPresaleConfig c = depositConfig(now - 3600, now + 86400);
 		when(presaleConfigRepository.findByCompanyAndGoods(COMPANY_ID, GOODS_ID)).thenReturn(c);
 		Items a = new Items();
 		a.setItemId(ITEM_A);
 		a.setPrice(10000);
-		Items b = new Items();
-		b.setItemId(3002L);
-		b.setPrice(20000);
-		when(itemsRepository.listByCompanyIdAndGoodsId(COMPANY_ID, GOODS_ID, false)).thenReturn(List.of(a, b));
-		when(stockService.tryDecrease(ITEM_A, 1)).thenReturn(true);
-		when(stockService.tryDecrease(3002L, 1)).thenReturn(false);
+		a.setPresaleStock(0);
+		a.setPresaleStockFrozen(0);
+		when(itemsRepository.listByCompanyIdAndGoodsId(COMPANY_ID, GOODS_ID, false)).thenReturn(List.of(a));
+		when(itemsRepository.getByItemIdAndCompany(ITEM_A, COMPANY_ID)).thenReturn(a);
 
-		Map<Long, Integer> qty = new HashMap<>();
-		qty.put(ITEM_A, 1);
-		qty.put(3002L, 1);
-
-		assertThatThrownBy(() -> service.preparePresaleOrder(
-						new PresaleOrderPrepareParams(COMPANY_ID, USER_ID, GOODS_ID, qty, "9000002")))
+		assertThatThrownBy(() -> service.preparePresaleOrder(params(1)))
 				.isInstanceOf(ResourceException.class)
 				.hasMessageContaining("预售库存不足");
 
-		verify(stockService).release(ITEM_A, 1);
-		verify(stockService, never()).release(3002L, 1);
+		verify(stockService, never()).tryDecrease(anyLong(), anyInt());
 	}
 
 	/** AC-001/002：成功创建准备结果，金额按比例拆分（D=floor(总额×20%)），快照含规则与 SKU 明细。 */
@@ -204,7 +198,6 @@ class OrderCreatePresalePortImplTest {
 		GoodsPresaleConfig c = depositConfig(now - 3600, now + 86400);
 		when(presaleConfigRepository.findByCompanyAndGoods(COMPANY_ID, GOODS_ID)).thenReturn(c);
 		when(limitReservationPort.sumActiveQty(COMPANY_ID, USER_ID, GOODS_ID)).thenReturn(0L);
-		when(stockService.tryDecrease(eq(ITEM_A), anyInt())).thenReturn(true);
 		mockSku(12345);
 
 		PresaleOrderContext ctx = service.preparePresaleOrder(params(3));
@@ -218,7 +211,7 @@ class OrderCreatePresalePortImplTest {
 		assertThat(ctx.windowStart()).isEqualTo(now - 3600L);
 		assertThat(ctx.limitRemain()).isNull();
 		assertThat(ctx.snapshotJson()).contains("\"presale_type\":\"deposit\"").contains("\"item_id\":" + ITEM_A);
-		verify(stockService).tryDecrease(ITEM_A, 3);
+		verify(stockService, never()).tryDecrease(anyLong(), anyInt());
 	}
 
 	/** 按金额模式：D=固定金额，T=总额-D。 */
@@ -231,7 +224,6 @@ class OrderCreatePresalePortImplTest {
 		c.setDepositRatio(null);
 		when(presaleConfigRepository.findByCompanyAndGoods(COMPANY_ID, GOODS_ID)).thenReturn(c);
 		when(limitReservationPort.sumActiveQty(COMPANY_ID, USER_ID, GOODS_ID)).thenReturn(0L);
-		when(stockService.tryDecrease(eq(ITEM_A), anyInt())).thenReturn(true);
 		mockSku(10000);
 
 		PresaleOrderContext ctx = service.preparePresaleOrder(params(1));
@@ -246,7 +238,6 @@ class OrderCreatePresalePortImplTest {
 		GoodsPresaleConfig c = depositConfig(now - 3600, now + 86400);
 		when(presaleConfigRepository.findByCompanyAndGoods(COMPANY_ID, GOODS_ID)).thenReturn(c);
 		when(limitReservationPort.sumActiveQty(COMPANY_ID, USER_ID, GOODS_ID)).thenReturn(0L);
-		when(stockService.tryDecrease(eq(ITEM_A), anyInt())).thenReturn(true);
 		when(productModelReader.getProductModel(COMPANY_ID)).thenReturn("standard");
 		mockSku(200);
 		DistributorItems di = new DistributorItems();

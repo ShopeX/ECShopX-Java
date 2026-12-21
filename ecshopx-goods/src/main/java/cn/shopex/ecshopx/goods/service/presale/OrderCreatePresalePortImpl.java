@@ -14,7 +14,6 @@ import cn.shopex.ecshopx.goods.repository.GoodsPresaleConfigRepository;
 import cn.shopex.ecshopx.goods.repository.ItemsRepository;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Instant;
-import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -27,7 +26,7 @@ import org.springframework.stereotype.Service;
  * <p>链路（开发逻辑整理 §6 / v0.5.1 单扣口径）：
  * 窗口校验（未开启返回开始时间 / 已截止拒单）→ 会员等级校验（special_user_only）→
  * 限购资格校验（已购定金后合计 vs limit_num，独立于库存）→
- * 预售库存条件原子扣减（多 SKU 部分失败回滚已扣，AC-004）→ 规则/金额快照（AC-002）。
+ * 预售可用库存校验（不扣 presale_stock）→ 规则/金额快照（AC-002）。
  * 普通库存不参与（v0.5.1）；优惠/积分/储值拆分由 10824 增量写入节点与快照。
  */
 @Service
@@ -97,8 +96,8 @@ public class OrderCreatePresalePortImpl implements OrderCreatePresalePort {
 			throw new ResourceException("预售商品金额异常");
 		}
 
-		// AC-004：多 SKU 顺序扣减，部分失败回滚已扣部分
-		decreaseStocksWithRollback(params.qtyByItemId());
+		// 下单只校验可用预售库存，冻结改由落单后 freezeStock 完成
+		assertPresaleStockAvailable(params.companyId(), params.qtyByItemId());
 
 		int depositAmount = 0;
 		int tailAmount = 0;
@@ -111,7 +110,6 @@ public class OrderCreatePresalePortImpl implements OrderCreatePresalePort {
 				depositAmount = 1;
 			}
 			if (depositAmount >= itemTotalFee) {
-				releaseStocks(List.copyOf(params.qtyByItemId().entrySet()));
 				throw new ResourceException("定金金额必须小于商品金额");
 			}
 			tailAmount = itemTotalFee - depositAmount;
@@ -123,7 +121,6 @@ public class OrderCreatePresalePortImpl implements OrderCreatePresalePort {
 		if (Boolean.TRUE.equals(config.getLimitEnabled())) {
 			long orderId = parseOrderId(params.idempotentKey());
 			if (orderId <= 0) {
-				releaseStocks(List.copyOf(params.qtyByItemId().entrySet()));
 				throw new ResourceException("预售限购占坑缺少订单号");
 			}
 			int requested =
@@ -259,21 +256,14 @@ public class OrderCreatePresalePortImpl implements OrderCreatePresalePort {
 		return prices;
 	}
 
-	private void decreaseStocksWithRollback(Map<Long, Integer> qtyByItemId) {
-		List<Map.Entry<Long, Integer>> done = new ArrayList<>();
+	private void assertPresaleStockAvailable(long companyId, Map<Long, Integer> qtyByItemId) {
 		for (Map.Entry<Long, Integer> e : qtyByItemId.entrySet()) {
-			if (stockService.tryDecrease(e.getKey(), e.getValue())) {
-				done.add(e);
-				continue;
+			Items sku = itemsRepository.getByItemIdAndCompany(e.getKey(), companyId);
+			int book = sku == null || sku.getPresaleStock() == null ? 0 : sku.getPresaleStock();
+			int frozen = sku == null || sku.getPresaleStockFrozen() == null ? 0 : sku.getPresaleStockFrozen();
+			if (book - frozen < e.getValue()) {
+				throw new ResourceException("预售库存不足");
 			}
-			releaseStocks(done);
-			throw new ResourceException("预售库存不足");
-		}
-	}
-
-	private void releaseStocks(List<Map.Entry<Long, Integer>> qtyEntries) {
-		for (Map.Entry<Long, Integer> e : qtyEntries) {
-			stockService.release(e.getKey(), e.getValue());
 		}
 	}
 

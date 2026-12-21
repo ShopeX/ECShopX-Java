@@ -18,18 +18,28 @@ package cn.shopex.ecshopx.orders.service.normal.shopadmin;
 
 import cn.shopex.ecshopx.common.exception.ResourceException;
 import cn.shopex.ecshopx.common.order.normal.NormalOrderCreateParams;
-import cn.shopex.ecshopx.common.order.normal.OrderCreateInventoryPort;
 import cn.shopex.ecshopx.common.order.normal.OrderCreateMemberTaskExtendPort;
 import cn.shopex.ecshopx.common.order.normal.OrderCreatePersistencePort;
 import cn.shopex.ecshopx.common.order.normal.OrderCreatePostCommitPort;
+import cn.shopex.ecshopx.common.resource.OrderCouponResourcePort;
+import cn.shopex.ecshopx.common.resource.OrderPointResourcePort;
+import cn.shopex.ecshopx.common.resource.OrderQuotaResourcePort;
+import cn.shopex.ecshopx.common.resource.OrderResourceLine;
+import cn.shopex.ecshopx.common.resource.OrderStockResourcePort;
+import cn.shopex.ecshopx.orders.domain.NormalOrdersItems;
+import cn.shopex.ecshopx.orders.mapper.NormalOrdersItemsMapper;
+import cn.shopex.ecshopx.orders.service.normal.create.NormalOrderCreatePrePersistEnrichmentService;
+import cn.shopex.ecshopx.orders.service.normal.create.NormalOrderMarkdownApplyService;
+import cn.shopex.ecshopx.orders.service.normal.create.NormalOrderPointDeductFormatter;
+import cn.shopex.ecshopx.orders.service.resource.OrderResourceLineFactory;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import jakarta.servlet.http.HttpServletRequest;
+import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.regex.Pattern;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import cn.shopex.ecshopx.orders.service.normal.create.NormalOrderPointDeductFormatter;
-import cn.shopex.ecshopx.orders.service.normal.create.NormalOrderCreatePrePersistEnrichmentService;
-import cn.shopex.ecshopx.orders.service.normal.create.NormalOrderMarkdownApplyService;
 
 @Service
 public class ShopadminNormalOrderCreateTransactionalRunner {
@@ -42,8 +52,13 @@ public class ShopadminNormalOrderCreateTransactionalRunner {
 	private final NormalOrderCreatePrePersistEnrichmentService normalOrderCreatePrePersistEnrichmentService;
 	private final OrderCreatePersistencePort orderCreatePersistencePort;
 	private final OrderCreateMemberTaskExtendPort orderCreateMemberTaskExtendPort;
-	private final OrderCreateInventoryPort orderCreateInventoryPort;
 	private final OrderCreatePostCommitPort orderCreatePostCommitPort;
+	private final OrderResourceLineFactory orderResourceLineFactory;
+	private final OrderStockResourcePort orderStockResourcePort;
+	private final OrderCouponResourcePort orderCouponResourcePort;
+	private final OrderPointResourcePort orderPointResourcePort;
+	private final OrderQuotaResourcePort orderQuotaResourcePort;
+	private final NormalOrdersItemsMapper normalOrdersItemsMapper;
 
 	public ShopadminNormalOrderCreateTransactionalRunner(
 			NormalOrderPointDeductFormatter normalOrderPointDeductFormatter,
@@ -51,15 +66,25 @@ public class ShopadminNormalOrderCreateTransactionalRunner {
 			NormalOrderCreatePrePersistEnrichmentService normalOrderCreatePrePersistEnrichmentService,
 			OrderCreatePersistencePort orderCreatePersistencePort,
 			OrderCreateMemberTaskExtendPort orderCreateMemberTaskExtendPort,
-			OrderCreateInventoryPort orderCreateInventoryPort,
-			OrderCreatePostCommitPort orderCreatePostCommitPort) {
+			OrderCreatePostCommitPort orderCreatePostCommitPort,
+			OrderResourceLineFactory orderResourceLineFactory,
+			OrderStockResourcePort orderStockResourcePort,
+			OrderCouponResourcePort orderCouponResourcePort,
+			OrderPointResourcePort orderPointResourcePort,
+			OrderQuotaResourcePort orderQuotaResourcePort,
+			NormalOrdersItemsMapper normalOrdersItemsMapper) {
 		this.normalOrderPointDeductFormatter = normalOrderPointDeductFormatter;
 		this.normalOrderMarkdownApplyService = normalOrderMarkdownApplyService;
 		this.normalOrderCreatePrePersistEnrichmentService = normalOrderCreatePrePersistEnrichmentService;
 		this.orderCreatePersistencePort = orderCreatePersistencePort;
 		this.orderCreateMemberTaskExtendPort = orderCreateMemberTaskExtendPort;
-		this.orderCreateInventoryPort = orderCreateInventoryPort;
 		this.orderCreatePostCommitPort = orderCreatePostCommitPort;
+		this.orderResourceLineFactory = orderResourceLineFactory;
+		this.orderStockResourcePort = orderStockResourcePort;
+		this.orderCouponResourcePort = orderCouponResourcePort;
+		this.orderPointResourcePort = orderPointResourcePort;
+		this.orderQuotaResourcePort = orderQuotaResourcePort;
+		this.normalOrdersItemsMapper = normalOrdersItemsMapper;
 	}
 
 	@Transactional(rollbackFor = Exception.class)
@@ -68,7 +93,7 @@ public class ShopadminNormalOrderCreateTransactionalRunner {
 		persistPreparedSnapshot(p);
 	}
 
-	/** 店务延迟建单：计价/改价/积分抵扣已在写缓存前完成，此处只落库并扣资源。 */
+	/** 店务延迟建单：计价/改价/积分抵扣已在写缓存前完成，此处不得扣库存。 */
 	public void preparePricingSnapshot(NormalOrderCreateParams p) {
 		applyCrossBorderIdentityIfNeeded(p);
 		normalOrderPointDeductFormatter.applyIfNeeded(p);
@@ -80,8 +105,53 @@ public class ShopadminNormalOrderCreateTransactionalRunner {
 	@Transactional(rollbackFor = Exception.class)
 	public void persistPreparedSnapshot(NormalOrderCreateParams p) {
 		orderCreatePersistencePort.persistOrder(p);
-		orderCreateInventoryPort.minusStores(p);
+		List<OrderResourceLine> lines = orderResourceLineFactory.fromCreateParams(p);
+		long companyId = companyIdOf(p);
+		long userId = userIdOf(p);
+		long orderId = orderIdOf(p);
+		orderStockResourcePort.freezeStock(companyId, orderId, lines);
+		orderCouponResourcePort.freezeCoupon(companyId, userId, orderId, orderResourceLineFactory.couponCodesOf(p));
+		orderPointResourcePort.freezePoint(companyId, userId, orderId, pointOf(p));
+		orderQuotaResourcePort.reserveQuota(companyId, userId, orderId, lines);
+		persistRulePoolSplit(p, lines);
+		orderCouponResourcePort.confirmCoupon(companyId, userId, orderId);
+		orderPointResourcePort.confirmPoint(companyId, userId, orderId, pointOf(p));
+		orderQuotaResourcePort.confirmQuota(companyId, orderId);
 		orderCreatePostCommitPort.runAfterOrderInsert(p);
+	}
+
+	private void persistRulePoolSplit(NormalOrderCreateParams p, List<OrderResourceLine> lines) {
+		if (lines == null || lines.isEmpty()) {
+			return;
+		}
+		long orderId = orderIdOf(p);
+		long companyId = companyIdOf(p);
+		if (orderId <= 0L || companyId <= 0L) {
+			return;
+		}
+		for (OrderResourceLine line : lines) {
+			if (line == null) {
+				continue;
+			}
+			String pool = line.getPoolType() == null ? "" : line.getPoolType().trim().toUpperCase(Locale.ROOT);
+			if (!"DUAL".equals(pool) && !"MERGED".equals(pool)) {
+				continue;
+			}
+			LambdaUpdateWrapper<NormalOrdersItems> uw = new LambdaUpdateWrapper<NormalOrdersItems>()
+					.eq(NormalOrdersItems::getOrderId, orderId)
+					.eq(NormalOrdersItems::getCompanyId, companyId)
+					.set(NormalOrdersItems::getStorePoolNum, line.getStorePoolNum())
+					.set(NormalOrdersItems::getIsTotalStore, line.getStorePoolNum() < line.getQty());
+			if (line.getOrderItemId() > 0L) {
+				uw.eq(NormalOrdersItems::getId, line.getOrderItemId());
+			} else if (line.getItemId() > 0L) {
+				uw.eq(NormalOrdersItems::getItemId, line.getItemId());
+			} else {
+				continue;
+			}
+			normalOrdersItemsMapper.update(null, uw);
+			line.setStorePoolSplitPersisted(true);
+		}
 	}
 
 	private static void applyCrossBorderIdentityIfNeeded(NormalOrderCreateParams p) {
@@ -100,6 +170,54 @@ public class ShopadminNormalOrderCreateTransactionalRunner {
 		od.put("identity_id", identityId);
 		od.put("identity_name", String.valueOf(pr.getOrDefault("identity_name", "")));
 		od.put("type", 1);
+	}
+
+	private static long companyIdOf(NormalOrderCreateParams p) {
+		return firstLong(
+				p.getOrdersInsertResult() == null ? null : p.getOrdersInsertResult().get("company_id"),
+				p.getOrderData() == null ? null : p.getOrderData().get("company_id"),
+				p.getParams() == null ? null : p.getParams().get("company_id"));
+	}
+
+	private static long userIdOf(NormalOrderCreateParams p) {
+		return firstLong(
+				p.getOrdersInsertResult() == null ? null : p.getOrdersInsertResult().get("user_id"),
+				p.getOrderData() == null ? null : p.getOrderData().get("user_id"),
+				p.getParams() == null ? null : p.getParams().get("user_id"));
+	}
+
+	private static long orderIdOf(NormalOrderCreateParams p) {
+		return firstLong(
+				p.getOrdersInsertResult() == null ? null : p.getOrdersInsertResult().get("order_id"),
+				p.getOrderData() == null ? null : p.getOrderData().get("order_id"));
+	}
+
+	private static int pointOf(NormalOrderCreateParams p) {
+		return p.getOrderData() == null ? 0 : intFrom(p.getOrderData().get("point_use"));
+	}
+
+	private static long firstLong(Object... values) {
+		for (Object v : values) {
+			long n = longFrom(v);
+			if (n > 0L) {
+				return n;
+			}
+		}
+		return 0L;
+	}
+
+	private static long longFrom(Object v) {
+		if (v == null) {
+			return 0L;
+		}
+		if (v instanceof Number n) {
+			return n.longValue();
+		}
+		try {
+			return Long.parseLong(v.toString().trim());
+		} catch (NumberFormatException e) {
+			return 0L;
+		}
 	}
 
 	private static int intFrom(Object v) {

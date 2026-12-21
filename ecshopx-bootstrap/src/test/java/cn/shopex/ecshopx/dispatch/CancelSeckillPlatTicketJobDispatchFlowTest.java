@@ -118,7 +118,7 @@ class CancelSeckillPlatTicketJobDispatchFlowTest {
 		runtime.consume(msg, 1);
 
 		verify(hashOps).delete("ticket-key-1", "99");
-		verify(hashOps).increment("seckill-key-1", "store_200", 3L);
+		verify(hashOps, never()).increment("seckill-key-1", "store_200", 3L);
 	}
 
 	@Test

@@ -127,7 +127,7 @@ class OrderCreatePostCommitPortImplSendPayRemindTest {
 
 		port.runAfterOrderInsert(p);
 
-		verify(orderCreateCouponConsumePort, times(1)).consumeIfNeeded(any());
+		verify(orderCreateCouponConsumePort, times(0)).consumeIfNeeded(any());
 		verify(sendPayOrdersRemindJobDispatchPublisher, times(1)).publish(orderDataCaptor.capture());
 		Map<String, Object> published = orderDataCaptor.getValue();
 		assertEquals(42L, published.get("order_id"));

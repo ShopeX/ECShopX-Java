@@ -16,13 +16,13 @@
 
 package cn.shopex.ecshopx.employeepurchase.service;
 
-import cn.shopex.ecshopx.common.exception.ResourceException;
-import cn.shopex.ecshopx.common.inventory.ItemInventoryLineContext;
 import cn.shopex.ecshopx.common.order.normal.NormalOrderCreateParams;
+import cn.shopex.ecshopx.common.resource.OrderResourceLine;
+import cn.shopex.ecshopx.common.resource.OrderStockResourcePort;
 import cn.shopex.ecshopx.employeepurchase.domain.Activities;
 import cn.shopex.ecshopx.employeepurchase.service.passphrase.EmployeePurchasePassphraseOrderService;
 import cn.shopex.ecshopx.employeepurchase.support.PurchaseModeSupport;
-import cn.shopex.ecshopx.goods.service.items.ItemInventoryOrchestratorService;
+import cn.shopex.ecshopx.orders.service.resource.OrderResourceLineFactory;
 import java.util.List;
 import java.util.Map;
 import org.springframework.stereotype.Service;
@@ -33,24 +33,24 @@ public class EmployeePurchaseOrderMinusItemStoreService {
 
 	private final EmployeePurchasePassphraseOrderService employeePurchasePassphraseOrderService;
 	private final EmployeePurchaseActivityDataService employeePurchaseActivityDataService;
-	private final ActivityItemStoreService activityItemStoreService;
 	private final MemberActivityAggregateService memberActivityAggregateService;
 	private final MemberActivityItemsAggregateService memberActivityItemsAggregateService;
-	private final ItemInventoryOrchestratorService itemInventoryOrchestratorService;
+	private final OrderStockResourcePort orderStockResourcePort;
+	private final OrderResourceLineFactory orderResourceLineFactory;
 
 	public EmployeePurchaseOrderMinusItemStoreService(
 			EmployeePurchasePassphraseOrderService employeePurchasePassphraseOrderService,
 			EmployeePurchaseActivityDataService employeePurchaseActivityDataService,
-			ActivityItemStoreService activityItemStoreService,
 			MemberActivityAggregateService memberActivityAggregateService,
 			MemberActivityItemsAggregateService memberActivityItemsAggregateService,
-			ItemInventoryOrchestratorService itemInventoryOrchestratorService) {
+			OrderStockResourcePort orderStockResourcePort,
+			OrderResourceLineFactory orderResourceLineFactory) {
 		this.employeePurchasePassphraseOrderService = employeePurchasePassphraseOrderService;
 		this.employeePurchaseActivityDataService = employeePurchaseActivityDataService;
-		this.activityItemStoreService = activityItemStoreService;
 		this.memberActivityAggregateService = memberActivityAggregateService;
 		this.memberActivityItemsAggregateService = memberActivityItemsAggregateService;
-		this.itemInventoryOrchestratorService = itemInventoryOrchestratorService;
+		this.orderStockResourcePort = orderStockResourcePort;
+		this.orderResourceLineFactory = orderResourceLineFactory;
 	}
 
 	public void applyAfterOrderInsert(NormalOrderCreateParams p) {
@@ -79,28 +79,18 @@ public class EmployeePurchaseOrderMinusItemStoreService {
 		Activities activity =
 				employeePurchaseActivityDataService.requireActivityWithEnterpriseOrThrow(
 						companyId, activityId, enterpriseId);
+		od.put("if_share_store", Boolean.TRUE.equals(activity.getIfShareStore()));
 
 		Object itemsRaw = od.get("items");
 		if (!(itemsRaw instanceof List<?> rawList) || rawList.isEmpty()) {
 			return;
 		}
 
-		if (!Boolean.TRUE.equals(activity.getIfShareStore())) {
-			for (Object o : rawList) {
-				if (!(o instanceof Map<?, ?> row)) {
-					continue;
-				}
-				Map<String, Object> item = (Map<String, Object>) row;
-				long itemId = longVal(item.get("item_id"), 0L);
-				int num = intVal(item.get("num"), 0);
-				if (itemId <= 0L || num <= 0) {
-					continue;
-				}
-				activityItemStoreService.minusActivityItemStore(companyId, activityId, itemId, num);
-			}
-		} else {
-			minusGenericItemStore(od, companyId, rawList);
-		}
+		long orderId = longVal(
+				p.getOrdersInsertResult() == null ? null : p.getOrdersInsertResult().get("order_id"),
+				longVal(od.get("order_id"), 0L));
+		List<OrderResourceLine> lines = orderResourceLineFactory.fromCreateParams(p);
+		orderStockResourcePort.freezeStock(companyId, orderId, lines);
 
 		int deductFee;
 		if (PurchaseModeSupport.isPrepaidPoint(activity)) {
@@ -131,33 +121,6 @@ public class EmployeePurchaseOrderMinusItemStoreService {
 			}
 			memberActivityItemsAggregateService.addItemAggregate(
 					companyId, enterpriseId, activityId, userId, itemId, lineItemFee, num);
-		}
-	}
-
-	@SuppressWarnings("unchecked")
-	private void minusGenericItemStore(Map<String, Object> od, long companyId, List<?> rawList) {
-		String receiptType = stringVal(od.get("receipt_type"));
-		for (Object o : rawList) {
-			if (!(o instanceof Map<?, ?> row)) {
-				continue;
-			}
-			Map<String, Object> line = (Map<String, Object>) row;
-			long itemId = longVal(line.get("item_id"), 0L);
-			int num = intVal(line.get("num"), 0);
-			if (itemId <= 0L || num <= 0) {
-				continue;
-			}
-			long distributorId = longVal(line.get("distributor_id"), 0L);
-			boolean isTotalStore = !Boolean.FALSE.equals(line.get("is_total_store"));
-			long supplierId = longVal(line.get("supplier_id"), 0L);
-			boolean ok =
-					itemInventoryOrchestratorService.minusItemStore(
-							ItemInventoryLineContext.of(
-									companyId, itemId, supplierId, distributorId, isTotalStore, receiptType, 0L),
-							num);
-			if (!ok) {
-				throw new ResourceException("商品库存不足");
-			}
 		}
 	}
 

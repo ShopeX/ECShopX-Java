@@ -20,6 +20,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -140,6 +141,17 @@ class OrderStockResourcePortImplTest {
 		port.freezeStock(1L, 100L, List.of(line));
 		verify(hashOperations).increment("employeePurchaseActivityItemStore:1:7", "store_16", -3L);
 		assertEquals(5, port.lastFrozen());
+	}
+
+	@Test
+	void freezeStockSkipsLimitAndSeckillQuotaLines() {
+		OrderResourceLine limit =
+				new OrderResourceLine(1L, 16L, 2, "LIMIT", 0L, 88L, 0, "logistics", "normal", false, false);
+		OrderResourceLine seckillQuota =
+				new OrderResourceLine(2L, 16L, 1, "SECKILL_QUOTA", 0L, 77L, 1990, "logistics", "seckill", false, false);
+		port.freezeStock(1L, 100L, List.of(limit, seckillQuota));
+		verify(itemsMapper, never()).selectOne(any());
+		verify(itemsMapper, never()).update(any(), any());
 	}
 
 	@Test

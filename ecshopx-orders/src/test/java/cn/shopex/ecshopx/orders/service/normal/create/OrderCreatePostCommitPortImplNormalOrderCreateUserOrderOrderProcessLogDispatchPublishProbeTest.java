@@ -139,7 +139,7 @@ class OrderCreatePostCommitPortImplNormalOrderCreateUserOrderOrderProcessLogDisp
 		assertEquals("订单创建", payload.get("remarks"));
 		assertEquals("订单号：70001，订单创建", payload.get("detail"));
 		assertEquals(new LinkedHashMap<>(pr), payload.get("params"));
-		verify(orderCreateCouponConsumePort, times(1)).consumeIfNeeded(any());
+		verify(orderCreateCouponConsumePort, times(0)).consumeIfNeeded(any());
 	}
 
 	@Test

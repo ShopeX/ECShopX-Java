@@ -137,6 +137,10 @@ public class OrderStockResourcePortImpl implements OrderStockResourcePort {
 			if (line == null || line.getQty() <= 0 || line.getItemId() <= 0L) {
 				continue;
 			}
+			String poolSkip = line.getPoolType() == null ? "" : line.getPoolType().trim().toUpperCase(Locale.ROOT);
+			if ("LIMIT".equals(poolSkip) || "SECKILL_QUOTA".equals(poolSkip)) {
+				continue;
+			}
 			if (line.isPresale()) {
 				applyPresale(companyId, line, action);
 				continue;

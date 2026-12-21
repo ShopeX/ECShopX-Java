@@ -51,10 +51,7 @@ public class CancelSeckillPlatTicketJobHandler implements DispatchHandler {
 			if (ticket != null && StringUtils.hasText(ticket.toString())) {
 				long[] decoded = hashids.decode(ticket.toString());
 				if (decoded.length > 0 && decoded[0] == num) {
-					Long removed = redis.opsForHash().delete(ticketKey, userIdStr);
-					if (removed != null && removed > 0L) {
-						redis.opsForHash().increment(seckillKey, productField, num);
-					}
+					redis.opsForHash().delete(ticketKey, userIdStr);
 				}
 			}
 		} catch (RuntimeException e) {

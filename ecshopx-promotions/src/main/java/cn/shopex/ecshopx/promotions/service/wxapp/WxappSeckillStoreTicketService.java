@@ -120,10 +120,6 @@ public class WxappSeckillStoreTicketService {
 			return true;
 		}
 		stringRedisTemplate.opsForHash().delete(ticketKey, String.valueOf(userId));
-		Long newStore = stringRedisTemplate.opsForHash().increment(seckillKey, itemStoreField, buyNum);
-		if (newStore != null && newStore < 0L) {
-			stringRedisTemplate.opsForHash().put(seckillKey, itemStoreField, "0");
-		}
 		return true;
 	}
 
@@ -147,8 +143,6 @@ public class WxappSeckillStoreTicketService {
 			if (decoded.length > 0 && decoded[0] == num) {
 				return oldTicket.toString();
 			}
-			long replenish = decoded.length > 0 ? decoded[0] : 0L;
-			stringRedisTemplate.opsForHash().increment(seckillKey, itemStoreField, replenish);
 		}
 
 		int limitNum =
@@ -168,16 +162,16 @@ public class WxappSeckillStoreTicketService {
 			stringRedisTemplate.opsForHash().put(ticketKey, userIdField, "0");
 		}
 
+		Object rawStore = stringRedisTemplate.opsForHash().get(seckillKey, itemStoreField);
+		long available = rawStore == null ? 0L : Long.parseLong(rawStore.toString());
+		if (available < num) {
+			throw new ResourceException(messageSource.getMessage("promotions.seckill.out_of_stock", null, locale));
+		}
+
 		int now = (int) (System.currentTimeMillis() / 1000L);
 		long[] encodeData = {num, seckillId, itemId, now};
 		String ticket = hashids.encode(encodeData);
 		stringRedisTemplate.opsForHash().put(ticketKey, userIdField, ticket);
-		Long newStore = stringRedisTemplate.opsForHash().increment(seckillKey, itemStoreField, -num);
-		if (newStore != null && newStore < 0) {
-			stringRedisTemplate.opsForHash().put(ticketKey, userIdField, "0");
-			stringRedisTemplate.opsForHash().put(seckillKey, itemStoreField, "0");
-			throw new ResourceException(messageSource.getMessage("promotions.seckill.out_of_stock", null, locale));
-		}
 		cancelSeckillPlatTicketJobDispatchPublisher.enqueueCancelSeckillPlatTicket(
 				ticketKey, seckillKey, itemStoreField, num, userIdField);
 		return ticket;

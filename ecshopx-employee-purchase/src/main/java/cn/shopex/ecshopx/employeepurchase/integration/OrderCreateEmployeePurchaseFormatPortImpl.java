@@ -78,6 +78,7 @@ public class OrderCreateEmployeePurchaseFormatPortImpl implements OrderCreateEmp
 		boolean prepaid = PurchaseModeSupport.isPrepaidPoint(activity);
 		od.put("purchase_mode", activity.getPurchaseMode());
 		od.put("purchase_mode_desc", PurchaseModeSupport.desc(activity.getPurchaseMode()));
+		od.put("if_share_store", Boolean.TRUE.equals(activity.getIfShareStore()));
 		if (prepaid) {
 			if (employeePurchaseActivityDataService.isActiveRelative(
 					companyId, enterpriseId, activityId, userId)) {

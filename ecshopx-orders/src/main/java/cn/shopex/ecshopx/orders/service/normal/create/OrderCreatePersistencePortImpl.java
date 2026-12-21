@@ -254,6 +254,16 @@ public class OrderCreatePersistencePortImpl implements OrderCreatePersistencePor
 				line.setCouponDiscountDesc(writeCouponDiscountDescJson((Map<String, Object>) row));
 				applyCurrencyFields(line, (Map<String, Object>) row, od);
 				normalOrdersItemsMapper.insert(line);
+				if (line.getId() != null) {
+					try {
+						@SuppressWarnings("unchecked")
+						Map<String, Object> mutableRow = (Map<String, Object>) row;
+						mutableRow.put("order_item_id", line.getId());
+						mutableRow.put("id", line.getId());
+					} catch (UnsupportedOperationException ignored) {
+						// 不可变行 map 由工厂回表补 orderItemId
+					}
+				}
 				if (line.getItemId() != null && line.getItemId() > 0L) {
 					itemOrder.put(line.getItemId(), line);
 				}
