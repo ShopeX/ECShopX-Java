@@ -1,11 +1,13 @@
 package cn.shopex.ecshopx.promotions.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import cn.shopex.ecshopx.common.exception.ResourceException;
 import cn.shopex.ecshopx.promotions.domain.LimitPersonPromotions;
 import cn.shopex.ecshopx.promotions.domain.LimitPromotions;
 import cn.shopex.ecshopx.promotions.mapper.LimitPersonPromotionsMapper;
@@ -126,5 +128,61 @@ class LimitPersonBuyServiceTest {
 		when(limitPersonPromotionsMapper.selectList(any(LambdaQueryWrapper.class))).thenReturn(List.of());
 
 		assertThat(limitPersonBuyService.getLimitPersonBuyNumber(141L, 1172L, 7670L)).isZero();
+	}
+
+	@Test
+	void reserveForOrder_usesDayWindowFromRuleJsonWhenDayPositive() {
+		when(limitPersonPromotionsMapper.selectOne(any(Wrapper.class))).thenReturn(null);
+		LimitPromotions limit = new LimitPromotions();
+		limit.setLimitId(10L);
+		limit.setRule("{\"day\":3,\"limit\":2}");
+		when(limitPromotionsMapper.selectById(10L)).thenReturn(limit);
+		when(limitPersonPromotionsMapper.insert(any(LimitPersonPromotions.class))).thenReturn(1);
+
+		limitPersonBuyService.reserveForOrder(141L, 1172L, 9001L, 10L, 7670L, 0L, 2);
+
+		ArgumentCaptor<LimitPersonPromotions> captor = ArgumentCaptor.forClass(LimitPersonPromotions.class);
+		verify(limitPersonPromotionsMapper).insert(captor.capture());
+		LimitPersonPromotions inserted = captor.getValue();
+		assertThat(inserted.getEndTime() - inserted.getStartTime()).isEqualTo(3 * 24 * 3600);
+	}
+
+	@Test
+	void reserveForOrder_throwsWhenLimitActivityMissing() {
+		when(limitPersonPromotionsMapper.selectOne(any(Wrapper.class))).thenReturn(null);
+		when(limitPromotionsMapper.selectById(10L)).thenReturn(null);
+
+		assertThatThrownBy(() -> limitPersonBuyService.reserveForOrder(141L, 1172L, 9001L, 10L, 7670L, 0L, 2))
+				.isInstanceOf(ResourceException.class)
+				.hasMessageContaining("限购活动不存在");
+	}
+
+	@Test
+	void getLimitPersonBuyNumber_countsReservedAndConfirmed_skipsReleased_includesLegacyBlank() {
+		int now = (int) (System.currentTimeMillis() / 1000L);
+		LimitPersonPromotions reserved = row(now, 10L, 2L, "RESERVED");
+		LimitPersonPromotions confirmed = row(now, 10L, 3L, "CONFIRMED");
+		LimitPersonPromotions released = row(now, 10L, 9L, "RELEASED");
+		LimitPersonPromotions legacy = row(now, 10L, 4L, null);
+		when(limitPersonPromotionsMapper.selectList(any(LambdaQueryWrapper.class)))
+				.thenReturn(List.of(reserved, confirmed, released, legacy));
+		LimitPromotions limit = new LimitPromotions();
+		limit.setStartTime(now - 10);
+		limit.setEndTime(now + 1000);
+		when(limitPromotionsMapper.selectById(10L)).thenReturn(limit);
+
+		long bought = limitPersonBuyService.getLimitPersonBuyNumber(141L, 1172L, 7670L);
+
+		assertThat(bought).isEqualTo(9L);
+	}
+
+	private static LimitPersonPromotions row(int now, long limitId, long number, String reserveStatus) {
+		LimitPersonPromotions row = new LimitPersonPromotions();
+		row.setLimitId(limitId);
+		row.setNumber(number);
+		row.setReserveStatus(reserveStatus);
+		row.setStartTime(now - 1);
+		row.setEndTime(now + 3600);
+		return row;
 	}
 }

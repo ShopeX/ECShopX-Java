@@ -16,6 +16,7 @@
 
 package cn.shopex.ecshopx.promotions.service;
 
+import cn.shopex.ecshopx.common.exception.ResourceException;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -38,7 +39,11 @@ public class SeckillUserBuysStoreService {
 
 	/** 下单占坑：累加用户已购件数与金额。 */
 	public void reserveUserBuys(long seckillId, long companyId, long userId, long itemId, int store, long priceFen) {
-		setUserBuysStore(seckillId, companyId, userId, itemId, store, priceFen);
+		validateSeckillIds(seckillId, companyId, userId, itemId);
+		if (store <= 0) {
+			throw new ResourceException("限时特惠参数无效");
+		}
+		applyUserBuysDelta(seckillId, companyId, userId, itemId, store, priceFen);
 	}
 
 	/** 支付确认：限时特惠 Redis 占坑无需额外动作。 */
@@ -51,25 +56,44 @@ public class SeckillUserBuysStoreService {
 	/** 取消释放：按数量与金额回退（传正数，内部取负增量）。 */
 	public void releaseUserBuys(
 			long seckillId, long companyId, long userId, long itemId, int cancelStore, long cancelPriceFen) {
+		validateSeckillIds(seckillId, companyId, userId, itemId);
 		if (cancelStore == 0 && cancelPriceFen == 0L) {
 			return;
 		}
-		setUserBuysStore(seckillId, companyId, userId, itemId, -cancelStore, -cancelPriceFen);
+		applyUserBuysDelta(seckillId, companyId, userId, itemId, -cancelStore, -cancelPriceFen);
 	}
 
 	public void setUserBuysStore(long seckillId, long companyId, long userId, long itemId, int store, long price) {
 		if (store == 0 && price == 0L) {
 			return;
 		}
+		applyUserBuysDelta(seckillId, companyId, userId, itemId, store, price);
+	}
+
+	private void applyUserBuysDelta(
+			long seckillId, long companyId, long userId, long itemId, int storeDelta, long priceDelta) {
+		if (companysRedisTemplate == null) {
+			throw new ResourceException("限时特惠占坑失败");
+		}
 		String hashKey = "seckill_buy_data:" + companyId;
 		String buyStoreKey = "user_buy_store:" + seckillId + ":" + userId + ":" + itemId;
 		String buyPriceKey = "user_buy_price:" + seckillId + ":" + userId + ":" + itemId;
 		String buyTotalStore = "user_buy_total_store:" + seckillId + ":" + userId;
 		String buyTotalPrice = "user_buy_total_price:" + seckillId + ":" + userId;
-		companysRedisTemplate.opsForHash().increment(hashKey, buyStoreKey, store);
-		companysRedisTemplate.opsForHash().increment(hashKey, buyPriceKey, price);
-		companysRedisTemplate.opsForHash().increment(hashKey, buyTotalStore, store);
-		companysRedisTemplate.opsForHash().increment(hashKey, buyTotalPrice, price);
+		var hash = companysRedisTemplate.opsForHash();
+		if (hash == null) {
+			throw new ResourceException("限时特惠占坑失败");
+		}
+		hash.increment(hashKey, buyStoreKey, storeDelta);
+		hash.increment(hashKey, buyPriceKey, priceDelta);
+		hash.increment(hashKey, buyTotalStore, storeDelta);
+		hash.increment(hashKey, buyTotalPrice, priceDelta);
+	}
+
+	private static void validateSeckillIds(long seckillId, long companyId, long userId, long itemId) {
+		if (seckillId <= 0L || companyId <= 0L || userId <= 0L || itemId <= 0L) {
+			throw new ResourceException("限时特惠参数无效");
+		}
 	}
 
 	public Map<String, Object> getUserBuysData(long seckillId, long companyId, long userId, long itemId) {

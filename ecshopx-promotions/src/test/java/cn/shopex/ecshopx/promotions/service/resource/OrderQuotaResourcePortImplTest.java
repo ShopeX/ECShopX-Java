@@ -17,11 +17,14 @@
 package cn.shopex.ecshopx.promotions.service.resource;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import cn.shopex.ecshopx.common.exception.ResourceException;
 import cn.shopex.ecshopx.common.resource.OrderResourceLine;
 import cn.shopex.ecshopx.promotions.domain.LimitPersonPromotions;
 import cn.shopex.ecshopx.promotions.domain.LimitPromotions;
@@ -32,6 +35,7 @@ import cn.shopex.ecshopx.promotions.service.SeckillUserBuysStoreService;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
+import java.util.List;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -41,7 +45,6 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.data.redis.core.HashOperations;
 import org.springframework.data.redis.core.StringRedisTemplate;
-import java.util.List;
 
 @ExtendWith(MockitoExtension.class)
 class OrderQuotaResourcePortImplTest {
@@ -77,10 +80,11 @@ class OrderQuotaResourcePortImplTest {
 		int now = (int) (System.currentTimeMillis() / 1000L);
 		when(limitPersonPromotionsMapper.selectOne(any())).thenReturn(null);
 		LimitPromotions limit = new LimitPromotions();
-		limit.setLimitId(1L);
+		limit.setLimitId(10L);
 		limit.setStartTime(now - 100);
 		limit.setEndTime(now + 1000);
-		when(limitPromotionsMapper.selectById(1L)).thenReturn(limit);
+		limit.setRule("{\"day\":0,\"limit\":5}");
+		when(limitPromotionsMapper.selectById(10L)).thenReturn(limit);
 		when(limitPersonPromotionsMapper.insert(any(LimitPersonPromotions.class))).thenReturn(1);
 
 		port.reserveQuota(1L, 9L, 100L, List.of(limitLine()));
@@ -91,7 +95,41 @@ class OrderQuotaResourcePortImplTest {
 		assertThat(inserted.getReserveStatus()).isEqualTo("RESERVED");
 		assertThat(inserted.getOrderId()).isEqualTo(100L);
 		assertThat(inserted.getNumber()).isEqualTo(2L);
-		assertThat(inserted.getLimitId()).isEqualTo(1L);
+		assertThat(inserted.getLimitId()).isEqualTo(10L);
+	}
+
+	@Test
+	void platformStockLineDoesNotInsertLimitRow() {
+		OrderResourceLine platformStock =
+				new OrderResourceLine(1L, 16L, 2, "PLATFORM", 0L, 0L, 0, "logistics", "normal", false, false);
+		port.reserveQuota(1L, 9L, 100L, List.of(platformStock));
+		verify(limitPersonPromotionsMapper, never()).insert(any(LimitPersonPromotions.class));
+	}
+
+	@Test
+	void distributorStockLineDoesNotInsertLimitRow() {
+		OrderResourceLine distributorStock =
+				new OrderResourceLine(1L, 16L, 2, "DISTRIBUTOR", 5L, 0L, 0, "logistics", "normal", false, false);
+		port.reserveQuota(1L, 9L, 100L, List.of(distributorStock));
+		verify(limitPersonPromotionsMapper, never()).insert(any(LimitPersonPromotions.class));
+	}
+
+	@Test
+	void seckillOrderPlatformStockLineDoesNotReserveSeckillQuota() {
+		OrderResourceLine seckillStockLine =
+				new OrderResourceLine(1L, 16L, 2, "PLATFORM", 0L, 88L, 0, "logistics", "seckill", false, false);
+		port.reserveQuota(1L, 9L, 100L, List.of(seckillStockLine));
+		verify(companysRedisTemplate, never()).opsForHash();
+	}
+
+	@Test
+	void missingLimitActivityThrows() {
+		when(limitPersonPromotionsMapper.selectOne(any())).thenReturn(null);
+		when(limitPromotionsMapper.selectById(10L)).thenReturn(null);
+
+		assertThatThrownBy(() -> port.reserveQuota(1L, 9L, 100L, List.of(limitLine())))
+				.isInstanceOf(ResourceException.class)
+				.hasMessageContaining("限购活动不存在");
 	}
 
 	@Test
@@ -110,6 +148,7 @@ class OrderQuotaResourcePortImplTest {
 		existing.setNumber(2L);
 		existing.setReserveStatus("RESERVED");
 		when(limitPersonPromotionsMapper.selectOne(any())).thenReturn(existing);
+		when(limitPersonPromotionsMapper.updateById(any(LimitPersonPromotions.class))).thenReturn(1);
 
 		port.releaseQuota(1L, 9L, 100L, List.of(limitLine()));
 
@@ -120,14 +159,32 @@ class OrderQuotaResourcePortImplTest {
 	}
 
 	@Test
-	void reserveSkipsUnknownPoolType() {
-		OrderResourceLine stockOnly =
-				new OrderResourceLine(1L, 16L, 2, "DISTRIBUTOR", 5L, 0L, 0, "logistics", "normal", false, false);
-		port.reserveQuota(1L, 9L, 100L, List.of(stockOnly));
-		verify(limitPersonPromotionsMapper, never()).insert(any(LimitPersonPromotions.class));
+	void seckillReserveIncrementsRedisQtyAndPrice() {
+		when(companysRedisTemplate.opsForHash()).thenReturn(hashOperations);
+
+		OrderResourceLine seckillQuota =
+				new OrderResourceLine(2L, 16L, 3, "SECKILL_QUOTA", 0L, 501L, 1500, "logistics", "seckill", false, false);
+		port.reserveQuota(1L, 9L, 100L, List.of(seckillQuota));
+
+		verify(hashOperations).increment("seckill_buy_data:1", "user_buy_store:501:9:16", 3);
+		verify(hashOperations).increment("seckill_buy_data:1", "user_buy_price:501:9:16", 1500L);
+		verify(hashOperations).increment("seckill_buy_data:1", "user_buy_total_store:501:9", 3);
+		verify(hashOperations).increment("seckill_buy_data:1", "user_buy_total_price:501:9", 1500L);
+	}
+
+	@Test
+	void seckillReleaseDecrementsRedisQtyAndPrice() {
+		when(companysRedisTemplate.opsForHash()).thenReturn(hashOperations);
+
+		OrderResourceLine seckillQuota =
+				new OrderResourceLine(2L, 16L, 1, "SECKILL_QUOTA", 0L, 501L, 500, "logistics", "seckill", false, false);
+		port.releaseQuota(1L, 9L, 100L, List.of(seckillQuota));
+
+		verify(hashOperations).increment("seckill_buy_data:1", "user_buy_store:501:9:16", -1L);
+		verify(hashOperations).increment("seckill_buy_data:1", "user_buy_price:501:9:16", -500L);
 	}
 
 	private static OrderResourceLine limitLine() {
-		return new OrderResourceLine(1L, 16L, 2, "PLATFORM", 0L, 0L, 0, "logistics", "normal", false, false);
+		return new OrderResourceLine(1L, 16L, 2, "LIMIT", 0L, 10L, 0, "logistics", "normal", false, false);
 	}
 }

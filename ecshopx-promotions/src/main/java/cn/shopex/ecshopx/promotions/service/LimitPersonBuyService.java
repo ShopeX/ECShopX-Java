@@ -16,8 +16,11 @@
 
 package cn.shopex.ecshopx.promotions.service;
 
+import cn.shopex.ecshopx.common.exception.ResourceException;
 import cn.shopex.ecshopx.promotions.domain.LimitPersonPromotions;
 import cn.shopex.ecshopx.promotions.domain.LimitPromotions;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import cn.shopex.ecshopx.promotions.mapper.LimitPersonPromotionsMapper;
 import cn.shopex.ecshopx.promotions.mapper.LimitPromotionsMapper;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
@@ -38,6 +41,8 @@ public class LimitPersonBuyService {
 	public static final String RESERVE_CONFIRMED = "CONFIRMED";
 	public static final String RESERVE_RELEASED = "RELEASED";
 
+	private static final ObjectMapper RULE_JSON = new ObjectMapper();
+
 	private final LimitPersonPromotionsMapper limitPersonPromotionsMapper;
 	private final LimitPromotionsMapper limitPromotionsMapper;
 
@@ -45,6 +50,28 @@ public class LimitPersonBuyService {
 			LimitPersonPromotionsMapper limitPersonPromotionsMapper, LimitPromotionsMapper limitPromotionsMapper) {
 		this.limitPersonPromotionsMapper = limitPersonPromotionsMapper;
 		this.limitPromotionsMapper = limitPromotionsMapper;
+	}
+
+	static int dayFromLimitRule(String ruleJson) {
+		if (ruleJson == null || ruleJson.isBlank()) {
+			return 0;
+		}
+		try {
+			JsonNode root = RULE_JSON.readTree(ruleJson.trim());
+			if (root == null || !root.isObject()) {
+				return 0;
+			}
+			JsonNode dayNode = root.get("day");
+			if (dayNode == null || dayNode.isNull()) {
+				return 0;
+			}
+			if (dayNode.isNumber()) {
+				return Math.max(0, dayNode.intValue());
+			}
+			return Math.max(0, Integer.parseInt(dayNode.asText().trim()));
+		} catch (Exception e) {
+			return 0;
+		}
 	}
 
 	/**
@@ -109,16 +136,9 @@ public class LimitPersonBuyService {
 
 	/** 下单占坑：按订单写入一行 {@link #RESERVE_RESERVED}，不复用 createLimitPerson 的累加语义。 */
 	public void reserveForOrder(
-			long companyId,
-			long userId,
-			long orderId,
-			long limitId,
-			long itemId,
-			long distributorId,
-			int number,
-			int day) {
+			long companyId, long userId, long orderId, long limitId, long itemId, long distributorId, int number) {
 		if (limitId <= 0L || userId <= 0L || itemId <= 0L || companyId <= 0L || number <= 0 || orderId <= 0L) {
-			return;
+			throw new ResourceException("限购参数无效");
 		}
 		LimitPersonPromotions existing =
 				limitPersonPromotionsMapper.selectOne(
@@ -139,8 +159,9 @@ public class LimitPersonBuyService {
 		int now = (int) (System.currentTimeMillis() / 1000L);
 		LimitPromotions limit = limitPromotionsMapper.selectById(limitId);
 		if (limit == null) {
-			return;
+			throw new ResourceException("限购活动不存在");
 		}
+		int day = dayFromLimitRule(limit.getRule());
 		LimitPersonPromotions row = new LimitPersonPromotions();
 		row.setLimitId(limitId);
 		row.setUserId(userId);
@@ -160,7 +181,9 @@ public class LimitPersonBuyService {
 		}
 		row.setCreated(now);
 		row.setUpdated(now);
-		limitPersonPromotionsMapper.insert(row);
+		if (limitPersonPromotionsMapper.insert(row) != 1) {
+			throw new ResourceException("限购占坑失败");
+		}
 	}
 
 	/** 支付成功：该订单下占坑行 {@link #RESERVE_RESERVED} → {@link #RESERVE_CONFIRMED}。 */
@@ -189,7 +212,7 @@ public class LimitPersonBuyService {
 			long distributorId,
 			int cancelQty) {
 		if (companyId <= 0L || orderId <= 0L || cancelQty <= 0 || limitId <= 0L || itemId <= 0L) {
-			return;
+			throw new ResourceException("限购参数无效");
 		}
 		LimitPersonPromotions row =
 				limitPersonPromotionsMapper.selectOne(
@@ -205,7 +228,7 @@ public class LimitPersonBuyService {
 										RESERVE_CONFIRMED)
 								.last("LIMIT 1"));
 		if (row == null) {
-			return;
+			throw new ResourceException("限购占坑不存在");
 		}
 		long cur = row.getNumber() != null ? row.getNumber() : 0L;
 		long next = Math.max(0L, cur - cancelQty);
@@ -215,7 +238,9 @@ public class LimitPersonBuyService {
 		if (next == 0L) {
 			row.setReserveStatus(RESERVE_RELEASED);
 		}
-		limitPersonPromotionsMapper.updateById(row);
+		if (limitPersonPromotionsMapper.updateById(row) != 1) {
+			throw new ResourceException("限购释放失败");
+		}
 	}
 
 	/** 查询用户在有效限购活动窗口内的累计已购数量（跨店铺累加，对齐 PHP getLimitPersonInfo）。 */
@@ -249,7 +274,7 @@ public class LimitPersonBuyService {
 		}
 		long number = 0L;
 		for (LimitPersonPromotions row : rows) {
-			if (RESERVE_RELEASED.equalsIgnoreCase(row.getReserveStatus())) {
+			if (isReleasedReserveStatus(row.getReserveStatus())) {
 				continue;
 			}
 			Long limitId = row.getLimitId();
@@ -267,6 +292,12 @@ public class LimitPersonBuyService {
 			}
 		}
 		return number;
+	}
+
+	static boolean isReleasedReserveStatus(String reserveStatus) {
+		return reserveStatus != null
+				&& !reserveStatus.isBlank()
+				&& RESERVE_RELEASED.equalsIgnoreCase(reserveStatus.trim());
 	}
 
 	private static int startOfTodayEpochSeconds() {
