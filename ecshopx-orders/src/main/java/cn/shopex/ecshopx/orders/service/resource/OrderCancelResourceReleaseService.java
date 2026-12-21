@@ -92,7 +92,8 @@ public class OrderCancelResourceReleaseService {
 						orderQuotaResourcePort,
 						orderCouponResourcePort,
 						orderPointResourcePort,
-						employeePurchaseOrderCancelRestorePort);
+						employeePurchaseOrderCancelRestorePort,
+						aftersalesRefundMapper);
 	}
 
 	public void beginLeftoverCronRun() {
@@ -411,7 +412,8 @@ public class OrderCancelResourceReleaseService {
 								true),
 						items);
 		List<OrderResourceLine> stockLines =
-				leftoverRetry.leftoverStockLines(companyId, OrderCancelLeftoverRetry.stockLinesOf(lines));
+				leftoverRetry.leftoverStockLines(
+						companyId, orderId, OrderCancelLeftoverRetry.stockLinesOf(lines));
 		if (!stockLines.isEmpty()) {
 			return true;
 		}
@@ -563,13 +565,14 @@ public class OrderCancelResourceReleaseService {
 						false,
 						true);
 		List<OrderResourceLine> stockLines =
-				leftoverRetry.leftoverStockLines(companyId, OrderCancelLeftoverRetry.stockLinesOf(lines));
+				leftoverRetry.leftoverStockLines(
+						companyId, orderId, OrderCancelLeftoverRetry.stockLinesOf(lines));
 		if (stockLines.isEmpty()) {
 			return;
 		}
 		try {
 			orderStockResourcePort.releaseStock(companyId, orderId, stockLines);
-			leftoverRetry.consumeLeftoverStock(stockLines);
+			leftoverRetry.consumeLeftoverStock(companyId, stockLines);
 		} catch (RuntimeException e) {
 			log.error(
 					"[cancelResourceRelease] leftover stock retry failed, cancel kept companyId={} orderId={}",
@@ -614,7 +617,8 @@ public class OrderCancelResourceReleaseService {
 								true),
 						items);
 		List<OrderResourceLine> stockLines =
-				leftoverRetry.leftoverStockLines(companyId, OrderCancelLeftoverRetry.stockLinesOf(lines));
+				leftoverRetry.leftoverStockLines(
+						companyId, orderId, OrderCancelLeftoverRetry.stockLinesOf(lines));
 		boolean stockLeft = !stockLines.isEmpty();
 		boolean couponLeft =
 				releaseAssets
@@ -635,7 +639,7 @@ public class OrderCancelResourceReleaseService {
 		try {
 			if (stockLeft) {
 				orderStockResourcePort.releaseStock(companyId, orderId, stockLines);
-				leftoverRetry.consumeLeftoverStock(stockLines);
+				leftoverRetry.consumeLeftoverStock(companyId, stockLines);
 			}
 			if (couponLeft) {
 				orderCouponResourcePort.releaseCoupon(companyId, userId, orderId, alreadyConfirmed);
@@ -949,15 +953,15 @@ public class OrderCancelResourceReleaseService {
 
 	/** 部分取消失败后，PAYED 且已写入取消数量的订单继续 leftover 释放。 */
 	public void retryPayedPartialCancelLeftovers() {
+		Map<Long, List<NormalOrders>> byCompany = new LinkedHashMap<>();
 		for (NormalOrders order : leftoverRetry.payedPartialCancelLeftoverOrders()) {
-			try {
-				retryReleaseFromCancelQty(order);
-			} catch (RuntimeException e) {
-				log.warn(
-						"[cancelResourceRelease] partial leftover retry failed, orderId={}",
-						order.getOrderId(),
-						e);
+			if (order == null || order.getCompanyId() == null || order.getCompanyId() <= 0L) {
+				continue;
 			}
+			byCompany.computeIfAbsent(order.getCompanyId(), key -> new ArrayList<>()).add(order);
+		}
+		for (Long companyId : byCompany.keySet()) {
+			retryPayedPartialCancelLeftovers(companyId);
 		}
 	}
 

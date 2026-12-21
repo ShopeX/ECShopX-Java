@@ -1476,6 +1476,173 @@ class NormalOrderCancelResourceReleaseTest {
 	}
 
 	@Test
+	void leftoverRetryDoesNotReleaseStillHeldPartialCancelFreezeOfAnotherOrder() {
+		NormalOrders leftover = unpaidOrder();
+		leftover.setOrderStatus("CANCEL");
+		leftover.setCancelResourcePending(1);
+		NormalOrdersItems leftoverItem = unpaidItem(2, 0, 2);
+		NormalOrders open = unpaidOrder();
+		open.setOrderId(200L);
+		open.setPayStatus("PAYED");
+		open.setOrderStatus("PAYED");
+		open.setCancelResourcePending(0);
+		NormalOrdersItems openItem = unpaidItem(2, 0, 1);
+		openItem.setId(21L);
+		openItem.setOrderId(200L);
+		when(normalOrdersMapper.selectCount(any())).thenReturn(0L, 1L);
+		when(normalOrdersMapper.selectList(any())).thenReturn(List.of(leftover));
+		when(normalOrdersMapper.selectOne(any()))
+				.thenAnswer(
+						invocation -> {
+							@SuppressWarnings("unchecked")
+							LambdaQueryWrapper<NormalOrders> wrapper = invocation.getArgument(0);
+							String sql =
+									String.valueOf(wrapper.getSqlSegment())
+											+ String.valueOf(wrapper.getParamNameValuePairs());
+							if (sql.contains("200")) {
+								return open;
+							}
+							return leftover;
+						});
+		when(normalOrdersItemsMapper.selectList(any()))
+				.thenAnswer(
+						invocation -> {
+							@SuppressWarnings("unchecked")
+							LambdaQueryWrapper<NormalOrdersItems> wrapper = invocation.getArgument(0);
+							String sql =
+									String.valueOf(wrapper.getSqlSegment())
+											+ String.valueOf(wrapper.getParamNameValuePairs());
+							if (sql.contains("IFNULL(num,0)")) {
+								return List.of(openItem);
+							}
+							if (sql.contains("200")) {
+								return List.of(openItem);
+							}
+							return List.of(leftoverItem);
+						});
+		when(orderPromotionsMapper.selectList(any())).thenReturn(List.of());
+		when(stockPort.leftoverReleaseQty(eq(1L), any(), anyInt()))
+				.thenAnswer(
+						invocation -> {
+							int explained = invocation.getArgument(2);
+							return explained >= 2 ? 0 : 2;
+						});
+
+		cronService.scheduleCancelOrders();
+
+		verify(stockPort, org.mockito.Mockito.atLeastOnce()).leftoverReleaseQty(eq(1L), any(), eq(2));
+		verify(stockPort, never()).releaseStock(eq(1L), eq(100L), anyList());
+	}
+
+	@Test
+	void leftoverRetryDoesNotReleaseApprovedUnreleasedPartialCancelFreezeOfAnotherOrder() {
+		NormalOrders leftover = unpaidOrder();
+		leftover.setOrderStatus("CANCEL");
+		leftover.setCancelResourcePending(1);
+		NormalOrdersItems leftoverItem = unpaidItem(2, 0, 2);
+		NormalOrders open = unpaidOrder();
+		open.setOrderId(200L);
+		open.setPayStatus("PAYED");
+		open.setOrderStatus("PAYED");
+		open.setCancelResourcePending(1);
+		NormalOrdersItems openItem = unpaidItem(2, 0, 1);
+		openItem.setId(21L);
+		openItem.setOrderId(200L);
+		when(normalOrdersMapper.selectCount(any())).thenReturn(0L, 1L);
+		when(normalOrdersMapper.selectList(any())).thenReturn(List.of(leftover), List.of(open));
+		when(normalOrdersMapper.selectOne(any()))
+				.thenAnswer(
+						invocation -> {
+							@SuppressWarnings("unchecked")
+							LambdaQueryWrapper<NormalOrders> wrapper = invocation.getArgument(0);
+							String sql =
+									String.valueOf(wrapper.getSqlSegment())
+											+ String.valueOf(wrapper.getParamNameValuePairs());
+							if (sql.contains("200")) {
+								return open;
+							}
+							return leftover;
+						});
+		when(normalOrdersItemsMapper.selectList(any()))
+				.thenAnswer(
+						invocation -> {
+							@SuppressWarnings("unchecked")
+							LambdaQueryWrapper<NormalOrdersItems> wrapper = invocation.getArgument(0);
+							String sql =
+									String.valueOf(wrapper.getSqlSegment())
+											+ String.valueOf(wrapper.getParamNameValuePairs());
+							if (sql.contains("IFNULL(num,0)")) {
+								return List.of(openItem);
+							}
+							if (sql.contains("200")) {
+								return List.of(openItem);
+							}
+							return List.of(leftoverItem);
+						});
+		when(orderPromotionsMapper.selectList(any())).thenReturn(List.of());
+		when(stockPort.leftoverReleaseQty(eq(1L), any(), anyInt()))
+				.thenAnswer(
+						invocation -> {
+							int explained = invocation.getArgument(2);
+							return explained >= 2 ? 0 : 2;
+						});
+
+		cronService.scheduleCancelOrders();
+
+		verify(stockPort, org.mockito.Mockito.atLeastOnce()).leftoverReleaseQty(eq(1L), any(), eq(2));
+		verify(stockPort, never()).releaseStock(eq(1L), eq(100L), anyList());
+	}
+
+	@Test
+	void presalePartialCancelKeepsRemainingReservation() {
+		NormalOrders order = unpaidOrder();
+		order.setIsPresale(true);
+		order.setPayStatus("PAYED");
+		order.setOrderStatus("PAYED");
+		NormalOrdersItems item = unpaidItem(3, 0, 1);
+		when(normalOrdersMapper.selectOne(any())).thenReturn(order);
+		when(normalOrdersItemsMapper.selectList(any())).thenReturn(List.of(item));
+		when(orderPromotionsMapper.selectList(any())).thenReturn(List.of());
+
+		releaseService.releaseAlreadyCanceledQty(1L, 100L, Map.of(11L, 1));
+
+		verify(quotaPort).releaseQuota(eq(1L), eq(9L), eq(100L), anyList());
+	}
+
+	@Test
+	void presaleWholeRemainingCancelReleasesRest() {
+		NormalOrders order = unpaidOrder();
+		order.setIsPresale(true);
+		order.setPayStatus("PAYED");
+		order.setOrderStatus("PAYED");
+		NormalOrdersItems item = unpaidItem(3, 1, 0);
+		when(normalOrdersItemsMapper.selectList(any())).thenReturn(List.of(item));
+		when(orderPromotionsMapper.selectList(any())).thenReturn(List.of());
+
+		releaseService.cancelRemainingAndRelease(order);
+
+		verify(quotaPort).releaseQuota(eq(1L), eq(9L), eq(100L), anyList());
+	}
+
+	@Test
+	void payedPartialCancelLeftoverScanIsScopedByCompany() {
+		when(normalOrdersMapper.selectList(any())).thenReturn(List.of());
+
+		releaseService.retryPayedPartialCancelLeftovers(1L);
+
+		@SuppressWarnings("unchecked")
+		ArgumentCaptor<LambdaQueryWrapper<NormalOrders>> cap =
+				ArgumentCaptor.forClass(LambdaQueryWrapper.class);
+		verify(normalOrdersMapper).selectList(cap.capture());
+		String sql =
+				String.valueOf(cap.getValue().getSqlSegment())
+						+ String.valueOf(cap.getValue().getParamNameValuePairs());
+		org.junit.jupiter.api.Assertions.assertTrue(
+				sql.contains("company_id") || sql.contains("companyId"),
+				"PAYED leftover scan must stay inside the caller company");
+	}
+
+	@Test
 	void unpaidPresaleCancelReleasesPresaleLimit() {
 		NormalOrders order = unpaidOrder();
 		order.setIsPresale(true);
@@ -1511,7 +1678,7 @@ class NormalOrderCancelResourceReleaseTest {
 		when(normalOrdersItemsMapper.selectList(any())).thenReturn(List.of(item));
 		when(orderPromotionsMapper.selectList(any())).thenReturn(List.of());
 		when(stockPort.leftoverReleaseQty(eq(1L), any(), anyInt())).thenReturn(0);
-		when(quotaPort.hasUnreleasedPresaleLimit(1L, 100L)).thenReturn(true);
+		when(quotaPort.unreleasedPresaleLimitQty(1L, 100L)).thenReturn(2);
 
 		releaseService.retryReleaseFromCancelQty(order);
 

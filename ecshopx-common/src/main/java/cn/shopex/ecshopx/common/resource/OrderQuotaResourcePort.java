@@ -52,4 +52,9 @@ public interface OrderQuotaResourcePort {
 	default boolean hasUnreleasedPresaleLimit(long companyId, long orderId) {
 		return false;
 	}
+
+	/** 该订单当前仍占用的预售会员限购件数。 */
+	default int unreleasedPresaleLimitQty(long companyId, long orderId) {
+		return hasUnreleasedPresaleLimit(companyId, orderId) ? 1 : 0;
+	}
 }

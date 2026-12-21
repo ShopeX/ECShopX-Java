@@ -214,8 +214,14 @@ public class OrderQuotaResourcePortImpl implements OrderQuotaResourcePort {
 
 	@Override
 	public boolean hasUnreleasedPresaleLimit(long companyId, long orderId) {
-		return presaleLimitReservationPort != null
-				&& presaleLimitReservationPort.hasUnreleased(companyId, orderId);
+		return unreleasedPresaleLimitQty(companyId, orderId) > 0;
+	}
+
+	@Override
+	public int unreleasedPresaleLimitQty(long companyId, long orderId) {
+		return presaleLimitReservationPort == null
+				? 0
+				: Math.max(0, presaleLimitReservationPort.unreleasedQty(companyId, orderId));
 	}
 
 	private Map<Long, Long> seckillActivityIdByItemId(long orderId) {
@@ -280,8 +286,37 @@ public class OrderQuotaResourcePortImpl implements OrderQuotaResourcePort {
 			}
 		}
 		if (presaleLimitReservationPort != null) {
-			presaleLimitReservationPort.release(companyId, orderId);
+			int remaining = remainingPresaleLimitQty(companyId, orderId);
+			if (remaining <= 0) {
+				presaleLimitReservationPort.release(companyId, orderId);
+			} else {
+				presaleLimitReservationPort.releaseToRemainingQty(companyId, orderId, remaining);
+			}
 		}
+	}
+
+	private int remainingPresaleLimitQty(long companyId, long orderId) {
+		if (normalOrdersItemsMapper == null || companyId <= 0L || orderId <= 0L) {
+			return 0;
+		}
+		List<NormalOrdersItems> items =
+				normalOrdersItemsMapper.selectList(
+						new LambdaQueryWrapper<NormalOrdersItems>()
+								.eq(NormalOrdersItems::getCompanyId, companyId)
+								.eq(NormalOrdersItems::getOrderId, orderId));
+		if (items == null || items.isEmpty()) {
+			return 0;
+		}
+		int remaining = 0;
+		for (NormalOrdersItems item : items) {
+			if (item == null) {
+				continue;
+			}
+			int num = item.getNum() == null ? 0 : Math.max(0, item.getNum());
+			int cancelled = item.getCancelItemNum() == null ? 0 : Math.max(0, item.getCancelItemNum());
+			remaining += Math.max(0, num - cancelled);
+		}
+		return remaining;
 	}
 
 	private static void requireLimitLineIds(OrderResourceLine line) {

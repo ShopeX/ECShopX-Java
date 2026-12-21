@@ -270,6 +270,45 @@ class OrderQuotaResourcePortImplTest {
 	}
 
 	@Test
+	void partialCancelReleasesPresaleLimitByCanceledQtyOnly() {
+		cn.shopex.ecshopx.orders.domain.NormalOrdersItems item =
+				new cn.shopex.ecshopx.orders.domain.NormalOrdersItems();
+		item.setCompanyId(1L);
+		item.setOrderId(100L);
+		item.setItemId(16L);
+		item.setNum(3);
+		item.setCancelItemNum(1);
+		when(normalOrdersItemsMapper.selectList(any())).thenReturn(List.of(item));
+
+		port.releaseQuota(
+				1L,
+				9L,
+				100L,
+				List.of(new OrderResourceLine(1L, 16L, 1, "PLATFORM", 0L, 0L, 0, "logistics", "normal", true, false)));
+
+		verify(presaleLimitReservationPort).releaseToRemainingQty(1L, 100L, 2);
+		verify(presaleLimitReservationPort, never()).release(1L, 100L);
+	}
+
+	@Test
+	void wholeRemainingCancelReleasesRestPresaleLimit() {
+		cn.shopex.ecshopx.orders.domain.NormalOrdersItems item =
+				new cn.shopex.ecshopx.orders.domain.NormalOrdersItems();
+		item.setCompanyId(1L);
+		item.setOrderId(100L);
+		item.setItemId(16L);
+		item.setNum(3);
+		item.setDeliveryItemNum(1);
+		item.setCancelItemNum(2);
+		when(normalOrdersItemsMapper.selectList(any())).thenReturn(List.of(item));
+
+		port.releaseQuota(1L, 9L, 100L, List.of());
+
+		verify(presaleLimitReservationPort).releaseToRemainingQty(1L, 100L, 1);
+		verify(presaleLimitReservationPort, never()).release(1L, 100L);
+	}
+
+	@Test
 	void hasUnreleasedSeckillQuotaUsesPromotionActivityIdWhenItemActIdMissing() {
 		cn.shopex.ecshopx.orders.domain.NormalOrdersItems item =
 				new cn.shopex.ecshopx.orders.domain.NormalOrdersItems();

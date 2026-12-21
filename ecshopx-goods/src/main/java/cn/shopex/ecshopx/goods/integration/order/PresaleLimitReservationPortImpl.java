@@ -58,4 +58,14 @@ public class PresaleLimitReservationPortImpl implements PresaleLimitReservationP
 	public boolean hasUnreleased(long companyId, long orderId) {
 		return reservationService.hasUnreleased(companyId, orderId);
 	}
+
+	@Override
+	public int unreleasedQty(long companyId, long orderId) {
+		return reservationService.unreleasedQty(companyId, orderId);
+	}
+
+	@Override
+	public void releaseToRemainingQty(long companyId, long orderId, int remainingQty) {
+		reservationService.releaseToRemainingQty(companyId, orderId, remainingQty);
+	}
 }

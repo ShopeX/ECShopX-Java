@@ -99,19 +99,68 @@ public class GoodsPresaleLimitReservationService {
 	}
 
 	public boolean hasUnreleased(long companyId, long orderId) {
+		return unreleasedQty(companyId, orderId) > 0;
+	}
+
+	public int unreleasedQty(long companyId, long orderId) {
 		if (companyId <= 0L || orderId <= 0L) {
-			return false;
+			return 0;
 		}
-		Long count =
-				mapper.selectCount(
+		GoodsPresaleLimitReservation row =
+				mapper.selectOne(
 						new LambdaQueryWrapper<GoodsPresaleLimitReservation>()
 								.eq(GoodsPresaleLimitReservation::getCompanyId, companyId)
 								.eq(GoodsPresaleLimitReservation::getOrderId, orderId)
-								.in(
-										GoodsPresaleLimitReservation::getStatus,
-										GoodsPresaleLimitReservation.STATUS_RESERVED,
-										GoodsPresaleLimitReservation.STATUS_CONSUMED));
-		return count != null && count > 0L;
+								.last("LIMIT 1"));
+		if (row == null || row.getQty() == null || row.getQty() <= 0) {
+			return 0;
+		}
+		String status = row.getStatus() == null ? "" : row.getStatus();
+		if (GoodsPresaleLimitReservation.STATUS_RESERVED.equals(status)
+				|| GoodsPresaleLimitReservation.STATUS_CONSUMED.equals(status)) {
+			return row.getQty();
+		}
+		return 0;
+	}
+
+	@Transactional(rollbackFor = Exception.class)
+	public void releaseToRemainingQty(long companyId, long orderId, int remainingQty) {
+		if (orderId <= 0L) {
+			return;
+		}
+		if (remainingQty <= 0) {
+			release(companyId, orderId);
+			return;
+		}
+		GoodsPresaleLimitReservation row =
+				mapper.selectOne(
+						new LambdaQueryWrapper<GoodsPresaleLimitReservation>()
+								.eq(GoodsPresaleLimitReservation::getCompanyId, companyId)
+								.eq(GoodsPresaleLimitReservation::getOrderId, orderId)
+								.last("LIMIT 1"));
+		if (row == null || row.getQty() == null) {
+			return;
+		}
+		String status = row.getStatus() == null ? "" : row.getStatus();
+		if (!GoodsPresaleLimitReservation.STATUS_RESERVED.equals(status)
+				&& !GoodsPresaleLimitReservation.STATUS_CONSUMED.equals(status)) {
+			return;
+		}
+		if (row.getQty() <= remainingQty) {
+			return;
+		}
+		int now = (int) Instant.now().getEpochSecond();
+		mapper.update(
+				null,
+				new LambdaUpdateWrapper<GoodsPresaleLimitReservation>()
+						.eq(GoodsPresaleLimitReservation::getCompanyId, companyId)
+						.eq(GoodsPresaleLimitReservation::getOrderId, orderId)
+						.in(
+								GoodsPresaleLimitReservation::getStatus,
+								GoodsPresaleLimitReservation.STATUS_RESERVED,
+								GoodsPresaleLimitReservation.STATUS_CONSUMED)
+						.set(GoodsPresaleLimitReservation::getQty, remainingQty)
+						.set(GoodsPresaleLimitReservation::getUpdated, now));
 	}
 
 	@Transactional(rollbackFor = Exception.class)

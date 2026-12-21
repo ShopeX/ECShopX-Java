@@ -42,4 +42,19 @@ public interface PresaleLimitReservationPort {
 	default boolean hasUnreleased(long companyId, long orderId) {
 		return false;
 	}
+
+	/** 当前仍占用件数；0 表示已释放或不存在。 */
+	default int unreleasedQty(long companyId, long orderId) {
+		return hasUnreleased(companyId, orderId) ? 1 : 0;
+	}
+
+	/**
+	 * 将占坑件数回退到剩余未取消数量。{@code remainingQty <= 0} 时整单 RELEASED。
+	 * 已达到目标件数时保持不变，便于 leftover 重试。
+	 */
+	default void releaseToRemainingQty(long companyId, long orderId, int remainingQty) {
+		if (remainingQty <= 0) {
+			release(companyId, orderId);
+		}
+	}
 }
