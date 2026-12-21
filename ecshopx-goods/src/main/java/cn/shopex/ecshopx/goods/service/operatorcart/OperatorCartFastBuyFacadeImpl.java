@@ -182,7 +182,7 @@ public class OperatorCartFastBuyFacadeImpl implements OperatorCartFastBuyFacade 
 			}
 			return new int[] {shopStock, warehouseStock};
 		}
-		int platformStock = OnsalePlatformStoreSupport.resolvePlatformStoreForSkuRow(itemInfo);
+		int platformStock = OnsalePlatformStoreSupport.resolvePlatformAvailableForSkuRow(itemInfo);
 		int shopStock = resolveShopStockForFastBuy(distributorId, productModel, itemInfo);
 		return new int[] {shopStock, platformStock};
 	}
@@ -229,7 +229,15 @@ public class OperatorCartFastBuyFacadeImpl implements OperatorCartFastBuyFacade 
 		if (DistributorPlatformStoreBuySupport.isSkuHeadquartersShipment(itemInfo)) {
 			return 0;
 		}
-		return Math.max(0, intVal(itemInfo.get("store")) - intVal(itemInfo.get("store_frozen")));
+		int localBook;
+		if (itemInfo.containsKey("local_store_book")) {
+			localBook = intVal(itemInfo.get("local_store_book"));
+		} else if (itemInfo.containsKey("distributor_store")) {
+			localBook = intVal(itemInfo.get("distributor_store"));
+		} else {
+			localBook = intVal(itemInfo.get("store"));
+		}
+		return Math.max(0, localBook - intVal(itemInfo.get("store_frozen")));
 	}
 
 	static Map<String, Object> skuToItemInfo(OperatorCartSkuRowDto sku, String productModel) {
@@ -245,6 +253,10 @@ public class OperatorCartFastBuyFacadeImpl implements OperatorCartFastBuyFacade 
 			}
 			if (sku.getDistributorStore() != null) {
 				m.put("distributor_store", sku.getDistributorStore());
+				m.put("local_store_book", sku.getDistributorStore());
+			}
+			if (sku.getWarehouseStoreFrozen() > 0) {
+				m.put("logistics_store_frozen", sku.getWarehouseStoreFrozen());
 			}
 		}
 		m.put("item_name", sku.getItemName() != null ? sku.getItemName() : "");

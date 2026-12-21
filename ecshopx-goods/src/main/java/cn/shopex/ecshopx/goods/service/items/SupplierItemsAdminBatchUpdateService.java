@@ -16,6 +16,7 @@
 
 package cn.shopex.ecshopx.goods.service.items;
 
+import cn.shopex.ecshopx.common.exception.ResourceException;
 import cn.shopex.ecshopx.goods.domain.Items;
 import cn.shopex.ecshopx.goods.repository.ItemsRepository;
 import cn.shopex.ecshopx.goods.search.DefaultItemIdResolver;
@@ -84,6 +85,16 @@ public class SupplierItemsAdminBatchUpdateService {
 		List<SupplierItems> affected = marketPresent || patch.getStore() != null
 				? collectSupplierRows(companyId, filter)
 				: List.of();
+		if (patch.getStore() != null) {
+			int targetStore = patch.getStore();
+			for (SupplierItems supplierRow : affected) {
+				int frozen =
+						supplierRow.getStoreFrozen() == null ? 0 : supplierRow.getStoreFrozen();
+				if (targetStore < frozen) {
+					throw new ResourceException("账面库存不能小于冻结数量");
+				}
+			}
+		}
 		supplierItemsRepository.updateAllByCompanyGoodsOrItem(
 				companyId,
 				filter.getGoodsIdsOrNull(),

@@ -83,7 +83,9 @@ class EmployeePurchaseActivityItemWriteServiceCompanyScopeTest {
 						employeePurchaseActivityItemInsertMapper,
 						employeePurchaseActivityItemsCategoryRedisService,
 						employeePurchasePresaleItemGuard,
-						org.mockito.Mockito.mock(EmployeePurchaseActivityItemStoreRedisService.class));
+						org.mockito.Mockito.mock(EmployeePurchaseActivityItemStoreRedisService.class),
+						org.mockito.Mockito.mock(
+								cn.shopex.ecshopx.employeepurchase.mapper.ActivityItemsMapper.class));
 	}
 
 	@Test

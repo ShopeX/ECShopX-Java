@@ -59,6 +59,10 @@ public class PointsmallNormalGoodsStoreImportRowService {
 			throw new ResourceException("商品不存在");
 		}
 		long itemId = item.getItemId();
+		int frozen = item.getStoreFrozen() != null ? item.getStoreFrozen() : 0;
+		if (store < frozen) {
+			throw new ResourceException("账面库存不能小于冻结数量");
+		}
 		int now = (int) (System.currentTimeMillis() / 1000L);
 		LambdaUpdateWrapper<PointsmallItems> u = new LambdaUpdateWrapper<PointsmallItems>()
 				.eq(PointsmallItems::getItemId, itemId)

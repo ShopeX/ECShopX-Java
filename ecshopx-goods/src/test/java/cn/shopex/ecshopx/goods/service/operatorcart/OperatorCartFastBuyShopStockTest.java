@@ -43,4 +43,24 @@ class OperatorCartFastBuyShopStockTest {
 		item.put("is_total_store", false);
 		assertEquals(4, OperatorCartFastBuyFacadeImpl.resolveShopStockForFastBuy(10L, "standard", item));
 	}
+
+	@Test
+	void legacyFastBuy_usesLocalBookNotCombinedDisplay() {
+		Map<String, Object> item = new HashMap<>();
+		item.put("store", 30);
+		item.put("local_store_book", 0);
+		item.put("store_frozen", 0);
+		item.put("is_total_store", false);
+		assertEquals(0, OperatorCartFastBuyFacadeImpl.resolveShopStockForFastBuy(10L, "bbc", item));
+	}
+
+	@Test
+	void legacyFastBuy_platformPoolSubtractsLogisticsFrozen() {
+		Map<String, Object> item = new HashMap<>();
+		item.put("logistics_store", 8);
+		item.put("logistics_store_frozen", 3);
+		assertEquals(
+				5,
+				cn.shopex.ecshopx.goods.service.items.OnsalePlatformStoreSupport.resolvePlatformAvailableForSkuRow(item));
+	}
 }

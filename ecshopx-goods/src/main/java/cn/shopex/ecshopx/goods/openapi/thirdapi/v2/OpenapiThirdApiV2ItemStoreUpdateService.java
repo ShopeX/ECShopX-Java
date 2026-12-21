@@ -119,6 +119,12 @@ public class OpenapiThirdApiV2ItemStoreUpdateService {
 			throw new OpenapiItemsV2FailException(OpenapiErrorCode.GOODS_NOT_FOUND, MSG_GOODS_NOT_FOUND);
 		}
 		long itemId = item.getItemId();
+		int currentStore = item.getStore() != null ? item.getStore() : 0;
+		int frozen = item.getStoreFrozen() != null ? item.getStoreFrozen() : 0;
+		int newStore = currentStore + delta;
+		if (newStore < frozen) {
+			throw new OpenapiItemsV2FailException("E5000", "账面库存不能小于冻结数量");
+		}
 		if (delta == 0) {
 			return;
 		}
@@ -127,8 +133,8 @@ public class OpenapiThirdApiV2ItemStoreUpdateService {
 			return;
 		}
 		Items updated = itemsRepository.findByItemBnAndCompany(itemBn, companyId);
-		int newStore = updated != null && updated.getStore() != null ? updated.getStore() : 0;
-		itemStoreService.adjustBookStock(companyId, itemId, newStore, 0L);
+		int adjustedStore = updated != null && updated.getStore() != null ? updated.getStore() : 0;
+		itemStoreService.adjustBookStock(companyId, itemId, adjustedStore, 0L);
 	}
 
 	private static Integer parseNonNegativeIntStrict(Object raw) {

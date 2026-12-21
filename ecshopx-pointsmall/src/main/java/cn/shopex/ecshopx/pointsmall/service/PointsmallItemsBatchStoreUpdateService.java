@@ -17,6 +17,7 @@
 package cn.shopex.ecshopx.pointsmall.service;
 
 import cn.shopex.ecshopx.common.exception.BadRequestException;
+import cn.shopex.ecshopx.common.exception.ResourceException;
 import cn.shopex.ecshopx.pointsmall.domain.PointsmallItems;
 import cn.shopex.ecshopx.pointsmall.mapper.PointsmallItemsMapper;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
@@ -65,6 +66,16 @@ public class PointsmallItemsBatchStoreUpdateService {
 	}
 
 	private void applyDefaultSpuBranch(long companyId, long defaultItemId, int store, int now) {
+		LambdaQueryWrapper<PointsmallItems> qFrozen = new LambdaQueryWrapper<PointsmallItems>()
+				.eq(PointsmallItems::getCompanyId, companyId)
+				.eq(PointsmallItems::getDefaultItemId, defaultItemId)
+				.select(PointsmallItems::getItemId, PointsmallItems::getStoreFrozen);
+		for (PointsmallItems sku : pointsmallItemsMapper.selectList(qFrozen)) {
+			int frozen = sku.getStoreFrozen() != null ? sku.getStoreFrozen() : 0;
+			if (store < frozen) {
+				throw new ResourceException("账面库存不能小于冻结数量");
+			}
+		}
 		LambdaUpdateWrapper<PointsmallItems> u = new LambdaUpdateWrapper<PointsmallItems>()
 				.eq(PointsmallItems::getCompanyId, companyId)
 				.eq(PointsmallItems::getDefaultItemId, defaultItemId)
@@ -88,6 +99,10 @@ public class PointsmallItemsBatchStoreUpdateService {
 	private void applySingleItemBranch(long itemId, int store, int now) {
 		PointsmallItems entity = pointsmallItemsMapper.selectById(itemId);
 		if (entity != null) {
+			int frozen = entity.getStoreFrozen() != null ? entity.getStoreFrozen() : 0;
+			if (store < frozen) {
+				throw new ResourceException("账面库存不能小于冻结数量");
+			}
 			entity.setStore(store);
 			entity.setUpdated(now);
 			pointsmallItemsMapper.updateById(entity);

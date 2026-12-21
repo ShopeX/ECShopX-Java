@@ -77,10 +77,14 @@ public class ItemAvailableStoreResolver {
 				}
 				return availableOf(ctx, "logistics_store", frozenKeyForLogistics(ctx));
 			}
+			if (ctx.containsKey("cart_local_store_book")) {
+				return availableOf(ctx, "logistics_store", frozenKeyForLogistics(ctx));
+			}
 			return availableOf(ctx, "store", "store_frozen");
 		}
 		if (!resolveTotalStore(ctx)) {
-			return availableOf(ctx, "store", "store_frozen");
+			String localBookKey = ctx.containsKey("cart_local_store_book") ? "cart_local_store_book" : "store";
+			return availableOf(ctx, localBookKey, "store_frozen");
 		}
 		int store = intVal(ctx.get("store"), 0);
 		int logistics = intVal(ctx.get("logistics_store"), 0);

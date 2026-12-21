@@ -53,6 +53,16 @@ public final class OnsalePlatformStoreSupport {
 		return Math.max(0, intVal(row.get("store")));
 	}
 
+	/** 仓库/物流池可买库存（账面减冻结），与 {@link #resolvePlatformStoreForSkuRow} 账面口径配对。 */
+	public static int resolvePlatformAvailableForSkuRow(Map<String, Object> row) {
+		int book = resolvePlatformStoreForSkuRow(row);
+		int frozen = 0;
+		if (row != null && row.containsKey("logistics_store_frozen")) {
+			frozen = intVal(row.get("logistics_store_frozen"));
+		}
+		return Math.max(0, book - frozen);
+	}
+
 	private static int intVal(Object o) {
 		if (o == null) {
 			return 0;

@@ -18,17 +18,22 @@ package cn.shopex.ecshopx.employeepurchase.service;
 
 import cn.shopex.ecshopx.common.exception.ResourceException;
 import cn.shopex.ecshopx.employeepurchase.domain.Activities;
+import cn.shopex.ecshopx.employeepurchase.domain.ActivityItems;
 import cn.shopex.ecshopx.employeepurchase.dto.ActivityGoodsInsertRow;
 import cn.shopex.ecshopx.employeepurchase.dto.ActivityItemInsertRow;
 import cn.shopex.ecshopx.employeepurchase.mapper.ActivitiesMapper;
+import cn.shopex.ecshopx.employeepurchase.mapper.ActivityItemsMapper;
 import cn.shopex.ecshopx.employeepurchase.mapper.EmployeePurchaseActivityItemInsertMapper;
 import cn.shopex.ecshopx.goods.domain.Items;
 import cn.shopex.ecshopx.goods.mapper.ItemsMapper;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -41,6 +46,7 @@ public class EmployeePurchaseActivityItemWriteService {
 	private final EmployeePurchaseActivityItemsCategoryRedisService employeePurchaseActivityItemsCategoryRedisService;
 	private final EmployeePurchasePresaleItemGuard employeePurchasePresaleItemGuard;
 	private final EmployeePurchaseActivityItemStoreRedisService employeePurchaseActivityItemStoreRedisService;
+	private final ActivityItemsMapper activityItemsMapper;
 
 	public EmployeePurchaseActivityItemWriteService(
 			ActivitiesMapper activitiesMapper,
@@ -48,13 +54,15 @@ public class EmployeePurchaseActivityItemWriteService {
 			EmployeePurchaseActivityItemInsertMapper employeePurchaseActivityItemInsertMapper,
 			EmployeePurchaseActivityItemsCategoryRedisService employeePurchaseActivityItemsCategoryRedisService,
 			EmployeePurchasePresaleItemGuard employeePurchasePresaleItemGuard,
-			EmployeePurchaseActivityItemStoreRedisService employeePurchaseActivityItemStoreRedisService) {
+			EmployeePurchaseActivityItemStoreRedisService employeePurchaseActivityItemStoreRedisService,
+			ActivityItemsMapper activityItemsMapper) {
 		this.activitiesMapper = activitiesMapper;
 		this.itemsMapper = itemsMapper;
 		this.employeePurchaseActivityItemInsertMapper = employeePurchaseActivityItemInsertMapper;
 		this.employeePurchaseActivityItemsCategoryRedisService = employeePurchaseActivityItemsCategoryRedisService;
 		this.employeePurchasePresaleItemGuard = employeePurchasePresaleItemGuard;
 		this.employeePurchaseActivityItemStoreRedisService = employeePurchaseActivityItemStoreRedisService;
+		this.activityItemsMapper = activityItemsMapper;
 	}
 
 	@Transactional(rollbackFor = Exception.class)
@@ -122,10 +130,14 @@ public class EmployeePurchaseActivityItemWriteService {
 				}
 			}
 			if (!itemInsertRows.isEmpty()) {
+				Set<Long> existingItemIds = loadExistingActivityItemIds(companyId, activityId, itemInsertRows);
 				employeePurchaseActivityItemInsertMapper.insertIgnoreActivityItems(itemInsertRows);
 				boolean shareStore = Boolean.TRUE.equals(activity.getIfShareStore());
 				if (!shareStore) {
 					for (ActivityItemInsertRow ir : itemInsertRows) {
+						if (existingItemIds.contains(ir.getItemId())) {
+							continue;
+						}
 						int book = ir.getActivityStore() == null ? 0 : ir.getActivityStore();
 						employeePurchaseActivityItemStoreRedisService.syncAvailable(
 								companyId, activityId, ir.getItemId(), book, 0);
@@ -142,5 +154,32 @@ public class EmployeePurchaseActivityItemWriteService {
 		} catch (Exception e) {
 			throw new ResourceException(e.getMessage() == null ? "error" : e.getMessage());
 		}
+	}
+
+	private Set<Long> loadExistingActivityItemIds(
+			long companyId, long activityId, List<ActivityItemInsertRow> itemInsertRows) {
+		List<Long> itemIds =
+				itemInsertRows.stream()
+						.map(ActivityItemInsertRow::getItemId)
+						.filter(id -> id != null && id > 0L)
+						.distinct()
+						.toList();
+		if (itemIds.isEmpty()) {
+			return Set.of();
+		}
+		List<ActivityItems> existing =
+				activityItemsMapper.selectList(
+						Wrappers.<ActivityItems>lambdaQuery()
+								.eq(ActivityItems::getCompanyId, companyId)
+								.eq(ActivityItems::getActivityId, activityId)
+								.in(ActivityItems::getItemId, itemIds)
+								.select(ActivityItems::getItemId));
+		if (existing == null || existing.isEmpty()) {
+			return Set.of();
+		}
+		return existing.stream()
+				.map(ActivityItems::getItemId)
+				.filter(id -> id != null && id > 0L)
+				.collect(Collectors.toCollection(HashSet::new));
 	}
 }

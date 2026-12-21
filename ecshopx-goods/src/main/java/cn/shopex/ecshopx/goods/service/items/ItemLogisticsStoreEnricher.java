@@ -402,6 +402,7 @@ public class ItemLogisticsStoreEnricher {
 			DistributorDeliveryCapability cap =
 					distributorDeliveryCapabilityService.resolveForFront(companyId, shopId);
 			int local = toInt(line.get("store"));
+			line.put("cart_local_store_book", local);
 			line.put("logistics_store", logistics);
 			line.put("store", cap.combineDisplayStore(local, logistics));
 		}

@@ -410,6 +410,22 @@ public class WxappH5CartAddSupport {
 		}
 	}
 
+	static int activitySellableFromPromotionCell(Map<String, Object> cell) {
+		if (cell == null || !(cell.get("store") instanceof Number n)) {
+			return -1;
+		}
+		int book = n.intValue();
+		int frozen = intVal(cell.get("activity_store_frozen"));
+		return Math.max(0, book - frozen);
+	}
+
+	static void assertActivityBuyable(Map<String, Object> cell, int num) {
+		int available = activitySellableFromPromotionCell(cell);
+		if (available >= 0 && available < num) {
+			throw new ResourceException("库存不足");
+		}
+	}
+
 	private void assertStockWithActivity(
 			long companyId,
 			Items baseItem,
@@ -420,11 +436,8 @@ public class WxappH5CartAddSupport {
 		if (activity != null && activity.get("list") instanceof Map<?, ?> listMap) {
 			@SuppressWarnings("unchecked")
 			Map<String, Object> cell = (Map<String, Object>) listMap.get(String.valueOf(itemId));
-			if (cell != null && cell.get("store") instanceof Number n) {
-				int actStore = n.intValue();
-				if (actStore < num) {
-					throw new ResourceException("库存不足");
-				}
+			if (cell != null && cell.get("store") instanceof Number) {
+				assertActivityBuyable(cell, num);
 				return;
 			}
 		}

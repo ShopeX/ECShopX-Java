@@ -260,6 +260,7 @@ public class ItemStoreService {
 				itemStoreUpdatedEventBusPublisher.publish(itemId, bookStore, distributorId);
 				return;
 			}
+			throw new ResourceException("门店商品库存记录不存在");
 		}
 		Items item = itemsMapper.selectOne(new LambdaQueryWrapper<Items>()
 				.eq(Items::getCompanyId, companyId)

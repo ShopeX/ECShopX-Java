@@ -139,18 +139,18 @@ public class DistributorItemsRelListCoreService {
 		List<Items> items = itemsListQueryRepository.selectPageByParamsItemIdDesc(qp, off, limit);
 		List<Map<String, Object>> rows = items.stream().map(GoodsItemsListRowMapper::toRow).collect(Collectors.toList());
 		for (Map<String, Object> r : rows) {
-			Object st = r.get("store");
-			long sv = st instanceof Number n ? n.longValue() : 0L;
-			r.put("v_store", sv != 0 ? 1 : 0);
+			if (standard) {
+				applyBookVStore(r);
+			} else {
+				applyNonStandardVStore(r);
+			}
 		}
 
 		if (!standard) {
 			if (!isSkuListMode(filterBase)) {
 				itemsListQueryRepository.dealListStore(companyId, rows);
 				for (Map<String, Object> r : rows) {
-					Object st = r.get("store");
-					long sv = st instanceof Number n ? n.longValue() : 0L;
-					r.put("v_store", sv != 0 ? 1 : 0);
+					applyNonStandardVStore(r);
 				}
 			}
 		}
@@ -213,18 +213,18 @@ public class DistributorItemsRelListCoreService {
 		List<Map<String, Object>> rows =
 				items.stream().map(GoodsItemsListRowMapper::toRow).collect(Collectors.toList());
 		for (Map<String, Object> r : rows) {
-			Object st = r.get("store");
-			long sv = st instanceof Number n ? n.longValue() : 0L;
-			r.put("v_store", sv != 0 ? 1 : 0);
+			if (standard) {
+				applyBookVStore(r);
+			} else {
+				applyNonStandardVStore(r);
+			}
 		}
 
 		if (!standard) {
 			if (!isSkuListMode(filterBase)) {
 				itemsListQueryRepository.dealListStore(companyId, rows);
 				for (Map<String, Object> r : rows) {
-					Object st = r.get("store");
-					long sv = st instanceof Number n ? n.longValue() : 0L;
-					r.put("v_store", sv != 0 ? 1 : 0);
+					applyNonStandardVStore(r);
 				}
 			}
 		}
@@ -600,5 +600,24 @@ public class DistributorItemsRelListCoreService {
 			}
 		}
 		return 0L;
+	}
+
+	static void applyBookVStore(Map<String, Object> row) {
+		if (row == null) {
+			return;
+		}
+		Object st = row.get("store");
+		long sv = st instanceof Number n ? n.longValue() : 0L;
+		row.put("v_store", sv != 0 ? 1 : 0);
+	}
+
+	static void applyNonStandardVStore(Map<String, Object> row) {
+		if (row == null) {
+			return;
+		}
+		long book = row.get("store") instanceof Number n ? n.longValue() : 0L;
+		long frozen = row.get("store_frozen") instanceof Number n ? n.longValue() : 0L;
+		long available = Math.max(0L, book - frozen);
+		row.put("v_store", available != 0 ? 1 : 0);
 	}
 }

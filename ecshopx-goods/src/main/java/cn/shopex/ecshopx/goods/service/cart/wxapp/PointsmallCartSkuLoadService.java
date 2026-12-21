@@ -92,6 +92,7 @@ public class PointsmallCartSkuLoadService {
 		m.put("price", e.getPrice() != null ? e.getPrice() : 0);
 		m.put("point", e.getPoint() != null ? e.getPoint() : 0);
 		m.put("store", e.getStore() != null ? e.getStore() : 0);
+		m.put("store_frozen", e.getStoreFrozen() != null ? e.getStoreFrozen() : 0);
 		m.put("market_price", e.getMarketPrice() != null ? e.getMarketPrice() : 0);
 		m.put("approve_status", nz(e.getApproveStatus()));
 		m.put("brief", nz(e.getBrief()));

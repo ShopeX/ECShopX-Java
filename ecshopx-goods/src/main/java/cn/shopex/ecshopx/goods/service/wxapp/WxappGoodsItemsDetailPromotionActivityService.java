@@ -187,8 +187,10 @@ public class WxappGoodsItemsDetailPromotionActivityService {
 			cell.put("price", basePrice != null ? basePrice : 0);
 			cell.put("activity_price", row.getActivityPrice() != null ? row.getActivityPrice() : 0);
 			if ("normal".equals(row.getSeckillType())) {
-				long st = wxappSeckillActivityItemStoreReadService.resolveTotalStoreForSeckillNormal(companyId, iid, sid, now);
+				long st = row.getActivityStore() != null ? row.getActivityStore() : 0L;
+				int frozen = row.getActivityStoreFrozen() != null ? row.getActivityStoreFrozen() : 0;
 				cell.put("store", st);
+				cell.put("activity_store_frozen", frozen);
 				if (log.isDebugEnabled()) {
 					log.debug("seckillList itemId={} seckillId={} store={}", iid, sid, st);
 				}
@@ -317,7 +319,9 @@ public class WxappGoodsItemsDetailPromotionActivityService {
 			cell.put("price", priceByItemId.getOrDefault(iid, fallbackPrice != null ? fallbackPrice : 0));
 			cell.put("activity_price", rel.getActivityPrice() != null ? rel.getActivityPrice() : 0L);
 			long st = rel.getActivityStore() != null ? rel.getActivityStore() : 0L;
+			long frozen = rel.getActivityStoreFrozen() != null ? rel.getActivityStoreFrozen() : 0L;
 			cell.put("store", st);
+			cell.put("activity_store_frozen", frozen);
 			totalStore += st;
 			listMap.put(key, cell);
 		}
