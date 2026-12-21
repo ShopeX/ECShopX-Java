@@ -16,32 +16,21 @@
 
 package cn.shopex.ecshopx.orders.service;
 
-import cn.shopex.ecshopx.common.port.order.EmployeePurchaseOrderCancelRestorePort;
 import cn.shopex.ecshopx.common.port.order.OrderProcessLogPublishPort;
-import cn.shopex.ecshopx.common.inventory.ItemInventoryLineContext;
-import cn.shopex.ecshopx.common.port.order.OrderCancelItemStoreRestorePort;
 import cn.shopex.ecshopx.common.port.order.OrderCancelMarketingJoinCountPort;
-import cn.shopex.ecshopx.common.port.order.OrderCancelSeckillTicketPort;
-import cn.shopex.ecshopx.common.port.order.OrderPresaleStockReleasePort;
-import cn.shopex.ecshopx.common.port.order.PresaleLimitReservationPort;
 import cn.shopex.ecshopx.common.dispatch.ConsumptionOrderJobDispatchPublisher;
 import cn.shopex.ecshopx.common.dispatch.FinishOrderJobDispatchPublisher;
 import cn.shopex.ecshopx.common.dispatch.NormalOrderCancelDispatchPublisher;
-import cn.shopex.ecshopx.common.port.order.LimitedTimeSaleQuotaFen;
-import cn.shopex.ecshopx.common.port.order.PartialCancelOrderItemRow;
-import cn.shopex.ecshopx.common.port.order.PartialCancelPromotionRestorePort;
 import cn.shopex.ecshopx.orders.domain.NormalOrders;
-import cn.shopex.ecshopx.orders.domain.NormalOrdersItems;
 import cn.shopex.ecshopx.orders.domain.OrderAssociations;
 import cn.shopex.ecshopx.orders.domain.OrderPromotions;
-import cn.shopex.ecshopx.orders.mapper.NormalOrdersItemsMapper;
 import cn.shopex.ecshopx.orders.mapper.NormalOrdersMapper;
 import cn.shopex.ecshopx.orders.service.offline.OfflinePaymentMarkCanceledOnOrderCancelService;
 import cn.shopex.ecshopx.orders.mapper.OrderAssociationsMapper;
 import cn.shopex.ecshopx.orders.mapper.OrderPromotionsMapper;
 import cn.shopex.ecshopx.orders.service.admin.NormalOrderCancelDiscountRestoreService;
 import cn.shopex.ecshopx.orders.service.invoice.OrderInvoiceCancelOnOrderCancelService;
-import cn.shopex.ecshopx.point.service.PointMemberCancelOrderReturnPointsService;
+import cn.shopex.ecshopx.orders.service.resource.OrderCancelResourceReleaseService;
 import cn.shopex.ecshopx.point.service.PointMemberMinusOrderUppointsService;
 import cn.shopex.ecshopx.supplier.domain.SupplierOrder;
 import cn.shopex.ecshopx.supplier.mapper.SupplierOrderMapper;
@@ -49,21 +38,16 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
-import org.springframework.util.StringUtils;
 
-import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.stream.Collectors;
 
 @Slf4j
@@ -75,19 +59,12 @@ public class NormalOrderCronService {
 
 	private final NormalOrdersMapper normalOrdersMapper;
 	private final OrderAssociationsMapper orderAssociationsMapper;
-	private final NormalOrdersItemsMapper normalOrdersItemsMapper;
 	private final OrderPromotionsMapper orderPromotionsMapper;
 	private final SupplierOrderMapper supplierOrderMapper;
 	private final OrderInvoiceCancelOnOrderCancelService orderInvoiceCancelOnOrderCancelService;
-	private final PointMemberCancelOrderReturnPointsService pointMemberCancelOrderReturnPointsService;
 	private final PointMemberMinusOrderUppointsService pointMemberMinusOrderUppointsService;
-	private final EmployeePurchaseOrderCancelRestorePort employeePurchaseOrderCancelRestorePort;
-	private final PartialCancelPromotionRestorePort partialCancelPromotionRestorePort;
+	private final OrderCancelResourceReleaseService orderCancelResourceReleaseService;
 	private final OrderCancelMarketingJoinCountPort orderCancelMarketingJoinCountPort;
-	private final OrderCancelItemStoreRestorePort orderCancelItemStoreRestorePort;
-	private final OrderPresaleStockReleasePort orderPresaleStockReleasePort;
-	private final ObjectProvider<PresaleLimitReservationPort> presaleLimitReservationPort;
-	private final OrderCancelSeckillTicketPort orderCancelSeckillTicketPort;
 	private final NormalOrderCancelDiscountRestoreService normalOrderCancelDiscountRestoreService;
 	private final OfflinePaymentMarkCanceledOnOrderCancelService offlinePaymentMarkCanceledOnOrderCancelService;
 	private final OrderProcessLogPublishPort orderProcessLogPublishPort;
@@ -164,25 +141,16 @@ public class NormalOrderCronService {
 							.in(OrderAssociations::getOrderId, orderIds)
 							.set(OrderAssociations::getOrderStatus, "CANCEL"));
 
-			// 步骤 5-3-b: 查询订单明细
-			List<NormalOrdersItems> orderItems = normalOrdersItemsMapper.selectList(
-					new LambdaQueryWrapper<NormalOrdersItems>()
-							.in(NormalOrdersItems::getOrderId, orderIds));
-
 			// 步骤 5-3-c: 查询促销关联，按 activity_type 分类
 			List<OrderPromotions> promotions = orderPromotionsMapper.selectList(
 					new LambdaQueryWrapper<OrderPromotions>()
 							.in(OrderPromotions::getMoid, orderIds));
 
-			// limitedTimeSaleItemIds: 有限时特惠促销的商品，用于按单回补件数+金额额度
-			Set<Long> limitedTimeSaleItemIds = new HashSet<>();
 			// marketingActivityMap: userId -> (orderId -> activityId)
 			Map<Long, Map<Long, Long>> marketingActivityMap = new HashMap<>();
 
 			for (OrderPromotions p : promotions) {
-				if ("limited_time_sale".equals(p.getActivityType()) && p.getItemId() != null) {
-					limitedTimeSaleItemIds.add(p.getItemId());
-				} else if ("marketing_activity".equals(p.getActivityType())
+				if ("marketing_activity".equals(p.getActivityType())
 						|| "register_promotion".equals(p.getActivityType())) {
 					if (p.getUserId() != null && p.getMoid() != null && p.getActivityId() != null) {
 						marketingActivityMap
@@ -218,13 +186,6 @@ public class NormalOrderCronService {
 					orderCancelMarketingJoinCountPort.lessJoinCount(companyId, order.getUserId(), activityId);
 				}
 
-				// 积分回退
-				if (order.getPointUse() != null && order.getPointUse() > 0
-						&& !"point".equals(order.getPayType())) {
-					Map<String, Object> pointData = buildOrderDataMap(order);
-					pointMemberCancelOrderReturnPointsService.cancelOrderReturnBackPoints(pointData);
-				}
-
 				// 上分回退
 				if (order.getUppointUse() != null && order.getUppointUse() > 0) {
 					Map<String, Object> upointData = buildOrderDataMap(order);
@@ -237,59 +198,14 @@ public class NormalOrderCronService {
 
 				publishNormalOrderCancelMarketingDispatch(orderId, companyId);
 
-				if (Boolean.TRUE.equals(order.getIsPresale())) {
-					PresaleLimitReservationPort limitPort = presaleLimitReservationPort.getIfAvailable();
-					if (limitPort != null) {
-						limitPort.release(companyId, orderId);
-					}
-				}
-
-				// 内购活动恢复
-				if ("employee_purchase".equals(order.getOrderClass())) {
-					employeePurchaseOrderCancelRestorePort.restoreOnOrderCancel(orderId, companyId);
+				try {
+					orderCancelResourceReleaseService.cancelRemainingAndRelease(order);
+				} catch (RuntimeException e) {
+					log.warn("[scheduleCancelOrders] release failed, cancel kept, orderId={}", orderId, e);
 				}
 			}
 
-			// 步骤 5-3-e: 逐商品处理库存/限时特惠额度/限购
-			Map<Long, String> receiptTypeByOrderId = result.stream()
-					.collect(Collectors.toMap(NormalOrders::getOrderId, o -> o.getReceiptType() != null ? o.getReceiptType() : "", (a, b) -> a));
-			Map<Long, Boolean> presaleByOrderId = result.stream()
-					.filter(o -> o.getOrderId() != null)
-					.collect(Collectors.toMap(
-							NormalOrders::getOrderId, o -> Boolean.TRUE.equals(o.getIsPresale()), (a, b) -> a));
-			restoreLimitedTimeSaleQuotasOnCancel(result, orderItems, limitedTimeSaleItemIds);
-			for (NormalOrdersItems item : orderItems) {
-				// 商品库存回补：预售只还 items.presale_stock；普通单还通用库存池
-				if (item.getItemId() != null && item.getNum() != null && item.getNum() > 0) {
-					long orderId = item.getOrderId() != null ? item.getOrderId() : 0L;
-					if (Boolean.TRUE.equals(presaleByOrderId.get(orderId))) {
-						orderPresaleStockReleasePort.release(item.getItemId(), item.getNum());
-					} else {
-						String receiptType = receiptTypeByOrderId.getOrDefault(orderId, "");
-						orderCancelItemStoreRestorePort.restoreStore(
-								ItemInventoryLineContext.fromOrderLine(
-										item.getCompanyId(),
-										item.getItemId(),
-										item.getSupplierId(),
-										item.getDistributorId(),
-										item.getIsTotalStore(),
-										item.getStorePoolNum() == null ? 0 : item.getStorePoolNum(),
-										receiptType),
-								item.getNum());
-					}
-				}
-
-				// 限购恢复
-				if (item.getItemId() != null && item.getNum() != null && item.getNum() > 0) {
-					partialCancelPromotionRestorePort.reduceLimitPerson(
-							item.getCompanyId(),
-							item.getUserId() != null ? item.getUserId() : 0L,
-							item.getItemId(),
-							item.getNum());
-				}
-			}
-
-			// 步骤 5-3-f: 优惠券/定向促销恢复
+			// 步骤 5-3-f: 定向促销恢复（券由 releaseCoupon 处理）
 			for (NormalOrders order : result) {
 				normalOrderCancelDiscountRestoreService.restoreOnAutoCancel(order);
 			}
@@ -358,22 +274,14 @@ public class NormalOrderCronService {
 							.in(OrderAssociations::getOrderId, orderIds)
 							.set(OrderAssociations::getOrderStatus, "CANCEL"));
 
-			// 4-A-2: 查询订单明细和促销关联，按 activity_type 分类
-			List<NormalOrdersItems> orderItems = normalOrdersItemsMapper.selectList(
-					new LambdaQueryWrapper<NormalOrdersItems>()
-							.in(NormalOrdersItems::getOrderId, orderIds));
-
 			List<OrderPromotions> promotions = orderPromotionsMapper.selectList(
 					new LambdaQueryWrapper<OrderPromotions>()
 							.in(OrderPromotions::getMoid, orderIds));
 
-			Map<Long, OrderPromotions> limitedTimeSaleMap = new HashMap<>();
 			Map<Long, Map<Long, Long>> marketingActivityMap = new HashMap<>();
 
 			for (OrderPromotions p : promotions) {
-				if ("limited_time_sale".equals(p.getActivityType()) && p.getItemId() != null) {
-					limitedTimeSaleMap.putIfAbsent(p.getItemId(), p);
-				} else if ("marketing_activity".equals(p.getActivityType())
+				if ("marketing_activity".equals(p.getActivityType())
 						|| "register_promotion".equals(p.getActivityType())) {
 					if (p.getUserId() != null && p.getMoid() != null && p.getActivityId() != null) {
 						marketingActivityMap
@@ -399,13 +307,6 @@ public class NormalOrderCronService {
 									.set(SupplierOrder::getOrderStatus, "CANCEL"));
 				}
 
-				// 4-A-4-b: 积分回退
-				if (order.getPointUse() != null && order.getPointUse() > 0
-						&& !"point".equals(order.getPayType())) {
-					Map<String, Object> pointData = buildOrderDataMap(order);
-					pointMemberCancelOrderReturnPointsService.cancelOrderReturnBackPoints(pointData);
-				}
-
 				// 4-A-4-c: 上分回退（仅 Redis）
 				if (order.getUppointUse() != null && order.getUppointUse() > 0) {
 					Map<String, Object> upointData = buildOrderDataMap(order);
@@ -425,57 +326,14 @@ public class NormalOrderCronService {
 
 				publishNormalOrderCancelMarketingDispatch(orderId, companyId);
 
-				if (Boolean.TRUE.equals(order.getIsPresale())) {
-					PresaleLimitReservationPort limitPort = presaleLimitReservationPort.getIfAvailable();
-					if (limitPort != null) {
-						limitPort.release(companyId, orderId);
-					}
-				}
-
-				// 4-A-6: 内购活动恢复
-				if ("employee_purchase".equals(order.getOrderClass())) {
-					employeePurchaseOrderCancelRestorePort.restoreOnOrderCancel(orderId, companyId);
+				try {
+					orderCancelResourceReleaseService.cancelRemainingAndRelease(order);
+				} catch (RuntimeException e) {
+					log.warn("[scheduleOfflinePayCancelOrders] release failed, cancel kept, orderId={}", orderId, e);
 				}
 			}
 
-			// 4-A-2-a/b/c: 逐商品处理限时特惠额度/库存/限购
-			Map<Long, String> receiptTypeByOrderIdOffline = result.stream()
-					.collect(Collectors.toMap(NormalOrders::getOrderId, o -> o.getReceiptType() != null ? o.getReceiptType() : "", (a, b) -> a));
-			Map<Long, Boolean> presaleByOrderIdOffline = result.stream()
-					.filter(o -> o.getOrderId() != null)
-					.collect(Collectors.toMap(
-							NormalOrders::getOrderId, o -> Boolean.TRUE.equals(o.getIsPresale()), (a, b) -> a));
-			restoreLimitedTimeSaleQuotasOnCancel(result, orderItems, limitedTimeSaleMap.keySet());
-			for (NormalOrdersItems item : orderItems) {
-				if (item.getItemId() != null && item.getNum() != null && item.getNum() > 0) {
-					long orderId = item.getOrderId() != null ? item.getOrderId() : 0L;
-					if (Boolean.TRUE.equals(presaleByOrderIdOffline.get(orderId))) {
-						orderPresaleStockReleasePort.release(item.getItemId(), item.getNum());
-					} else {
-						String receiptType = receiptTypeByOrderIdOffline.getOrDefault(orderId, "");
-						orderCancelItemStoreRestorePort.restoreStore(
-								ItemInventoryLineContext.fromOrderLine(
-										item.getCompanyId(),
-										item.getItemId(),
-										item.getSupplierId(),
-										item.getDistributorId(),
-										item.getIsTotalStore(),
-										item.getStorePoolNum() == null ? 0 : item.getStorePoolNum(),
-										receiptType),
-								item.getNum());
-					}
-				}
-
-				if (item.getItemId() != null && item.getNum() != null && item.getNum() > 0) {
-					partialCancelPromotionRestorePort.reduceLimitPerson(
-							item.getCompanyId(),
-							item.getUserId() != null ? item.getUserId() : 0L,
-							item.getItemId(),
-							item.getNum());
-				}
-			}
-
-			// 4-A-7: 优惠券/定向促销恢复
+			// 4-A-7: 定向促销恢复（券由 releaseCoupon 处理）
 			for (NormalOrders order : result) {
 				normalOrderCancelDiscountRestoreService.restoreOnAutoCancel(order);
 			}
@@ -522,8 +380,10 @@ public class NormalOrderCronService {
 						companyId, promotion.getUserId(), promotion.getActivityId());
 			}
 		}
-		if ("employee_purchase".equals(order.getOrderClass())) {
-			employeePurchaseOrderCancelRestorePort.restoreOnOrderCancel(orderId, companyId);
+		try {
+			orderCancelResourceReleaseService.cancelRemainingAndRelease(order);
+		} catch (RuntimeException e) {
+			log.warn("[presaleTimeout] release failed, cancel kept, orderId={}", orderId, e);
 		}
 		normalOrderCancelDiscountRestoreService.restoreOnAutoCancel(order);
 		publishNormalOrderCancelMarketingDispatch(orderId, companyId);
@@ -568,53 +428,5 @@ public class NormalOrderCronService {
 		data.put("uppoint_use", order.getUppointUse() != null ? order.getUppointUse() : 0);
 		data.put("pay_type", order.getPayType() != null ? order.getPayType() : "");
 		return data;
-	}
-
-	/**
-	 * 定时取消回补限时特惠已购件数与金额额度（对齐人工取消 {@code restoreLimitedTimeSaleUserBuys}，按活动价）。
-	 */
-	private void restoreLimitedTimeSaleQuotasOnCancel(
-			List<NormalOrders> orders, List<NormalOrdersItems> orderItems, Set<Long> limitedTimeSaleItemIds) {
-		if (limitedTimeSaleItemIds == null
-				|| limitedTimeSaleItemIds.isEmpty()
-				|| orderItems == null
-				|| orderItems.isEmpty()
-				|| orders == null
-				|| orders.isEmpty()) {
-			return;
-		}
-		Map<Long, Long> companyByOrderId =
-				orders.stream()
-						.filter(o -> o.getOrderId() != null && o.getCompanyId() != null)
-						.collect(
-								Collectors.toMap(
-										NormalOrders::getOrderId, NormalOrders::getCompanyId, (a, b) -> a));
-		Map<Long, List<PartialCancelOrderItemRow>> rowsByOrderId = new LinkedHashMap<>();
-		for (NormalOrdersItems item : orderItems) {
-			if (item.getItemId() == null || item.getNum() == null || item.getNum() <= 0) {
-				continue;
-			}
-			if (!limitedTimeSaleItemIds.contains(item.getItemId())) {
-				continue;
-			}
-			long orderId = item.getOrderId() != null ? item.getOrderId() : 0L;
-			if (orderId <= 0L) {
-				continue;
-			}
-			int price = item.getPrice() == null ? 0 : item.getPrice();
-			int discountFee = item.getDiscountFee() == null ? 0 : item.getDiscountFee();
-			int unitFen = LimitedTimeSaleQuotaFen.unitFen(price, item.getNum(), discountFee);
-			rowsByOrderId
-					.computeIfAbsent(orderId, k -> new ArrayList<>())
-					.add(new PartialCancelOrderItemRow(item.getItemId(), item.getNum(), unitFen));
-		}
-		for (Map.Entry<Long, List<PartialCancelOrderItemRow>> e : rowsByOrderId.entrySet()) {
-			long orderId = e.getKey();
-			long companyId = companyByOrderId.getOrDefault(orderId, 0L);
-			if (companyId <= 0L) {
-				continue;
-			}
-			partialCancelPromotionRestorePort.restoreLimitedTimeSaleUserBuys(companyId, orderId, e.getValue());
-		}
 	}
 }

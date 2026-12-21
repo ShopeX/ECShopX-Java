@@ -152,13 +152,8 @@ public class OrderPresaleTailTimeoutService {
 						.set(OrderAssociations::getOrderStatus, "CANCEL"));
 
 		writeTimeoutCancelRecord(order, now);
-		PresaleLimitReservationPort limitPort = presaleLimitReservationPort.getIfAvailable();
-		if (limitPort != null) {
-			limitPort.release(order.getCompanyId(), order.getOrderId());
-		}
 		normalOrderCronService.applyPresaleTimeoutCancelSideEffects(order);
 		publishTimeoutCancelLog(order);
-		releasePresaleStock(order.getPresaleSnapshot());
 		return decision;
 	}
 

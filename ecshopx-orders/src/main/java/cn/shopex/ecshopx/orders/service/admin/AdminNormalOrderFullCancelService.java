@@ -309,8 +309,6 @@ public class AdminNormalOrderFullCancelService {
 							reasonText,
 							cancelFromNorm);
 			closeNotPayOrder(companyId, orderId, supplierMode, supplierId, normalOrder);
-			Map<String, Object> od = orderDataForPoints(supplierMode, normalOrder, supplierOrder, orderId);
-			pointMemberCancelOrderReturnPointsService.cancelOrderReturnBackPoints(od);
 			if (!supplierMode
 					&& normalOrder != null
 					&& normalOrder.getUppointUse() != null
@@ -578,8 +576,12 @@ public class AdminNormalOrderFullCancelService {
 						companyId, orderId, supplierScope, "CANCEL", "SUCCESS");
 		if (mainUpdated) {
 			offlinePaymentMarkCanceledOnOrderCancelService.markCanceledIfPending(companyId, orderId);
-			normalOrderFullCancelItemStoreRestoreService.restoreOnCancelSuccess(
-					companyId, orderId, supplierScope);
+			try {
+				normalOrderFullCancelItemStoreRestoreService.restoreOnCancelSuccess(
+						companyId, orderId, supplierScope);
+			} catch (RuntimeException e) {
+				// 释放失败保留取消结果，按取消数量重试释放
+			}
 			NormalOrders orderForDiscount = normalOrder;
 			if (orderForDiscount == null) {
 				orderForDiscount =

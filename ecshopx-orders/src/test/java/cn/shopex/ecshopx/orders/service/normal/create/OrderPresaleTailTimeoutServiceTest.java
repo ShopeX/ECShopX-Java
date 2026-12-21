@@ -140,7 +140,7 @@ class OrderPresaleTailTimeoutServiceTest {
 				.isInstanceOf(ResourceException.class);
 	}
 
-	/** 关单必须回补预售库存（下单只扣了预售库存池，普通库存未参与）。 */
+	/** 关单走取消释放：预售冻结与限购由 releaseStock / releaseQuota 处理。 */
 	@Test
 	void timeoutReleasesPresaleStockFromSnapshotItems() {
 		when(nodeMapper.selectOne(any())).thenReturn(
@@ -152,8 +152,8 @@ class OrderPresaleTailTimeoutServiceTest {
 
 		service.handleTimeout(order(snapshotWithItems), 1790000001);
 
-		verify(presaleStockReleasePort).release(8240L, 2);
-		verify(presaleStockReleasePort).release(8241L, 1);
+		verify(normalOrderCronService).applyPresaleTimeoutCancelSideEffects(org.mockito.ArgumentMatchers.any());
+		verify(presaleStockReleasePort, org.mockito.Mockito.never()).release(org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.anyInt());
 	}
 
 	/** 周期判断（可复用）：窗口内 true；快照缺失 false。 */

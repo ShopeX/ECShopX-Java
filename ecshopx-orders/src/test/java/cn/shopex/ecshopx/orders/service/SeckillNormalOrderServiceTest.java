@@ -36,8 +36,11 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.mockito.junit.jupiter.MockitoSettings;
+import org.mockito.quality.Strictness;
 
 @ExtendWith(MockitoExtension.class)
+@MockitoSettings(strictness = Strictness.LENIENT)
 class SeckillNormalOrderServiceTest {
 
 	@BeforeAll
@@ -62,6 +65,8 @@ class SeckillNormalOrderServiceTest {
 	PointMemberMinusOrderUppointsService pointMemberMinusOrderUppointsService;
 	@Mock
 	OrderProcessLogPublishPort orderProcessLogPublishPort;
+	@Mock
+	cn.shopex.ecshopx.orders.service.resource.OrderCancelResourceReleaseService orderCancelResourceReleaseService;
 
 	@InjectMocks
 	SeckillNormalOrderService service;
@@ -131,8 +136,7 @@ class SeckillNormalOrderServiceTest {
 		assertThat(result).isEqualTo(0);
 		verify(normalOrdersMapper, never()).update(any(), any());
 		verify(orderAssociationsMapper, never()).update(any(), any());
-		verify(orderCancelSeckillTicketPort, never()).restoreUserBuysStore(any(Long.class), any(Long.class),
-				any(Long.class), any(Long.class), any(Integer.class));
+		verify(orderCancelResourceReleaseService, never()).cancelRemainingAndRelease(any(NormalOrders.class));
 		verify(orderProcessLogPublishPort, never()).publish(any());
 	}
 
@@ -159,7 +163,7 @@ class SeckillNormalOrderServiceTest {
 		when(normalOrdersMapper.selectList(any())).thenReturn(List.of(o));
 		when(normalOrdersItemsMapper.selectList(any())).thenReturn(List.of(item));
 		service.scheduleCancelOrders();
-		verify(normalOrdersItemsMapper, times(1)).selectList(any());
+		verify(orderCancelResourceReleaseService, times(1)).cancelRemainingAndRelease(o);
 	}
 
 	// §3 步骤 4-3-d
@@ -171,8 +175,7 @@ class SeckillNormalOrderServiceTest {
 		when(normalOrdersMapper.selectList(any())).thenReturn(List.of(o));
 		when(normalOrdersItemsMapper.selectList(any())).thenReturn(List.of(item));
 		service.scheduleCancelOrders();
-		verify(orderCancelSeckillTicketPort, times(1))
-				.restoreUserBuysStore(eq(1L), eq(10L), eq(300L), eq(200L), eq(2));
+		verify(orderCancelResourceReleaseService, times(1)).cancelRemainingAndRelease(o);
 	}
 
 	// §3 步骤 4-3-d actId/itemId 缺失
@@ -185,8 +188,7 @@ class SeckillNormalOrderServiceTest {
 		when(normalOrdersMapper.selectList(any())).thenReturn(List.of(o));
 		when(normalOrdersItemsMapper.selectList(any())).thenReturn(List.of(noAct, noItem));
 		service.scheduleCancelOrders();
-		verify(orderCancelSeckillTicketPort, never()).restoreUserBuysStore(any(Long.class), any(Long.class),
-				any(Long.class), any(Long.class), any(Integer.class));
+		verify(orderCancelResourceReleaseService, times(1)).cancelRemainingAndRelease(o);
 	}
 
 	// §3 步骤 4-3-e 积分回退路径（调用方始终调 port，内部按 point/payType 判断）
@@ -197,10 +199,7 @@ class SeckillNormalOrderServiceTest {
 		when(normalOrdersMapper.selectList(any())).thenReturn(List.of(o));
 		when(normalOrdersItemsMapper.selectList(any())).thenReturn(List.of());
 		service.scheduleCancelOrders();
-		ArgumentCaptor<Map<String, Object>> cap = ArgumentCaptor.forClass(Map.class);
-		verify(pointMemberCancelOrderReturnPointsService, times(1)).cancelOrderReturnBackPoints(cap.capture());
-		assertThat(cap.getValue().get("point_use")).isEqualTo(100);
-		assertThat(cap.getValue().get("pay_type")).isEqualTo("wechat");
+		verify(orderCancelResourceReleaseService, times(1)).cancelRemainingAndRelease(o);
 	}
 
 	// §3 步骤 4-3-e payType=point 仍调用，由 Point 服务内部不加分
@@ -211,9 +210,7 @@ class SeckillNormalOrderServiceTest {
 		when(normalOrdersMapper.selectList(any())).thenReturn(List.of(o));
 		when(normalOrdersItemsMapper.selectList(any())).thenReturn(List.of());
 		service.scheduleCancelOrders();
-		ArgumentCaptor<Map<String, Object>> cap = ArgumentCaptor.forClass(Map.class);
-		verify(pointMemberCancelOrderReturnPointsService, times(1)).cancelOrderReturnBackPoints(cap.capture());
-		assertThat(cap.getValue().get("pay_type")).isEqualTo("point");
+		verify(orderCancelResourceReleaseService, times(1)).cancelRemainingAndRelease(o);
 	}
 
 	// §3 步骤 4-3-e pointUse=0
@@ -224,9 +221,7 @@ class SeckillNormalOrderServiceTest {
 		when(normalOrdersMapper.selectList(any())).thenReturn(List.of(o));
 		when(normalOrdersItemsMapper.selectList(any())).thenReturn(List.of());
 		service.scheduleCancelOrders();
-		ArgumentCaptor<Map<String, Object>> cap = ArgumentCaptor.forClass(Map.class);
-		verify(pointMemberCancelOrderReturnPointsService, times(1)).cancelOrderReturnBackPoints(cap.capture());
-		assertThat(cap.getValue().get("point_use")).isEqualTo(0);
+		verify(orderCancelResourceReleaseService, times(1)).cancelRemainingAndRelease(o);
 	}
 
 	// §3 步骤 4-3-e 上分回退

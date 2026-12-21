@@ -333,6 +333,7 @@ public class AftersalesReviewService {
 				aftersalesBrokeragePort.brokerageByAftersales(bp);
 			}
 			if (Boolean.TRUE.equals(a.getIsPartialCancel())) {
+				// 部分取消按 cancel_item_num 释放未履约冻结与限购；退货退款不回补账面库存。
 				normalOrderPartialCancelRestorePort.partialCancelRestore(companyId, orderId, true);
 			}
 			persistMainAndDetailsAndErp(companyId, aftersalesBn, a, approved, now, param, null);

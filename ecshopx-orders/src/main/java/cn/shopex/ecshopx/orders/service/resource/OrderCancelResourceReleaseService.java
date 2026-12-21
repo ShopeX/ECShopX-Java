@@ -1,0 +1,360 @@
+/**
+ * Copyright 2019-2026 ShopeX
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package cn.shopex.ecshopx.orders.service.resource;
+
+import cn.shopex.ecshopx.common.port.order.EmployeePurchaseOrderCancelRestorePort;
+import cn.shopex.ecshopx.common.resource.OrderCouponResourcePort;
+import cn.shopex.ecshopx.common.resource.OrderPointResourcePort;
+import cn.shopex.ecshopx.common.resource.OrderQuotaResourcePort;
+import cn.shopex.ecshopx.common.resource.OrderResourceLine;
+import cn.shopex.ecshopx.common.resource.OrderStockResourcePort;
+import cn.shopex.ecshopx.orders.domain.NormalOrders;
+import cn.shopex.ecshopx.orders.domain.NormalOrdersItems;
+import cn.shopex.ecshopx.orders.domain.OrderPromotions;
+import cn.shopex.ecshopx.orders.mapper.NormalOrdersItemsMapper;
+import cn.shopex.ecshopx.orders.mapper.NormalOrdersMapper;
+import cn.shopex.ecshopx.orders.mapper.OrderPromotionsMapper;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Service;
+
+/**
+ * 取消入口：先增加 {@code cancel_item_num}，再按取消数量释放冻结/已确认资源。
+ * 释放失败时保留取消结果，并按本次取消数量重试释放。
+ */
+@Service
+public class OrderCancelResourceReleaseService {
+
+	private static final Logger log = LoggerFactory.getLogger(OrderCancelResourceReleaseService.class);
+
+	private final NormalOrdersMapper normalOrdersMapper;
+	private final NormalOrdersItemsMapper normalOrdersItemsMapper;
+	private final OrderPromotionsMapper orderPromotionsMapper;
+	private final OrderResourceLineFactory orderResourceLineFactory;
+	private final OrderStockResourcePort orderStockResourcePort;
+	private final OrderCouponResourcePort orderCouponResourcePort;
+	private final OrderPointResourcePort orderPointResourcePort;
+	private final OrderQuotaResourcePort orderQuotaResourcePort;
+	private final EmployeePurchaseOrderCancelRestorePort employeePurchaseOrderCancelRestorePort;
+
+	public OrderCancelResourceReleaseService(
+			NormalOrdersMapper normalOrdersMapper,
+			NormalOrdersItemsMapper normalOrdersItemsMapper,
+			OrderPromotionsMapper orderPromotionsMapper,
+			OrderResourceLineFactory orderResourceLineFactory,
+			OrderStockResourcePort orderStockResourcePort,
+			OrderCouponResourcePort orderCouponResourcePort,
+			OrderPointResourcePort orderPointResourcePort,
+			OrderQuotaResourcePort orderQuotaResourcePort,
+			EmployeePurchaseOrderCancelRestorePort employeePurchaseOrderCancelRestorePort) {
+		this.normalOrdersMapper = normalOrdersMapper;
+		this.normalOrdersItemsMapper = normalOrdersItemsMapper;
+		this.orderPromotionsMapper = orderPromotionsMapper;
+		this.orderResourceLineFactory = orderResourceLineFactory;
+		this.orderStockResourcePort = orderStockResourcePort;
+		this.orderCouponResourcePort = orderCouponResourcePort;
+		this.orderPointResourcePort = orderPointResourcePort;
+		this.orderQuotaResourcePort = orderQuotaResourcePort;
+		this.employeePurchaseOrderCancelRestorePort = employeePurchaseOrderCancelRestorePort;
+	}
+
+	/** 整单取消剩余未履约数量；取消数量不再增加时直接返回。 */
+	public boolean cancelRemainingAndRelease(long companyId, long orderId) {
+		return cancelRemainingAndRelease(loadOrder(companyId, orderId), 0L, false, true);
+	}
+
+	public boolean cancelRemainingAndRelease(NormalOrders order) {
+		return cancelRemainingAndRelease(order, 0L, false, true);
+	}
+
+	public boolean cancelRemainingAndRelease(long companyId, long orderId, long supplierScope) {
+		return cancelRemainingAndRelease(loadOrder(companyId, orderId), supplierScope, false, true);
+	}
+
+	public boolean cancelPlatformSelfRemainingAndRelease(long companyId, long orderId) {
+		return cancelRemainingAndRelease(loadOrder(companyId, orderId), 0L, true, true);
+	}
+
+	/**
+	 * 部分取消审核通过：{@code cancel_item_num} 已写入，按取消数量释放未履约冻结与限购。
+	 * 券/积分仅在整单剩余未履约已全部取消时释放。
+	 */
+	public void releaseAlreadyCanceledQty(long companyId, long orderId) {
+		NormalOrders order = loadOrder(companyId, orderId);
+		if (order == null) {
+			return;
+		}
+		List<NormalOrdersItems> items = loadItems(companyId, orderId, 0L, false);
+		Map<Long, Integer> cancelQtyByItemId = new LinkedHashMap<>();
+		boolean fullyCanceledRemaining = true;
+		for (NormalOrdersItems item : items) {
+			int cancelQty = nz(item.getCancelItemNum());
+			if (cancelQty > 0 && item.getId() != null) {
+				cancelQtyByItemId.put(item.getId(), cancelQty);
+			}
+			if (remainingFreezeQty(item) > 0) {
+				fullyCanceledRemaining = false;
+			}
+		}
+		if (cancelQtyByItemId.isEmpty()) {
+			return;
+		}
+		releaseLines(order, items, cancelQtyByItemId, fullyCanceledRemaining, false);
+	}
+
+	/** 仅重试释放：按当前取消数量释放，不再增加 {@code cancel_item_num}。 */
+	public void retryReleaseFromCancelQty(long companyId, long orderId) {
+		NormalOrders order = loadOrder(companyId, orderId);
+		if (order == null) {
+			return;
+		}
+		List<NormalOrdersItems> items = loadItems(companyId, orderId, 0L, false);
+		Map<Long, Integer> cancelQtyByItemId = new LinkedHashMap<>();
+		for (NormalOrdersItems item : items) {
+			int cancelQty = nz(item.getCancelItemNum());
+			if (cancelQty > 0 && item.getId() != null) {
+				cancelQtyByItemId.put(item.getId(), cancelQty);
+			}
+		}
+		if (cancelQtyByItemId.isEmpty()) {
+			return;
+		}
+		releaseLines(order, items, cancelQtyByItemId, true, false);
+	}
+
+	private boolean cancelRemainingAndRelease(
+			NormalOrders order, long supplierScope, boolean platformSelfOnly, boolean releaseAssets) {
+		if (order == null || order.getCompanyId() == null || order.getOrderId() == null) {
+			return false;
+		}
+		long companyId = order.getCompanyId();
+		long orderId = order.getOrderId();
+		List<NormalOrdersItems> items = loadItems(companyId, orderId, supplierScope, platformSelfOnly);
+		Map<Long, Integer> pendingByItemId = new LinkedHashMap<>();
+		int pendingTotal = 0;
+		for (NormalOrdersItems item : items) {
+			int pending = remainingFreezeQty(item);
+			if (pending > 0 && item.getId() != null) {
+				pendingByItemId.put(item.getId(), pending);
+				pendingTotal += pending;
+			}
+		}
+		if (pendingTotal <= 0) {
+			return false;
+		}
+		for (NormalOrdersItems item : items) {
+			Integer pending = item.getId() == null ? null : pendingByItemId.get(item.getId());
+			if (pending == null || pending <= 0) {
+				continue;
+			}
+			int cancelled = nz(item.getCancelItemNum()) + pending;
+			normalOrdersItemsMapper.update(
+					null,
+					new LambdaUpdateWrapper<NormalOrdersItems>()
+							.eq(NormalOrdersItems::getId, item.getId())
+							.set(NormalOrdersItems::getCancelItemNum, cancelled));
+			item.setCancelItemNum(cancelled);
+		}
+		releaseLines(order, items, pendingByItemId, releaseAssets, true);
+		return true;
+	}
+
+	private void releaseLines(
+			NormalOrders order,
+			List<NormalOrdersItems> items,
+			Map<Long, Integer> qtyByItemId,
+			boolean releaseAssets,
+			boolean retryOnFailure) {
+		long companyId = order.getCompanyId();
+		long orderId = order.getOrderId();
+		long userId = order.getUserId() == null ? 0L : order.getUserId();
+		boolean alreadyConfirmed = assetsAlreadyConfirmed(order);
+		int point = pointOf(order);
+		List<OrderPromotions> promotions = orderPromotionsMapper.selectList(
+				new LambdaQueryWrapper<OrderPromotions>().eq(OrderPromotions::getMoid, orderId));
+		boolean shareStore = "employee_purchase".equalsIgnoreCase(safe(order.getOrderClass()))
+				&& employeePurchaseOrderCancelRestorePort != null
+				&& employeePurchaseOrderCancelRestorePort.isShareStore(companyId, orderId);
+		List<NormalOrdersItems> scoped = new ArrayList<>();
+		for (NormalOrdersItems item : items) {
+			if (item.getId() != null && qtyByItemId.containsKey(item.getId())) {
+				scoped.add(item);
+			}
+		}
+		List<OrderResourceLine> lines = orderResourceLineFactory.fromPersistedOrder(
+				order,
+				scoped,
+				promotions == null ? List.of() : promotions,
+				shareStore,
+				item -> qtyByItemId.getOrDefault(item.getId(), 0));
+		List<OrderResourceLine> stockLines = stockLinesOf(lines);
+		try {
+			doRelease(companyId, userId, orderId, point, alreadyConfirmed, stockLines, lines, releaseAssets);
+		} catch (RuntimeException first) {
+			if (!retryOnFailure) {
+				throw first;
+			}
+			log.warn(
+					"[cancelResourceRelease] release failed, retry from cancel qty companyId={} orderId={}",
+					companyId,
+					orderId,
+					first);
+			try {
+				doRelease(companyId, userId, orderId, point, alreadyConfirmed, stockLines, lines, releaseAssets);
+			} catch (RuntimeException retry) {
+				log.error(
+						"[cancelResourceRelease] retry release failed, cancel kept companyId={} orderId={}",
+						companyId,
+						orderId,
+						retry);
+				throw retry;
+			}
+		}
+	}
+
+	private void doRelease(
+			long companyId,
+			long userId,
+			long orderId,
+			int point,
+			boolean alreadyConfirmed,
+			List<OrderResourceLine> stockLines,
+			List<OrderResourceLine> quotaLines,
+			boolean releaseAssets) {
+		if (!stockLines.isEmpty()) {
+			orderStockResourcePort.releaseStock(companyId, orderId, stockLines);
+		}
+		if (releaseAssets) {
+			orderCouponResourcePort.releaseCoupon(companyId, userId, orderId, alreadyConfirmed);
+			if (point > 0) {
+				orderPointResourcePort.releasePoint(companyId, userId, orderId, point, alreadyConfirmed);
+			}
+		}
+		if (!quotaLines.isEmpty()) {
+			orderQuotaResourcePort.releaseQuota(companyId, userId, orderId, quotaLines);
+		}
+	}
+
+	static int remainingFreezeQty(NormalOrdersItems item) {
+		if (item == null) {
+			return 0;
+		}
+		return Math.max(0, nz(item.getNum()) - nz(item.getDeliveryItemNum()) - nz(item.getCancelItemNum()));
+	}
+
+	static boolean assetsAlreadyConfirmed(NormalOrders order) {
+		if (order == null) {
+			return false;
+		}
+		String payStatus = safe(order.getPayStatus());
+		if ("ADVANCE_PAY".equalsIgnoreCase(payStatus) || "TAIL_PAY".equalsIgnoreCase(payStatus)) {
+			return false;
+		}
+		if ("PAYED".equalsIgnoreCase(payStatus)) {
+			return true;
+		}
+		String orderStatus = safe(order.getOrderStatus());
+		if ("PAYED".equalsIgnoreCase(orderStatus)
+				|| "DONE".equalsIgnoreCase(orderStatus)
+				|| "WAIT_BUYER_CONFIRM".equalsIgnoreCase(orderStatus)
+				|| "WAIT_GROUPS_SUCCESS".equalsIgnoreCase(orderStatus)) {
+			return true;
+		}
+		return isZeroFee(order) && !"NOTPAY".equalsIgnoreCase(safe(order.getOrderStatus()));
+	}
+
+	private static boolean isZeroFee(NormalOrders order) {
+		String fee = order.getTotalFee();
+		if (fee == null || fee.isBlank()) {
+			return false;
+		}
+		try {
+			return new java.math.BigDecimal(fee.trim()).compareTo(java.math.BigDecimal.ZERO) == 0;
+		} catch (NumberFormatException e) {
+			return false;
+		}
+	}
+
+	private static int pointOf(NormalOrders order) {
+		if (order == null || "point".equalsIgnoreCase(safe(order.getPayType()))) {
+			return 0;
+		}
+		if ("pointsmall".equalsIgnoreCase(safe(order.getOrderClass()))
+				&& order.getPoint() != null
+				&& order.getPoint() > 0) {
+			return order.getPoint();
+		}
+		return order.getPointUse() == null ? 0 : Math.max(0, order.getPointUse());
+	}
+
+	private static List<OrderResourceLine> stockLinesOf(List<OrderResourceLine> lines) {
+		List<OrderResourceLine> stock = new ArrayList<>();
+		if (lines == null) {
+			return stock;
+		}
+		for (OrderResourceLine line : lines) {
+			if (line == null) {
+				continue;
+			}
+			String pool = line.getPoolType() == null ? "" : line.getPoolType().trim();
+			if ("LIMIT".equalsIgnoreCase(pool) || "SECKILL_QUOTA".equalsIgnoreCase(pool)) {
+				continue;
+			}
+			stock.add(line);
+		}
+		return stock;
+	}
+
+	private NormalOrders loadOrder(long companyId, long orderId) {
+		if (companyId <= 0L || orderId <= 0L) {
+			return null;
+		}
+		return normalOrdersMapper.selectOne(
+				new LambdaQueryWrapper<NormalOrders>()
+						.eq(NormalOrders::getCompanyId, companyId)
+						.eq(NormalOrders::getOrderId, orderId)
+						.last("LIMIT 1"));
+	}
+
+	private List<NormalOrdersItems> loadItems(
+			long companyId, long orderId, long supplierScope, boolean platformSelfOnly) {
+		LambdaQueryWrapper<NormalOrdersItems> q = new LambdaQueryWrapper<NormalOrdersItems>()
+				.eq(NormalOrdersItems::getCompanyId, companyId)
+				.eq(NormalOrdersItems::getOrderId, orderId);
+		if (platformSelfOnly) {
+			q.eq(NormalOrdersItems::getSupplierId, 0);
+		} else if (supplierScope > 0L) {
+			q.eq(NormalOrdersItems::getSupplierId, (int) Math.min(supplierScope, Integer.MAX_VALUE));
+		}
+		List<NormalOrdersItems> items = normalOrdersItemsMapper.selectList(q);
+		return items == null ? List.of() : items;
+	}
+
+	private static int nz(Integer v) {
+		return v == null ? 0 : v;
+	}
+
+	private static String safe(String s) {
+		return s == null ? "" : s.trim();
+	}
+}

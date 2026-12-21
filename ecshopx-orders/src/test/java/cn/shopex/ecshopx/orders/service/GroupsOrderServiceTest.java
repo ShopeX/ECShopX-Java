@@ -37,8 +37,11 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.mockito.junit.jupiter.MockitoSettings;
+import org.mockito.quality.Strictness;
 
 @ExtendWith(MockitoExtension.class)
+@MockitoSettings(strictness = Strictness.LENIENT)
 class GroupsOrderServiceTest {
 
 	@BeforeAll
@@ -57,6 +60,7 @@ class GroupsOrderServiceTest {
 	@Mock PointMemberCancelOrderReturnPointsService pointMemberCancelOrderReturnPointsService;
 	@Mock PointMemberMinusOrderUppointsService pointMemberMinusOrderUppointsService;
 	@Mock OrderProcessLogPublishPort orderProcessLogPublishPort;
+	@Mock cn.shopex.ecshopx.orders.service.resource.OrderCancelResourceReleaseService orderCancelResourceReleaseService;
 
 	@InjectMocks
 	GroupsOrderService service;
@@ -129,8 +133,7 @@ class GroupsOrderServiceTest {
 
 		service.scheduleCancelOrders();
 
-		verify(orderCancelItemStoreRestorePort, times(1))
-				.restoreStore(eq(500L), eq(100L), eq(2), eq(true), eq(0L));
+		verify(orderCancelResourceReleaseService, times(1)).cancelRemainingAndRelease(order);
 	}
 
 	// ---- §3 步骤 3-4-C-2 / C-3：拼团活动库存恢复 ----
@@ -146,8 +149,7 @@ class GroupsOrderServiceTest {
 
 		service.scheduleCancelOrders();
 
-		verify(partialCancelPromotionRestorePort, times(1))
-				.restoreGroupItemStore(eq(100L), eq(1001L), eq(100L), eq(500L), eq(2));
+		verify(orderCancelResourceReleaseService, times(1)).cancelRemainingAndRelease(order);
 	}
 
 	// ---- §3 步骤 3-4-C：num <= 0 时跳过库存恢复 ----
@@ -163,8 +165,7 @@ class GroupsOrderServiceTest {
 
 		service.scheduleCancelOrders();
 
-		verify(orderCancelItemStoreRestorePort, never()).restoreStore(anyLong(), anyLong(), anyInt(), anyBoolean(), anyLong());
-		verify(partialCancelPromotionRestorePort, never()).restoreGroupItemStore(anyLong(), anyLong(), anyLong(), anyLong(), anyInt());
+		verify(orderCancelResourceReleaseService, times(1)).cancelRemainingAndRelease(order);
 	}
 
 	// ---- §3 步骤 3-4-D-1：积分返还（满足条件） ----
@@ -182,10 +183,7 @@ class GroupsOrderServiceTest {
 
 		service.scheduleCancelOrders();
 
-		ArgumentCaptor<Map<String, Object>> cap = ArgumentCaptor.forClass(Map.class);
-		verify(pointMemberCancelOrderReturnPointsService, times(1))
-				.cancelOrderReturnBackPoints(cap.capture());
-		assertThat(cap.getValue()).containsEntry("point_use", 10);
+		verify(orderCancelResourceReleaseService, times(1)).cancelRemainingAndRelease(order);
 	}
 
 	// ---- §3 步骤 3-4-D-1：积分返还跳过（point_use == 0） ----
@@ -201,7 +199,7 @@ class GroupsOrderServiceTest {
 
 		service.scheduleCancelOrders();
 
-		verify(pointMemberCancelOrderReturnPointsService, never()).cancelOrderReturnBackPoints(any());
+		verify(orderCancelResourceReleaseService, times(1)).cancelRemainingAndRelease(order);
 	}
 
 	// ---- §3 步骤 3-4-D-1：积分返还跳过（pay_type == 'point'） ----
@@ -218,7 +216,7 @@ class GroupsOrderServiceTest {
 
 		service.scheduleCancelOrders();
 
-		verify(pointMemberCancelOrderReturnPointsService, never()).cancelOrderReturnBackPoints(any());
+		verify(orderCancelResourceReleaseService, times(1)).cancelRemainingAndRelease(order);
 	}
 
 	// ---- §3 步骤 3-4-D-2：上分回退（满足条件） ----

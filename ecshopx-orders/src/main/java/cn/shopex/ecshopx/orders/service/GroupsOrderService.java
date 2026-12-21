@@ -16,18 +16,13 @@
 
 package cn.shopex.ecshopx.orders.service;
 
-import cn.shopex.ecshopx.common.inventory.ItemInventoryLineContext;
-import cn.shopex.ecshopx.common.port.order.OrderCancelItemStoreRestorePort;
 import cn.shopex.ecshopx.common.port.order.OrderProcessLogPublishPort;
-import cn.shopex.ecshopx.common.port.order.PartialCancelPromotionRestorePort;
 import cn.shopex.ecshopx.orders.domain.NormalOrders;
-import cn.shopex.ecshopx.orders.domain.NormalOrdersItems;
 import cn.shopex.ecshopx.orders.domain.OrderAssociations;
-import cn.shopex.ecshopx.orders.mapper.NormalOrdersItemsMapper;
 import cn.shopex.ecshopx.orders.mapper.NormalOrdersMapper;
 import cn.shopex.ecshopx.orders.mapper.OrderAssociationsMapper;
 import cn.shopex.ecshopx.orders.service.orderlog.GroupsNormalScheduleCancelOrderProcessLogEntities;
-import cn.shopex.ecshopx.point.service.PointMemberCancelOrderReturnPointsService;
+import cn.shopex.ecshopx.orders.service.resource.OrderCancelResourceReleaseService;
 import cn.shopex.ecshopx.point.service.PointMemberMinusOrderUppointsService;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
@@ -49,10 +44,7 @@ public class GroupsOrderService {
 
 	private final NormalOrdersMapper normalOrdersMapper;
 	private final OrderAssociationsMapper orderAssociationsMapper;
-	private final NormalOrdersItemsMapper normalOrdersItemsMapper;
-	private final OrderCancelItemStoreRestorePort orderCancelItemStoreRestorePort;
-	private final PartialCancelPromotionRestorePort partialCancelPromotionRestorePort;
-	private final PointMemberCancelOrderReturnPointsService pointMemberCancelOrderReturnPointsService;
+	private final OrderCancelResourceReleaseService orderCancelResourceReleaseService;
 	private final PointMemberMinusOrderUppointsService pointMemberMinusOrderUppointsService;
 	private final OrderProcessLogPublishPort orderProcessLogPublishPort;
 
@@ -94,11 +86,6 @@ public class GroupsOrderService {
 				continue;
 			}
 
-			// 3-3: 查询订单明细（先于状态更新，确保能取到 NOTPAY 状态下的明细）
-			List<NormalOrdersItems> orderItems = normalOrdersItemsMapper.selectList(
-					new LambdaQueryWrapper<NormalOrdersItems>()
-							.in(NormalOrdersItems::getOrderId, orderIds));
-
 			// 3-4-A: 批量更新主单状态为 CANCEL
 			normalOrdersMapper.update(null,
 					new LambdaUpdateWrapper<NormalOrders>()
@@ -111,42 +98,12 @@ public class GroupsOrderService {
 							.in(OrderAssociations::getOrderId, orderIds)
 							.set(OrderAssociations::getOrderStatus, "CANCEL"));
 
-			// 3-4-C: 逐 item 恢复商品库存与拼团活动库存
-			Map<Long, String> receiptTypeByOrderId = result.stream()
-					.collect(Collectors.toMap(NormalOrders::getOrderId, o -> o.getReceiptType() != null ? o.getReceiptType() : "", (a, b) -> a));
-			for (NormalOrdersItems item : orderItems) {
-				if (item.getItemId() == null || item.getNum() == null || item.getNum() <= 0) {
-					continue;
-				}
-
-				// C-1: 恢复商品库存
-				long orderIdForItem = item.getOrderId() != null ? item.getOrderId() : 0L;
-				String receiptType = receiptTypeByOrderId.getOrDefault(orderIdForItem, "");
-				orderCancelItemStoreRestorePort.restoreStore(
-						ItemInventoryLineContext.fromOrderLine(
-								item.getCompanyId(),
-								item.getItemId(),
-								item.getSupplierId(),
-								item.getDistributorId(),
-								item.getIsTotalStore(),
-								item.getStorePoolNum() == null ? 0 : item.getStorePoolNum(),
-								receiptType),
-						item.getNum());
-
-				// C-2 + C-3: 恢复拼团活动库存（impl 内部查 promotion_groups_team_member → actId → Redis + DB）
-				long orderUserId = item.getUserId() != null ? item.getUserId() : 0L;
-				long orderId = item.getOrderId() != null ? item.getOrderId() : 0L;
-				partialCancelPromotionRestorePort.restoreGroupItemStore(
-						item.getCompanyId(), orderId, orderUserId, item.getItemId(), item.getNum());
-			}
-
-			// 3-4-D: 逐 order 处理积分与流程日志
+			// 3-4-D: 逐 order 处理资源释放与流程日志
 			for (NormalOrders order : result) {
-				// D-1: 返还积分（条件：point_use > 0 && pay_type != 'point'）
-				if (order.getPointUse() != null && order.getPointUse() > 0
-						&& !"point".equals(order.getPayType())) {
-					Map<String, Object> pointData = buildOrderDataMap(order);
-					pointMemberCancelOrderReturnPointsService.cancelOrderReturnBackPoints(pointData);
+				try {
+					orderCancelResourceReleaseService.cancelRemainingAndRelease(order);
+				} catch (RuntimeException e) {
+					log.warn("[groupsScheduleCancel] release failed, cancel kept, orderId={}", order.getOrderId(), e);
 				}
 
 				// D-2: 回退上分（条件：uppoint_use > 0，仅写 Redis）

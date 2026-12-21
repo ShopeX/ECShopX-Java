@@ -16,16 +16,13 @@
 
 package cn.shopex.ecshopx.orders.service;
 
-import cn.shopex.ecshopx.common.port.order.OrderCancelSeckillTicketPort;
 import cn.shopex.ecshopx.common.port.order.OrderProcessLogPublishPort;
 import cn.shopex.ecshopx.orders.domain.NormalOrders;
-import cn.shopex.ecshopx.orders.domain.NormalOrdersItems;
 import cn.shopex.ecshopx.orders.domain.OrderAssociations;
-import cn.shopex.ecshopx.orders.mapper.NormalOrdersItemsMapper;
 import cn.shopex.ecshopx.orders.mapper.NormalOrdersMapper;
 import cn.shopex.ecshopx.orders.mapper.OrderAssociationsMapper;
 import cn.shopex.ecshopx.orders.service.orderlog.SeckillScheduleCancelOrderProcessLogEntities;
-import cn.shopex.ecshopx.point.service.PointMemberCancelOrderReturnPointsService;
+import cn.shopex.ecshopx.orders.service.resource.OrderCancelResourceReleaseService;
 import cn.shopex.ecshopx.point.service.PointMemberMinusOrderUppointsService;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
@@ -47,9 +44,7 @@ public class SeckillNormalOrderService {
 
 	private final NormalOrdersMapper normalOrdersMapper;
 	private final OrderAssociationsMapper orderAssociationsMapper;
-	private final NormalOrdersItemsMapper normalOrdersItemsMapper;
-	private final OrderCancelSeckillTicketPort orderCancelSeckillTicketPort;
-	private final PointMemberCancelOrderReturnPointsService pointMemberCancelOrderReturnPointsService;
+	private final OrderCancelResourceReleaseService orderCancelResourceReleaseService;
 	private final PointMemberMinusOrderUppointsService pointMemberMinusOrderUppointsService;
 	private final OrderProcessLogPublishPort orderProcessLogPublishPort;
 
@@ -92,25 +87,13 @@ public class SeckillNormalOrderService {
 							.in(OrderAssociations::getOrderId, orderIds)
 							.set(OrderAssociations::getOrderStatus, "CANCEL"));
 
-			List<NormalOrdersItems> orderItems = normalOrdersItemsMapper.selectList(
-					new LambdaQueryWrapper<NormalOrdersItems>()
-							.in(NormalOrdersItems::getOrderId, orderIds));
-
-			for (NormalOrdersItems row : orderItems) {
-				Long actId = row.getActId();
-				Long itemId = row.getItemId();
-				if (actId == null || itemId == null) {
-					continue;
-				}
-				long companyId = row.getCompanyId() != null ? row.getCompanyId() : 0L;
-				long userId = row.getUserId() != null ? row.getUserId() : 0L;
-				int qty = row.getNum() != null ? row.getNum() : 0;
-				orderCancelSeckillTicketPort.restoreUserBuysStore(companyId, userId, actId, itemId, qty);
-			}
-
 			for (NormalOrders orderData : result) {
+				try {
+					orderCancelResourceReleaseService.cancelRemainingAndRelease(orderData);
+				} catch (RuntimeException e) {
+					log.warn("[seckillScheduleCancel] release failed, cancel kept, orderId={}", orderData.getOrderId(), e);
+				}
 				Map<String, Object> orderDataMap = buildOrderDataMap(orderData);
-				pointMemberCancelOrderReturnPointsService.cancelOrderReturnBackPoints(orderDataMap);
 				if (orderData.getUppointUse() != null && orderData.getUppointUse() > 0) {
 					pointMemberMinusOrderUppointsService.minusOrderUppoints(orderDataMap);
 				}

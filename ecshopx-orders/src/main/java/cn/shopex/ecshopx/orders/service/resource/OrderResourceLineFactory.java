@@ -19,8 +19,11 @@ package cn.shopex.ecshopx.orders.service.resource;
 import cn.shopex.ecshopx.common.order.normal.NormalOrderCreateParams;
 import cn.shopex.ecshopx.common.order.normal.OnlineInventoryRuleConsumerPort;
 import cn.shopex.ecshopx.common.resource.OrderResourceLine;
+import cn.shopex.ecshopx.orders.domain.NormalOrders;
 import cn.shopex.ecshopx.orders.domain.NormalOrdersItems;
+import cn.shopex.ecshopx.orders.domain.OrderPromotions;
 import cn.shopex.ecshopx.orders.mapper.NormalOrdersItemsMapper;
+import java.util.function.ToIntFunction;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -146,6 +149,101 @@ public class OrderResourceLineFactory {
 		}
 		appendLimitLines(lines, od, orderDistributorId);
 		appendSeckillQuotaLines(lines, od, orderClass, seckillId);
+		return lines;
+	}
+
+	/**
+	 * 从已落库订单行构造释放行。{@code qtyOf} 给出本动作数量；双来源使用落库
+	 * {@code store_pool_num} 并标记 {@code storePoolSplitPersisted}。
+	 */
+	public List<OrderResourceLine> fromPersistedOrder(
+			NormalOrders order,
+			List<NormalOrdersItems> items,
+			List<OrderPromotions> promotions,
+			boolean employeeShareStore,
+			ToIntFunction<NormalOrdersItems> qtyOf) {
+		if (order == null || items == null || items.isEmpty() || qtyOf == null) {
+			return List.of();
+		}
+		long companyId = order.getCompanyId() == null ? 0L : order.getCompanyId();
+		String orderClass = stringVal(order.getOrderClass());
+		String receiptType = stringVal(order.getReceiptType());
+		boolean presaleOrder = Boolean.TRUE.equals(order.getIsPresale());
+		boolean shopadmin = "shopadmin".equalsIgnoreCase(orderClass)
+				|| "normal_shopadmin".equalsIgnoreCase(stringVal(order.getOrderType()));
+		boolean employee = "employee_purchase".equalsIgnoreCase(orderClass);
+		boolean ruleConsumer = onlineInventoryRuleConsumerPort != null
+				&& onlineInventoryRuleConsumerPort.isOnlineInventoryRuleConsumerEnabled(companyId);
+		long orderDistributorId = order.getDistributorId() == null ? 0L : order.getDistributorId();
+		List<OrderResourceLine> lines = new ArrayList<>();
+		Map<Long, Integer> qtyByItem = new HashMap<>();
+		Map<Long, Long> distributorByItem = new HashMap<>();
+		Map<Long, NormalOrdersItems> itemById = new LinkedHashMap<>();
+		for (NormalOrdersItems item : items) {
+			if (item == null || item.getItemId() == null || item.getItemId() <= 0L) {
+				continue;
+			}
+			int qty = Math.max(0, qtyOf.applyAsInt(item));
+			if (qty <= 0) {
+				continue;
+			}
+			boolean gift = "gift".equalsIgnoreCase(stringVal(item.getOrderItemType()));
+			boolean presale = presaleOrder;
+			long distributorId = item.getDistributorId() == null ? 0L : item.getDistributorId();
+			long supplierId = item.getSupplierId() == null ? 0L : item.getSupplierId().longValue();
+			Map<String, Object> line = new HashMap<>();
+			line.put("is_total_store", item.getIsTotalStore());
+			line.put("distributor_id", distributorId);
+			line.put("supplier_id", supplierId);
+			String poolType = resolvePoolType(
+					orderClass,
+					receiptType,
+					presale,
+					shopadmin,
+					false,
+					false,
+					employee,
+					employeeShareStore,
+					ruleConsumer,
+					line,
+					supplierId,
+					distributorId);
+			long poolSupplierId = supplierId;
+			String lineOrderClass = orderClass;
+			if (employee && !employeeShareStore) {
+				lineOrderClass = "employee_purchase";
+				poolSupplierId = item.getActId() == null ? 0L : item.getActId();
+			} else if (employee && employeeShareStore) {
+				lineOrderClass = "normal";
+			} else if ("seckill".equalsIgnoreCase(orderClass) || "groups".equalsIgnoreCase(orderClass)) {
+				poolSupplierId = item.getActId() == null ? supplierId : item.getActId();
+			}
+			int storePoolNum = item.getStorePoolNum() == null ? 0 : item.getStorePoolNum();
+			String orderItemType = stringVal(item.getOrderItemType());
+			if (orderItemType.isEmpty()) {
+				orderItemType = gift ? "gift" : "normal";
+			}
+			OrderResourceLine resourceLine = new OrderResourceLine(
+					item.getId() == null ? 0L : item.getId(),
+					item.getItemId(),
+					qty,
+					poolType,
+					distributorId,
+					poolSupplierId,
+					storePoolNum,
+					receiptType,
+					lineOrderClass,
+					presale,
+					gift,
+					orderItemType);
+			resourceLine.setStorePoolSplitPersisted(true);
+			lines.add(resourceLine);
+			qtyByItem.merge(item.getItemId(), qty, Integer::sum);
+			distributorByItem.putIfAbsent(item.getItemId(), distributorId);
+			itemById.putIfAbsent(item.getItemId(), item);
+		}
+		appendPersistedLimitLines(lines, promotions, qtyByItem, distributorByItem, orderDistributorId, receiptType, orderClass);
+		appendPersistedSeckillQuotaLines(lines, promotions, itemById, qtyByItem, orderClass, receiptType);
 		return lines;
 	}
 
@@ -294,6 +392,96 @@ public class OrderResourceLineFactory {
 		return "DUAL";
 	}
 
+	private static void appendPersistedLimitLines(
+			List<OrderResourceLine> lines,
+			List<OrderPromotions> promotions,
+			Map<Long, Integer> qtyByItem,
+			Map<Long, Long> distributorByItem,
+			long orderDistributorId,
+			String receiptType,
+			String orderClass) {
+		if (promotions == null || promotions.isEmpty()) {
+			return;
+		}
+		for (OrderPromotions promo : promotions) {
+			if (promo == null || !"limited_buy".equals(stringVal(promo.getActivityType()))) {
+				continue;
+			}
+			long itemId = promo.getItemId() == null ? 0L : promo.getItemId();
+			int num = qtyByItem.getOrDefault(itemId, 0);
+			long limitId = promo.getActivityId() == null ? 0L : promo.getActivityId();
+			if (itemId <= 0L || num <= 0 || limitId <= 0L) {
+				continue;
+			}
+			long distributorId = distributorByItem.getOrDefault(itemId, orderDistributorId);
+			lines.add(new OrderResourceLine(
+					0L, itemId, num, "LIMIT", distributorId, limitId, 0, receiptType, orderClass, false, false));
+		}
+	}
+
+	private static void appendPersistedSeckillQuotaLines(
+			List<OrderResourceLine> lines,
+			List<OrderPromotions> promotions,
+			Map<Long, NormalOrdersItems> itemById,
+			Map<Long, Integer> qtyByItem,
+			String orderClass,
+			String receiptType) {
+		boolean emitted = false;
+		if (promotions != null) {
+			for (OrderPromotions promo : promotions) {
+				if (promo == null || !"limited_time_sale".equals(stringVal(promo.getActivityType()))) {
+					continue;
+				}
+				long itemId = promo.getItemId() == null ? 0L : promo.getItemId();
+				NormalOrdersItems item = itemById.get(itemId);
+				int qty = qtyByItem.getOrDefault(itemId, 0);
+				long activityId = promo.getActivityId() == null ? 0L : promo.getActivityId();
+				if (item == null || qty <= 0 || activityId <= 0L) {
+					continue;
+				}
+				int priceFen = persistedActivityPriceFen(item);
+				int storePoolNum = (int) Math.min((long) priceFen * (long) qty, Integer.MAX_VALUE);
+				lines.add(new OrderResourceLine(
+						0L,
+						itemId,
+						qty,
+						"SECKILL_QUOTA",
+						item.getDistributorId() == null ? 0L : item.getDistributorId(),
+						activityId,
+						storePoolNum,
+						receiptType,
+						"seckill",
+						false,
+						false));
+				emitted = true;
+			}
+		}
+		if (!emitted && "seckill".equalsIgnoreCase(orderClass)) {
+			for (Map.Entry<Long, NormalOrdersItems> e : itemById.entrySet()) {
+				NormalOrdersItems item = e.getValue();
+				int qty = qtyByItem.getOrDefault(e.getKey(), 0);
+				long activityId = item.getActId() == null ? 0L : item.getActId();
+				if (qty <= 0 || activityId <= 0L) {
+					continue;
+				}
+				int priceFen = persistedActivityPriceFen(item);
+				int storePoolNum = (int) Math.min((long) priceFen * (long) qty, Integer.MAX_VALUE);
+				lines.add(new OrderResourceLine(
+						0L,
+						e.getKey(),
+						qty,
+						"SECKILL_QUOTA",
+						item.getDistributorId() == null ? 0L : item.getDistributorId(),
+						activityId,
+						storePoolNum,
+						receiptType,
+						"seckill",
+						false,
+						false));
+			}
+		}
+	}
+
 	@SuppressWarnings("unchecked")
 	private static void appendLimitLines(List<OrderResourceLine> lines, Map<String, Object> od, long orderDistributorId) {
 		Object promoRaw = od.get("items_promotion");
@@ -424,6 +612,22 @@ public class OrderResourceLineFactory {
 			activityPrice = intVal(item.get("price"), 0);
 		}
 		return Math.max(0, activityPrice);
+	}
+
+	private static int persistedActivityPriceFen(NormalOrdersItems item) {
+		if (item == null) {
+			return 0;
+		}
+		int price = item.getPrice() == null ? 0 : Math.max(0, item.getPrice());
+		int num = item.getNum() == null ? 0 : item.getNum();
+		int discountFee = item.getDiscountFee() == null ? 0 : Math.max(0, item.getDiscountFee());
+		if (num > 0 && discountFee > 0) {
+			int activity = (price * num - discountFee) / num;
+			if (activity > 0) {
+				return activity;
+			}
+		}
+		return price;
 	}
 
 	private static void collectCouponCodes(Object discountInfoRaw, List<String> codes) {

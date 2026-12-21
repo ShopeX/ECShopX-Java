@@ -73,27 +73,9 @@ public class NormalOrderCancelDiscountRestoreService {
 		}
 		long companyId = order.getCompanyId() == null ? 0L : order.getCompanyId();
 		long userId = order.getUserId() == null ? 0L : order.getUserId();
-		long orderId = order.getOrderId();
-		boolean dmOpen = companyId > 0L && dmCrmSettingReadPort.isPointIntegrationOpen(companyId);
-		boolean notPay = "NOTPAY".equalsIgnoreCase(safe(order.getPayStatus()));
-		boolean restoreCoupons = !applyDmPayStatusGuard || !dmOpen || notPay;
-
 		for (Map<String, Object> discountEntry : discountList) {
 			if (discountEntry == null || discountEntry.isEmpty()) {
 				continue;
-			}
-			if (restoreCoupons) {
-				for (String couponCode : expandCouponCodes(discountEntry.get("coupon_code"))) {
-					try {
-						orderCancelUserDiscountRestorePort.callbackUserCard(couponCode, orderId);
-					} catch (Exception e) {
-						log.debug(
-								"[cancelDiscountRestore] callbackUserCard failed, orderId={}, code={}",
-								orderId,
-								couponCode,
-								e);
-					}
-				}
 			}
 			String discountType =
 					discountEntry.get("type") == null

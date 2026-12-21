@@ -1,0 +1,243 @@
+package cn.shopex.ecshopx.orders.service.admin;
+
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import cn.shopex.ecshopx.common.dispatch.ConsumptionOrderJobDispatchPublisher;
+import cn.shopex.ecshopx.common.dispatch.FinishOrderJobDispatchPublisher;
+import cn.shopex.ecshopx.common.dispatch.NormalOrderCancelDispatchPublisher;
+import cn.shopex.ecshopx.common.order.normal.OnlineInventoryRuleConsumerPort;
+import cn.shopex.ecshopx.common.port.order.EmployeePurchaseOrderCancelRestorePort;
+import cn.shopex.ecshopx.common.port.order.OrderCancelMarketingJoinCountPort;
+import cn.shopex.ecshopx.common.port.order.OrderProcessLogPublishPort;
+import cn.shopex.ecshopx.common.resource.OrderCouponResourcePort;
+import cn.shopex.ecshopx.common.resource.OrderPointResourcePort;
+import cn.shopex.ecshopx.common.resource.OrderQuotaResourcePort;
+import cn.shopex.ecshopx.common.resource.OrderStockResourcePort;
+import cn.shopex.ecshopx.orders.domain.NormalOrders;
+import cn.shopex.ecshopx.orders.domain.NormalOrdersItems;
+import cn.shopex.ecshopx.orders.domain.OrderAssociations;
+import cn.shopex.ecshopx.orders.domain.OrderPromotions;
+import cn.shopex.ecshopx.orders.mapper.NormalOrdersItemsMapper;
+import cn.shopex.ecshopx.orders.mapper.NormalOrdersMapper;
+import cn.shopex.ecshopx.orders.mapper.OrderAssociationsMapper;
+import cn.shopex.ecshopx.orders.mapper.OrderPromotionsMapper;
+import cn.shopex.ecshopx.orders.service.NormalOrderCronService;
+import cn.shopex.ecshopx.orders.service.invoice.OrderInvoiceCancelOnOrderCancelService;
+import cn.shopex.ecshopx.orders.service.offline.OfflinePaymentMarkCanceledOnOrderCancelService;
+import cn.shopex.ecshopx.orders.service.resource.OrderCancelResourceReleaseService;
+import cn.shopex.ecshopx.orders.service.resource.OrderResourceLineFactory;
+import cn.shopex.ecshopx.point.service.PointMemberMinusOrderUppointsService;
+import cn.shopex.ecshopx.supplier.domain.SupplierOrder;
+import cn.shopex.ecshopx.supplier.mapper.SupplierOrderMapper;
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
+import java.util.List;
+import org.apache.ibatis.builder.MapperBuilderAssistant;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.test.util.ReflectionTestUtils;
+
+@ExtendWith(MockitoExtension.class)
+class NormalOrderCancelResourceReleaseTest {
+
+	@BeforeAll
+	static void initMybatisPlusTableMetadata() {
+		MybatisConfiguration cfg = new MybatisConfiguration();
+		TableInfoHelper.initTableInfo(new MapperBuilderAssistant(cfg, ""), NormalOrders.class);
+		TableInfoHelper.initTableInfo(new MapperBuilderAssistant(cfg, ""), NormalOrdersItems.class);
+		TableInfoHelper.initTableInfo(new MapperBuilderAssistant(cfg, ""), OrderAssociations.class);
+		TableInfoHelper.initTableInfo(new MapperBuilderAssistant(cfg, ""), OrderPromotions.class);
+		TableInfoHelper.initTableInfo(new MapperBuilderAssistant(cfg, ""), SupplierOrder.class);
+	}
+
+	@Mock private OrderStockResourcePort stockPort;
+	@Mock private OrderCouponResourcePort couponPort;
+	@Mock private OrderPointResourcePort pointPort;
+	@Mock private OrderQuotaResourcePort quotaPort;
+	@Mock private NormalOrderFullCancelItemStoreRestoreService restoreService;
+
+	@Mock private NormalOrdersMapper normalOrdersMapper;
+	@Mock private OrderAssociationsMapper orderAssociationsMapper;
+	@Mock private NormalOrdersItemsMapper normalOrdersItemsMapper;
+	@Mock private OrderPromotionsMapper orderPromotionsMapper;
+	@Mock private SupplierOrderMapper supplierOrderMapper;
+	@Mock private OrderInvoiceCancelOnOrderCancelService orderInvoiceCancelOnOrderCancelService;
+	@Mock private PointMemberMinusOrderUppointsService pointMemberMinusOrderUppointsService;
+	@Mock private OrderCancelMarketingJoinCountPort orderCancelMarketingJoinCountPort;
+	@Mock private NormalOrderCancelDiscountRestoreService normalOrderCancelDiscountRestoreService;
+	@Mock private OfflinePaymentMarkCanceledOnOrderCancelService offlinePaymentMarkCanceledOnOrderCancelService;
+	@Mock private OrderProcessLogPublishPort orderProcessLogPublishPort;
+	@Mock private NormalOrderCancelDispatchPublisher normalOrderCancelDispatchPublisher;
+	@Mock private ConsumptionOrderJobDispatchPublisher consumptionOrderJobDispatchPublisher;
+	@Mock private FinishOrderJobDispatchPublisher finishOrderJobDispatchPublisher;
+	@Mock private OnlineInventoryRuleConsumerPort onlineInventoryRuleConsumerPort;
+	@Mock private EmployeePurchaseOrderCancelRestorePort employeePurchaseOrderCancelRestorePort;
+
+	private NormalOrderCronService cronService;
+
+	@BeforeEach
+	void setUp() {
+		OrderResourceLineFactory factory =
+				new OrderResourceLineFactory(normalOrdersItemsMapper, onlineInventoryRuleConsumerPort);
+		OrderCancelResourceReleaseService releaseService =
+				new OrderCancelResourceReleaseService(
+						normalOrdersMapper,
+						normalOrdersItemsMapper,
+						orderPromotionsMapper,
+						factory,
+						stockPort,
+						couponPort,
+						pointPort,
+						quotaPort,
+						employeePurchaseOrderCancelRestorePort);
+		cronService =
+				new NormalOrderCronService(
+						normalOrdersMapper,
+						orderAssociationsMapper,
+						orderPromotionsMapper,
+						supplierOrderMapper,
+						orderInvoiceCancelOnOrderCancelService,
+						pointMemberMinusOrderUppointsService,
+						releaseService,
+						orderCancelMarketingJoinCountPort,
+						normalOrderCancelDiscountRestoreService,
+						offlinePaymentMarkCanceledOnOrderCancelService,
+						orderProcessLogPublishPort,
+						normalOrderCancelDispatchPublisher,
+						consumptionOrderJobDispatchPublisher,
+						finishOrderJobDispatchPublisher);
+		ReflectionTestUtils.setField(cronService, "oemShuyun", false);
+	}
+
+	@Test
+	void unpaidCancelReleasesAllReservedResources() {
+		stubUnpaidCancel(unpaidOrder(), unpaidItem(2, 0, 0));
+
+		cronService.scheduleCancelOrders();
+
+		verify(stockPort).releaseStock(eq(1L), eq(100L), anyList());
+		verify(couponPort).releaseCoupon(1L, 9L, 100L, false);
+		verify(pointPort).releasePoint(1L, 9L, 100L, 20, false);
+		verify(quotaPort).releaseQuota(eq(1L), eq(9L), eq(100L), anyList());
+		verify(restoreService, never()).restoreOnCancelSuccess(1L, 100L, 0L);
+	}
+
+	@Test
+	void partialCancelAfterShipReleasesOnlyUnshippedQty() {
+		stubUnpaidCancel(unpaidOrder(), unpaidItem(2, 1, 0));
+
+		cronService.scheduleCancelOrders();
+
+		verify(stockPort).releaseStock(eq(1L), eq(100L), argThat(lines -> lines.get(0).getQty() == 1));
+		verify(quotaPort).releaseQuota(eq(1L), eq(9L), eq(100L), argThat(lines -> !lines.isEmpty() && lines.get(0).getQty() == 1));
+	}
+
+	@Test
+	void repeatedCancelDoesNotReleaseAgain() {
+		NormalOrdersItems item = unpaidItem(2, 0, 0);
+		stubUnpaidCancel(unpaidOrder(), item);
+
+		cronService.scheduleCancelOrders();
+		cronService.scheduleCancelOrders();
+
+		verify(stockPort, times(1)).releaseStock(eq(1L), eq(100L), anyList());
+		verify(couponPort, times(1)).releaseCoupon(1L, 9L, 100L, false);
+	}
+
+	@Test
+	void releaseFailureKeepsCancelItemNum() {
+		stubUnpaidCancel(unpaidOrder(), unpaidItem(2, 0, 0));
+		doThrow(new RuntimeException("release failed")).when(stockPort).releaseStock(eq(1L), eq(100L), anyList());
+
+		cronService.scheduleCancelOrders();
+
+		verify(normalOrdersItemsMapper, times(1)).update(eq(null), any());
+		verify(stockPort, times(2)).releaseStock(eq(1L), eq(100L), anyList());
+	}
+
+	@Test
+	void giftLineReleasesWithOrderLine() {
+		NormalOrdersItems item = unpaidItem(2, 0, 0);
+		NormalOrdersItems gift = unpaidItem(1, 0, 0);
+		gift.setId(12L);
+		gift.setItemId(201L);
+		gift.setOrderItemType("gift");
+		when(normalOrdersMapper.selectCount(any())).thenReturn(1L);
+		when(normalOrdersMapper.selectList(any())).thenReturn(List.of(unpaidOrder()));
+		when(normalOrdersItemsMapper.selectList(any())).thenReturn(List.of(item, gift));
+		when(orderPromotionsMapper.selectList(any())).thenReturn(List.of());
+		when(supplierOrderMapper.selectCount(any())).thenReturn(0L);
+
+		cronService.scheduleCancelOrders();
+
+		verify(stockPort).releaseStock(eq(1L), eq(100L), argThat(lines -> lines.size() == 2
+				&& lines.stream().anyMatch(line -> line.isGift() && line.getQty() == 1)));
+	}
+
+	@Test
+	void paidCancelUsesAlreadyConfirmed() {
+		NormalOrders order = unpaidOrder();
+		order.setPayStatus("PAYED");
+		order.setOrderStatus("PAYED");
+		stubUnpaidCancel(order, unpaidItem(2, 0, 0));
+
+		cronService.scheduleCancelOrders();
+
+		verify(couponPort).releaseCoupon(1L, 9L, 100L, true);
+		verify(pointPort).releasePoint(1L, 9L, 100L, 20, true);
+	}
+
+	private void stubUnpaidCancel(NormalOrders order, NormalOrdersItems item) {
+		when(normalOrdersMapper.selectCount(any())).thenReturn(1L);
+		when(normalOrdersMapper.selectList(any())).thenReturn(List.of(order));
+		when(normalOrdersItemsMapper.selectList(any())).thenReturn(List.of(item));
+		when(orderPromotionsMapper.selectList(any())).thenReturn(List.of());
+		when(supplierOrderMapper.selectCount(any())).thenReturn(0L);
+	}
+
+	private static NormalOrders unpaidOrder() {
+		NormalOrders order = new NormalOrders();
+		order.setOrderId(100L);
+		order.setCompanyId(1L);
+		order.setUserId(9L);
+		order.setOrderClass("normal");
+		order.setOrderStatus("NOTPAY");
+		order.setPayStatus("NOTPAY");
+		order.setPayType("wechat");
+		order.setPointUse(20);
+		order.setUppointUse(0);
+		order.setReceiptType("logistics");
+		order.setAutoCancelTime(String.valueOf(System.currentTimeMillis() / 1000L - 120));
+		return order;
+	}
+
+	private static NormalOrdersItems unpaidItem(int num, int delivered, int cancelled) {
+		NormalOrdersItems item = new NormalOrdersItems();
+		item.setId(11L);
+		item.setOrderId(100L);
+		item.setCompanyId(1L);
+		item.setUserId(9L);
+		item.setItemId(200L);
+		item.setNum(num);
+		item.setDeliveryItemNum(delivered);
+		item.setCancelItemNum(cancelled);
+		item.setIsTotalStore(true);
+		item.setDistributorId(0L);
+		item.setSupplierId(0);
+		item.setStorePoolNum(0);
+		item.setOrderItemType("normal");
+		return item;
+	}
+}

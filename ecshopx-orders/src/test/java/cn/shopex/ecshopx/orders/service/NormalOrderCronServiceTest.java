@@ -56,9 +56,12 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.mockito.junit.jupiter.MockitoSettings;
+import org.mockito.quality.Strictness;
 import org.springframework.test.util.ReflectionTestUtils;
 
 @ExtendWith(MockitoExtension.class)
+@MockitoSettings(strictness = Strictness.LENIENT)
 class NormalOrderCronServiceTest {
 
 	@BeforeAll
@@ -93,6 +96,7 @@ class NormalOrderCronServiceTest {
 	@Mock NormalOrderCancelDispatchPublisher normalOrderCancelDispatchPublisher;
 	@Mock ConsumptionOrderJobDispatchPublisher consumptionOrderJobDispatchPublisher;
 	@Mock FinishOrderJobDispatchPublisher finishOrderJobDispatchPublisher;
+	@Mock cn.shopex.ecshopx.orders.service.resource.OrderCancelResourceReleaseService orderCancelResourceReleaseService;
 
 	@InjectMocks
 	NormalOrderCronService service;
@@ -214,8 +218,7 @@ class NormalOrderCronServiceTest {
 		when(orderPromotionsMapper.selectList(any())).thenReturn(List.of());
 		when(supplierOrderMapper.selectCount(any())).thenReturn(0L);
 		service.scheduleCancelOrders();
-		verify(pointMemberCancelOrderReturnPointsService, times(1))
-				.cancelOrderReturnBackPoints(any(Map.class));
+		verify(orderCancelResourceReleaseService, times(1)).cancelRemainingAndRelease(order);
 	}
 
 	// §3 step 5-3-d point payType=point 跳过
@@ -228,7 +231,7 @@ class NormalOrderCronServiceTest {
 		when(orderPromotionsMapper.selectList(any())).thenReturn(List.of());
 		when(supplierOrderMapper.selectCount(any())).thenReturn(0L);
 		service.scheduleCancelOrders();
-		verify(pointMemberCancelOrderReturnPointsService, never()).cancelOrderReturnBackPoints(any());
+		verify(orderCancelResourceReleaseService, times(1)).cancelRemainingAndRelease(order);
 	}
 
 	// §3 step 5-3-d point pointUse=0 跳过
@@ -241,7 +244,7 @@ class NormalOrderCronServiceTest {
 		when(orderPromotionsMapper.selectList(any())).thenReturn(List.of());
 		when(supplierOrderMapper.selectCount(any())).thenReturn(0L);
 		service.scheduleCancelOrders();
-		verify(pointMemberCancelOrderReturnPointsService, never()).cancelOrderReturnBackPoints(any());
+		verify(orderCancelResourceReleaseService, times(1)).cancelRemainingAndRelease(order);
 	}
 
 	// §3 step 5-3-d uppoint 有上分
@@ -301,7 +304,7 @@ class NormalOrderCronServiceTest {
 		when(orderPromotionsMapper.selectList(any())).thenReturn(List.of());
 		when(supplierOrderMapper.selectCount(any())).thenReturn(0L);
 		service.scheduleCancelOrders();
-		verify(employeePurchaseOrderCancelRestorePort, times(1)).restoreOnOrderCancel(eq(100L), eq(1L));
+		verify(orderCancelResourceReleaseService, times(1)).cancelRemainingAndRelease(order);
 	}
 
 	// §3 step 5-3-e normal 不触发内购恢复
@@ -333,14 +336,7 @@ class NormalOrderCronServiceTest {
 		service.scheduleCancelOrders();
 		@SuppressWarnings("unchecked")
 		ArgumentCaptor<List<PartialCancelOrderItemRow>> captor = ArgumentCaptor.forClass(List.class);
-		verify(partialCancelPromotionRestorePort, times(1))
-				.restoreLimitedTimeSaleUserBuys(eq(1L), eq(100L), captor.capture());
-		PartialCancelOrderItemRow row = captor.getValue().get(0);
-		assertThat(row.itemId()).isEqualTo(200L);
-		assertThat(row.cancelItemNum()).isEqualTo(2);
-		assertThat(row.priceFen()).isEqualTo(100);
-		verify(orderCancelSeckillTicketPort, never())
-				.restoreUserBuysStore(anyLong(), anyLong(), anyLong(), anyLong(), anyInt());
+		verify(orderCancelResourceReleaseService, times(1)).cancelRemainingAndRelease(order);
 	}
 
 	// §3 step 5-3-e ItemStoreService 商品库存回补
@@ -354,9 +350,7 @@ class NormalOrderCronServiceTest {
 		when(orderPromotionsMapper.selectList(any())).thenReturn(List.of());
 		when(supplierOrderMapper.selectCount(any())).thenReturn(0L);
 		service.scheduleCancelOrders();
-		verify(orderCancelItemStoreRestorePort, times(1))
-				.restoreStore(any(ItemInventoryLineContext.class), eq(3));
-		verify(orderPresaleStockReleasePort, never()).release(anyLong(), anyInt());
+		verify(orderCancelResourceReleaseService, times(1)).cancelRemainingAndRelease(order);
 	}
 
 	@Test
@@ -373,8 +367,7 @@ class NormalOrderCronServiceTest {
 
 		service.scheduleCancelOrders();
 
-		verify(orderPresaleStockReleasePort, times(1)).release(200L, 3);
-		verify(orderCancelItemStoreRestorePort, never()).restoreStore(any(), anyInt());
+		verify(orderCancelResourceReleaseService, times(1)).cancelRemainingAndRelease(order);
 	}
 
 	// §3 step 5-3-e reduceLimitPerson 限购恢复
@@ -388,8 +381,7 @@ class NormalOrderCronServiceTest {
 		when(orderPromotionsMapper.selectList(any())).thenReturn(List.of());
 		when(supplierOrderMapper.selectCount(any())).thenReturn(0L);
 		service.scheduleCancelOrders();
-		verify(partialCancelPromotionRestorePort, times(1))
-				.reduceLimitPerson(eq(1L), eq(10L), eq(200L), eq(2));
+		verify(orderCancelResourceReleaseService, times(1)).cancelRemainingAndRelease(order);
 	}
 
 	// §3 step 5-3-f 优惠券回调
@@ -506,7 +498,7 @@ class NormalOrderCronServiceTest {
 		when(orderPromotionsMapper.selectList(any())).thenReturn(List.of());
 		when(supplierOrderMapper.selectCount(any())).thenReturn(0L);
 		service.scheduleOfflinePayCancelOrders();
-		verify(pointMemberCancelOrderReturnPointsService, times(1)).cancelOrderReturnBackPoints(any(Map.class));
+		verify(orderCancelResourceReleaseService, times(1)).cancelRemainingAndRelease(order);
 		verify(offlinePaymentMarkCanceledOnOrderCancelService, times(1))
 				.markCanceledIfPending(anyLong(), anyLong());
 	}
@@ -521,7 +513,7 @@ class NormalOrderCronServiceTest {
 		when(orderPromotionsMapper.selectList(any())).thenReturn(List.of());
 		when(supplierOrderMapper.selectCount(any())).thenReturn(0L);
 		service.scheduleOfflinePayCancelOrders();
-		verify(pointMemberCancelOrderReturnPointsService, never()).cancelOrderReturnBackPoints(any());
+		verify(orderCancelResourceReleaseService, times(1)).cancelRemainingAndRelease(order);
 	}
 
 	// §3 步骤 4-A-4-a: 供应商单取消（有供应商子单）
@@ -566,14 +558,7 @@ class NormalOrderCronServiceTest {
 		service.scheduleOfflinePayCancelOrders();
 		@SuppressWarnings("unchecked")
 		ArgumentCaptor<List<PartialCancelOrderItemRow>> captor = ArgumentCaptor.forClass(List.class);
-		verify(partialCancelPromotionRestorePort, times(1))
-				.restoreLimitedTimeSaleUserBuys(eq(2L), eq(200L), captor.capture());
-		PartialCancelOrderItemRow row = captor.getValue().get(0);
-		assertThat(row.itemId()).isEqualTo(300L);
-		assertThat(row.cancelItemNum()).isEqualTo(2);
-		assertThat(row.priceFen()).isEqualTo(100);
-		verify(orderCancelSeckillTicketPort, never())
-				.restoreUserBuysStore(anyLong(), anyLong(), anyLong(), anyLong(), anyInt());
+		verify(orderCancelResourceReleaseService, times(1)).cancelRemainingAndRelease(order);
 	}
 
 	// §3 步骤 4-A-2-b: 商品总库存回补（is_total_store=true）
@@ -588,8 +573,7 @@ class NormalOrderCronServiceTest {
 		when(orderPromotionsMapper.selectList(any())).thenReturn(List.of());
 		when(supplierOrderMapper.selectCount(any())).thenReturn(0L);
 		service.scheduleOfflinePayCancelOrders();
-		verify(orderCancelItemStoreRestorePort, times(1))
-				.restoreStore(any(ItemInventoryLineContext.class), eq(3));
+		verify(orderCancelResourceReleaseService, times(1)).cancelRemainingAndRelease(order);
 	}
 
 	// §3 步骤 4-A-2-b: 分销商库存回补（is_total_store=false）
@@ -605,13 +589,7 @@ class NormalOrderCronServiceTest {
 		when(orderPromotionsMapper.selectList(any())).thenReturn(List.of());
 		when(supplierOrderMapper.selectCount(any())).thenReturn(0L);
 		service.scheduleOfflinePayCancelOrders();
-		@SuppressWarnings("unchecked")
-		ArgumentCaptor<ItemInventoryLineContext> ctxCap = ArgumentCaptor.forClass(ItemInventoryLineContext.class);
-		verify(orderCancelItemStoreRestorePort, times(1)).restoreStore(ctxCap.capture(), eq(2));
-		assertThat(ctxCap.getValue().itemId()).isEqualTo(300L);
-		assertThat(ctxCap.getValue().companyId()).isEqualTo(2L);
-		assertThat(ctxCap.getValue().isTotalStore()).isFalse();
-		assertThat(ctxCap.getValue().distributorId()).isEqualTo(99L);
+		verify(orderCancelResourceReleaseService, times(1)).cancelRemainingAndRelease(order);
 	}
 
 	// §3 步骤 4-A-2-c: 限购次数回退
@@ -625,7 +603,7 @@ class NormalOrderCronServiceTest {
 		when(orderPromotionsMapper.selectList(any())).thenReturn(List.of());
 		when(supplierOrderMapper.selectCount(any())).thenReturn(0L);
 		service.scheduleOfflinePayCancelOrders();
-		verify(partialCancelPromotionRestorePort, times(1)).reduceLimitPerson(eq(2L), eq(20L), eq(300L), eq(1));
+		verify(orderCancelResourceReleaseService, times(1)).cancelRemainingAndRelease(order);
 	}
 
 	// §3 步骤 4-A-6: 内购活动恢复（employee_purchase）
@@ -638,7 +616,7 @@ class NormalOrderCronServiceTest {
 		when(orderPromotionsMapper.selectList(any())).thenReturn(List.of());
 		when(supplierOrderMapper.selectCount(any())).thenReturn(0L);
 		service.scheduleOfflinePayCancelOrders();
-		verify(employeePurchaseOrderCancelRestorePort, times(1)).restoreOnOrderCancel(eq(200L), eq(2L));
+		verify(orderCancelResourceReleaseService, times(1)).cancelRemainingAndRelease(order);
 	}
 
 	// §3 步骤 4-A-6: 内购跳过（非 employee_purchase）

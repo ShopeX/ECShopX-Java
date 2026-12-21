@@ -257,16 +257,6 @@ public class AdminOrderPassRefundService {
 		pu.set(OrderProfit::getOrderProfitStatus, 0L).set(OrderProfit::getUpdated, nowP);
 		orderProfitMapper.update(null, pu);
 
-		Map<String, Object> od = new LinkedHashMap<>();
-		od.put("order_id", orderId);
-		od.put("company_id", companyId);
-		od.put("user_id", norm.getUserId());
-		od.put("point_use", norm.getPointUse() == null ? 0 : norm.getPointUse());
-		od.put("pay_type", norm.getPayType());
-		if (!shouldSkipCancelOrderReturnPointsForPresaleRefund(norm, refund)) {
-			pointMemberCancelOrderReturnPointsService.cancelOrderReturnBackPoints(od);
-		}
-
 		String receiptType = safe(norm.getReceiptType());
 		if ("dada".equalsIgnoreCase(receiptType)) {
 			NormalOrdersRelDada dadaRow =
@@ -481,8 +471,12 @@ public class AdminOrderPassRefundService {
 				normalOrderStatusUpdateService.applyStatusUpdate(
 						companyId, orderId, supplierScope, "CANCEL", "SUCCESS");
 		if (mainUpdated) {
-			normalOrderFullCancelItemStoreRestoreService.restoreOnCancelSuccess(
-					companyId, orderId, supplierScope);
+			try {
+				normalOrderFullCancelItemStoreRestoreService.restoreOnCancelSuccess(
+						companyId, orderId, supplierScope);
+			} catch (RuntimeException e) {
+				// 释放失败保留取消结果，按取消数量重试释放
+			}
 			NormalOrders orderForDiscount =
 					normalOrdersMapper.selectOne(
 							new LambdaQueryWrapper<NormalOrders>()
