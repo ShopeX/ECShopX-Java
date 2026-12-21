@@ -22,6 +22,7 @@ import java.util.List;
 import java.util.Map;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Service;
 
 /**
@@ -29,6 +30,26 @@ import org.springframework.stereotype.Service;
  */
 @Service
 public class SeckillUserBuysStoreService {
+
+	private static final DefaultRedisScript<Long> RELEASE_ORDER_QUOTA_SCRIPT = new DefaultRedisScript<>();
+
+	static {
+		RELEASE_ORDER_QUOTA_SCRIPT.setResultType(Long.class);
+		RELEASE_ORDER_QUOTA_SCRIPT.setScriptText(
+				"local already = tonumber(redis.call('HGET', KEYS[1], ARGV[1]) or '0') or 0 "
+						+ "local cancelStore = tonumber(ARGV[2]) or 0 "
+						+ "local cancelPrice = tonumber(ARGV[3]) or 0 "
+						+ "local remainQty = cancelStore - already "
+						+ "if remainQty <= 0 then return 0 end "
+						+ "local remainPrice = 0 "
+						+ "if cancelStore > 0 then remainPrice = math.floor(cancelPrice * remainQty / cancelStore) end "
+						+ "redis.call('HINCRBY', KEYS[1], ARGV[4], -remainQty) "
+						+ "redis.call('HINCRBY', KEYS[1], ARGV[5], -remainPrice) "
+						+ "redis.call('HINCRBY', KEYS[1], ARGV[6], -remainQty) "
+						+ "redis.call('HINCRBY', KEYS[1], ARGV[7], -remainPrice) "
+						+ "redis.call('HSET', KEYS[1], ARGV[1], tostring(already + remainQty)) "
+						+ "return 1");
+	}
 
 	private final StringRedisTemplate companysRedisTemplate;
 
@@ -75,21 +96,25 @@ public class SeckillUserBuysStoreService {
 			if (orderId > 0L && companysRedisTemplate != null) {
 				String hashKey = "seckill_buy_data:" + companyId;
 				String releasedKey = "order_quota_released:" + orderId + ":" + seckillId + ":" + itemId;
-				var hash = companysRedisTemplate.opsForHash();
-				if (hash != null) {
-					int already = (int) Math.min(redisLongValue(hash.get(hashKey, releasedKey)), Integer.MAX_VALUE);
-					int remainQty = Math.max(0, cancelStore - already);
-					if (remainQty <= 0) {
-						return;
-					}
-					long remainPrice =
-							cancelStore <= 0
-									? 0L
-									: Math.max(0L, cancelPriceFen * (long) remainQty / (long) cancelStore);
-					applyUserBuysDelta(seckillId, companyId, userId, itemId, -remainQty, -remainPrice);
-					hash.put(hashKey, releasedKey, String.valueOf(already + remainQty));
-					return;
+				String buyStoreKey = "user_buy_store:" + seckillId + ":" + userId + ":" + itemId;
+				String buyPriceKey = "user_buy_price:" + seckillId + ":" + userId + ":" + itemId;
+				String buyTotalStore = "user_buy_total_store:" + seckillId + ":" + userId;
+				String buyTotalPrice = "user_buy_total_price:" + seckillId + ":" + userId;
+				Long applied =
+						companysRedisTemplate.execute(
+								RELEASE_ORDER_QUOTA_SCRIPT,
+								List.of(hashKey),
+								releasedKey,
+								String.valueOf(cancelStore),
+								String.valueOf(cancelPriceFen),
+								buyStoreKey,
+								buyPriceKey,
+								buyTotalStore,
+								buyTotalPrice);
+				if (applied == null) {
+					throw new ResourceException("限时特惠占坑失败");
 				}
+				return;
 			}
 			applyUserBuysDelta(seckillId, companyId, userId, itemId, -cancelStore, -cancelPriceFen);
 		}

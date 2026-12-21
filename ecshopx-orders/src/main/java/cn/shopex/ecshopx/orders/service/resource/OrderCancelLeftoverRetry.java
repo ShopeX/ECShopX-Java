@@ -17,6 +17,8 @@
 package cn.shopex.ecshopx.orders.service.resource;
 
 import cn.shopex.ecshopx.common.port.order.EmployeePurchaseOrderCancelRestorePort;
+import cn.shopex.ecshopx.common.resource.OrderCouponResourcePort;
+import cn.shopex.ecshopx.common.resource.OrderPointResourcePort;
 import cn.shopex.ecshopx.common.resource.OrderQuotaResourcePort;
 import cn.shopex.ecshopx.common.resource.OrderResourceLine;
 import cn.shopex.ecshopx.common.resource.OrderStockResourcePort;
@@ -48,7 +50,10 @@ final class OrderCancelLeftoverRetry {
 	private final OrderResourceLineFactory orderResourceLineFactory;
 	private final OrderStockResourcePort orderStockResourcePort;
 	private final OrderQuotaResourcePort orderQuotaResourcePort;
+	private final OrderCouponResourcePort orderCouponResourcePort;
+	private final OrderPointResourcePort orderPointResourcePort;
 	private final EmployeePurchaseOrderCancelRestorePort employeePurchaseOrderCancelRestorePort;
+	private final ThreadLocal<Map<Long, List<OrderResourceLine>>> openLinesCache = new ThreadLocal<>();
 
 	OrderCancelLeftoverRetry(
 			NormalOrdersMapper normalOrdersMapper,
@@ -57,6 +62,8 @@ final class OrderCancelLeftoverRetry {
 			OrderResourceLineFactory orderResourceLineFactory,
 			OrderStockResourcePort orderStockResourcePort,
 			OrderQuotaResourcePort orderQuotaResourcePort,
+			OrderCouponResourcePort orderCouponResourcePort,
+			OrderPointResourcePort orderPointResourcePort,
 			EmployeePurchaseOrderCancelRestorePort employeePurchaseOrderCancelRestorePort) {
 		this.normalOrdersMapper = normalOrdersMapper;
 		this.normalOrdersItemsMapper = normalOrdersItemsMapper;
@@ -64,7 +71,17 @@ final class OrderCancelLeftoverRetry {
 		this.orderResourceLineFactory = orderResourceLineFactory;
 		this.orderStockResourcePort = orderStockResourcePort;
 		this.orderQuotaResourcePort = orderQuotaResourcePort;
+		this.orderCouponResourcePort = orderCouponResourcePort;
+		this.orderPointResourcePort = orderPointResourcePort;
 		this.employeePurchaseOrderCancelRestorePort = employeePurchaseOrderCancelRestorePort;
+	}
+
+	void beginCronRun() {
+		openLinesCache.set(new LinkedHashMap<>());
+	}
+
+	void endCronRun() {
+		openLinesCache.remove();
 	}
 
 	List<OrderResourceLine> leftoverStockLines(
@@ -150,7 +167,7 @@ final class OrderCancelLeftoverRetry {
 					|| "DONE".equalsIgnoreCase(safe(row.getOrderStatus()))) {
 				continue;
 			}
-			if (OrderCancelResourceReleaseService.assetsAlreadyConfirmed(row)) {
+			if (assetsAlreadyConfirmed(row)) {
 				continue;
 			}
 			explained += pointOf(row);
@@ -228,7 +245,42 @@ final class OrderCancelLeftoverRetry {
 		return stock;
 	}
 
+	boolean assetsAlreadyConfirmed(NormalOrders order) {
+		if (OrderCancelResourceReleaseService.assetsAlreadyConfirmed(order)) {
+			return true;
+		}
+		if (order == null || order.getCompanyId() == null || order.getOrderId() == null) {
+			return false;
+		}
+		if (!OrderCancelResourceReleaseService.confirmsAssetsAtCreate(order)) {
+			return false;
+		}
+		long companyId = order.getCompanyId();
+		long orderId = order.getOrderId();
+		long userId = order.getUserId() == null ? 0L : order.getUserId();
+		int point = pointOf(order);
+		if (orderCouponResourcePort.hasUnconfirmedCoupon(companyId, userId, orderId)) {
+			return false;
+		}
+		if (point > 0 && orderPointResourcePort.hasUnconfirmedPoint(companyId, userId, orderId, point)) {
+			return false;
+		}
+		return !orderQuotaResourcePort.hasUnconfirmedQuota(companyId, orderId);
+	}
+
 	private List<OrderResourceLine> openRemainingStockLines(long companyId) {
+		Map<Long, List<OrderResourceLine>> cache = openLinesCache.get();
+		if (cache != null && cache.containsKey(companyId)) {
+			return cache.get(companyId);
+		}
+		List<OrderResourceLine> loaded = loadOpenRemainingStockLines(companyId);
+		if (cache != null) {
+			cache.put(companyId, loaded);
+		}
+		return loaded;
+	}
+
+	private List<OrderResourceLine> loadOpenRemainingStockLines(long companyId) {
 		List<NormalOrdersItems> items =
 				normalOrdersItemsMapper.selectList(
 						new LambdaQueryWrapper<NormalOrdersItems>()

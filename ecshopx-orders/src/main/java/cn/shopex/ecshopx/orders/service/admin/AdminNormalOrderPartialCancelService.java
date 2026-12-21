@@ -159,9 +159,19 @@ public class AdminNormalOrderPartialCancelService {
 									.last("LIMIT 1"));
 			if (row != null) {
 				int existing = row.getCancelItemNum() == null ? 0 : row.getCancelItemNum();
+				int delivered = row.getDeliveryItemNum() == null ? 0 : row.getDeliveryItemNum();
 				LambdaUpdateWrapper<NormalOrdersItems> iu = new LambdaUpdateWrapper<>();
-				iu.eq(NormalOrdersItems::getId, itemId).set(NormalOrdersItems::getCancelItemNum, existing + addNum);
-				normalOrdersItemsMapper.update(null, iu);
+				iu.eq(NormalOrdersItems::getId, itemId)
+						.eq(NormalOrdersItems::getCancelItemNum, existing)
+						.eq(NormalOrdersItems::getDeliveryItemNum, delivered)
+						.apply(
+								"IFNULL(num,0) - IFNULL(delivery_item_num,0) - IFNULL(cancel_item_num,0) >= {0}",
+								addNum)
+						.set(NormalOrdersItems::getCancelItemNum, existing + addNum);
+				int rows = normalOrdersItemsMapper.update(null, iu);
+				if (rows <= 0) {
+					throw new ResourceException("可取消数量不足");
+				}
 			}
 		}
 

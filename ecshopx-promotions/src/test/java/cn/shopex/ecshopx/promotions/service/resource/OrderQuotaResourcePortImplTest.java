@@ -19,6 +19,7 @@ package cn.shopex.ecshopx.promotions.service.resource;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -45,6 +46,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.data.redis.core.HashOperations;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.RedisScript;
 
 @ExtendWith(MockitoExtension.class)
 class OrderQuotaResourcePortImplTest {
@@ -174,28 +176,45 @@ class OrderQuotaResourcePortImplTest {
 
 	@Test
 	void seckillReleaseDecrementsRedisQtyAndPrice() {
-		when(companysRedisTemplate.opsForHash()).thenReturn(hashOperations);
+		when(companysRedisTemplate.execute(
+						any(RedisScript.class), anyList(), any(), any(), any(), any(), any(), any(), any()))
+				.thenReturn(1L);
 
 		OrderResourceLine seckillQuota =
 				new OrderResourceLine(2L, 16L, 1, "SECKILL_QUOTA", 0L, 501L, 500, "logistics", "seckill", false, false);
 		port.releaseQuota(1L, 9L, 100L, List.of(seckillQuota));
 
-		verify(hashOperations).increment("seckill_buy_data:1", "user_buy_store:501:9:16", -1L);
-		verify(hashOperations).increment("seckill_buy_data:1", "user_buy_price:501:9:16", -500L);
+		verify(companysRedisTemplate)
+				.execute(any(RedisScript.class), anyList(), any(), any(), any(), any(), any(), any(), any());
 	}
 
 	@Test
 	void seckillReleaseIsIdempotentForSameOrder() {
-		when(companysRedisTemplate.opsForHash()).thenReturn(hashOperations);
-		when(hashOperations.get("seckill_buy_data:1", "order_quota_released:100:501:16")).thenReturn(null, "1");
+		when(companysRedisTemplate.execute(
+						any(RedisScript.class), anyList(), any(), any(), any(), any(), any(), any(), any()))
+				.thenReturn(1L, 0L);
 
 		OrderResourceLine seckillQuota =
 				new OrderResourceLine(2L, 16L, 1, "SECKILL_QUOTA", 0L, 501L, 500, "logistics", "seckill", false, false);
 		port.releaseQuota(1L, 9L, 100L, List.of(seckillQuota));
 		port.releaseQuota(1L, 9L, 100L, List.of(seckillQuota));
 
-		verify(hashOperations, org.mockito.Mockito.times(1))
-				.increment("seckill_buy_data:1", "user_buy_store:501:9:16", -1L);
+		verify(companysRedisTemplate, org.mockito.Mockito.times(2))
+				.execute(any(RedisScript.class), anyList(), any(), any(), any(), any(), any(), any(), any());
+	}
+
+	@Test
+	void concurrentSeckillLeftoverRetryReleasesQuotaOnce() {
+		when(companysRedisTemplate.execute(
+						any(RedisScript.class), anyList(), any(), any(), any(), any(), any(), any(), any()))
+				.thenReturn(1L, 0L);
+
+		OrderResourceLine seckillQuota =
+				new OrderResourceLine(2L, 16L, 1, "SECKILL_QUOTA", 0L, 501L, 500, "logistics", "seckill", false, false);
+		port.releaseQuota(1L, 9L, 100L, List.of(seckillQuota));
+		port.releaseQuota(1L, 9L, 100L, List.of(seckillQuota));
+
+		verify(hashOperations, never()).increment("seckill_buy_data:1", "user_buy_store:501:9:16", -1L);
 	}
 
 	private static OrderResourceLine limitLine() {

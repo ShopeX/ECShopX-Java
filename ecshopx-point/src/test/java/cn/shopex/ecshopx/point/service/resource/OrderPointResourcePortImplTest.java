@@ -119,6 +119,12 @@ class OrderPointResourcePortImplTest {
 	}
 
 	@Test
+	void unpaidLeftoverReadFailureIsNotTreatedAsReleased() {
+		when(pointMemberMapper.selectOne(any())).thenThrow(new RuntimeException("member read failed"));
+		assertThrows(RuntimeException.class, () -> port.hasUnreleasedPoint(1L, 9L, 100L, 20, false, 0));
+	}
+
+	@Test
 	void releaseAlreadyConfirmedDelegatesToCancelReturn() {
 		port.releasePoint(1L, 9L, 100L, 20, true);
 		verify(pointMemberCancelOrderReturnPointsService).cancelOrderReturnBackPoints(9L, 1L, 20, 100L);

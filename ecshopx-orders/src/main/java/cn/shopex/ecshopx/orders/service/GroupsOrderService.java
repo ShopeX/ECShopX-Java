@@ -55,6 +55,15 @@ public class GroupsOrderService {
 	 * @return 本次共取消的订单数
 	 */
 	public int scheduleCancelOrders() {
+		orderCancelResourceReleaseService.beginLeftoverCronRun();
+		try {
+			return scheduleCancelOrdersInRun();
+		} finally {
+			orderCancelResourceReleaseService.endLeftoverCronRun();
+		}
+	}
+
+	private int scheduleCancelOrdersInRun() {
 		long threshold = System.currentTimeMillis() / 1000L + 60;
 
 		long totalCount = normalOrdersMapper.selectCount(
@@ -131,6 +140,7 @@ public class GroupsOrderService {
 				new LambdaQueryWrapper<NormalOrders>()
 						.eq(NormalOrders::getOrderStatus, "CANCEL")
 						.eq(NormalOrders::getOrderClass, "groups");
+		OrderCancelResourceReleaseService.boundCanceledLeftoverQuery(query);
 		long totalCount = normalOrdersMapper.selectCount(query);
 		if (totalCount <= 0L) {
 			return;

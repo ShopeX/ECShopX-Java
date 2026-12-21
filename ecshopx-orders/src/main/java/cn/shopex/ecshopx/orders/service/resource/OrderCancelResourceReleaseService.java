@@ -16,6 +16,8 @@
 
 package cn.shopex.ecshopx.orders.service.resource;
 
+import cn.shopex.ecshopx.aftersales.domain.AftersalesRefund;
+import cn.shopex.ecshopx.aftersales.mapper.AftersalesRefundMapper;
 import cn.shopex.ecshopx.common.port.order.EmployeePurchaseOrderCancelRestorePort;
 import cn.shopex.ecshopx.common.resource.OrderCouponResourcePort;
 import cn.shopex.ecshopx.common.resource.OrderPointResourcePort;
@@ -46,6 +48,13 @@ import org.springframework.stereotype.Service;
 public class OrderCancelResourceReleaseService {
 
 	private static final Logger log = LoggerFactory.getLogger(OrderCancelResourceReleaseService.class);
+	static final int LEFTOVER_RETRY_WINDOW_SECONDS = 7 * 24 * 3600;
+	private static final String LEFTOVER_REMAINING_OR_UNWRITTEN_SQL =
+			"(EXISTS (SELECT 1 FROM orders_normal_orders_items i WHERE i.company_id = orders_normal_orders.company_id"
+					+ " AND i.order_id = orders_normal_orders.order_id"
+					+ " AND IFNULL(i.num,0) - IFNULL(i.delivery_item_num,0) - IFNULL(i.cancel_item_num,0) > 0)"
+					+ " OR NOT EXISTS (SELECT 1 FROM orders_normal_orders_items i WHERE i.company_id = orders_normal_orders.company_id"
+					+ " AND i.order_id = orders_normal_orders.order_id AND IFNULL(i.cancel_item_num,0) > 0))";
 
 	private final NormalOrdersMapper normalOrdersMapper;
 	private final NormalOrdersItemsMapper normalOrdersItemsMapper;
@@ -56,6 +65,7 @@ public class OrderCancelResourceReleaseService {
 	private final OrderPointResourcePort orderPointResourcePort;
 	private final OrderQuotaResourcePort orderQuotaResourcePort;
 	private final EmployeePurchaseOrderCancelRestorePort employeePurchaseOrderCancelRestorePort;
+	private final AftersalesRefundMapper aftersalesRefundMapper;
 	private final OrderCancelLeftoverRetry leftoverRetry;
 
 	public OrderCancelResourceReleaseService(
@@ -67,7 +77,8 @@ public class OrderCancelResourceReleaseService {
 			OrderCouponResourcePort orderCouponResourcePort,
 			OrderPointResourcePort orderPointResourcePort,
 			OrderQuotaResourcePort orderQuotaResourcePort,
-			EmployeePurchaseOrderCancelRestorePort employeePurchaseOrderCancelRestorePort) {
+			EmployeePurchaseOrderCancelRestorePort employeePurchaseOrderCancelRestorePort,
+			AftersalesRefundMapper aftersalesRefundMapper) {
 		this.normalOrdersMapper = normalOrdersMapper;
 		this.normalOrdersItemsMapper = normalOrdersItemsMapper;
 		this.orderPromotionsMapper = orderPromotionsMapper;
@@ -77,6 +88,7 @@ public class OrderCancelResourceReleaseService {
 		this.orderPointResourcePort = orderPointResourcePort;
 		this.orderQuotaResourcePort = orderQuotaResourcePort;
 		this.employeePurchaseOrderCancelRestorePort = employeePurchaseOrderCancelRestorePort;
+		this.aftersalesRefundMapper = aftersalesRefundMapper;
 		this.leftoverRetry =
 				new OrderCancelLeftoverRetry(
 						normalOrdersMapper,
@@ -85,7 +97,29 @@ public class OrderCancelResourceReleaseService {
 						orderResourceLineFactory,
 						orderStockResourcePort,
 						orderQuotaResourcePort,
+						orderCouponResourcePort,
+						orderPointResourcePort,
 						employeePurchaseOrderCancelRestorePort);
+	}
+
+	public void beginLeftoverCronRun() {
+		leftoverRetry.beginCronRun();
+	}
+
+	public void endLeftoverCronRun() {
+		leftoverRetry.endCronRun();
+	}
+
+	public static void boundCanceledLeftoverQuery(LambdaQueryWrapper<NormalOrders> query) {
+		if (query == null) {
+			return;
+		}
+		int since = (int) (System.currentTimeMillis() / 1000L) - LEFTOVER_RETRY_WINDOW_SECONDS;
+		query.and(
+				w ->
+						w.ge(NormalOrders::getUpdateTime, since)
+								.or()
+								.apply(LEFTOVER_REMAINING_OR_UNWRITTEN_SQL));
 	}
 
 	/** 整单取消剩余未履约数量；取消数量不再增加时直接返回。 */
@@ -137,7 +171,7 @@ public class OrderCancelResourceReleaseService {
 		if (cancelQtyByItemId.isEmpty()) {
 			return;
 		}
-		releaseLeftoverLines(order, items, cancelQtyByItemId, fullyCanceledRemaining);
+		releaseLines(order, items, cancelQtyByItemId, fullyCanceledRemaining, true);
 	}
 
 	/** 仅重试释放：按当前取消数量释放仍未释放的资源，不再增加 {@code cancel_item_num}。 */
@@ -271,7 +305,8 @@ public class OrderCancelResourceReleaseService {
 		long companyId = order.getCompanyId();
 		long orderId = order.getOrderId();
 		long userId = order.getUserId() == null ? 0L : order.getUserId();
-		boolean alreadyConfirmed = assetsAlreadyConfirmed(order);
+		boolean alreadyConfirmed = leftoverRetry.assetsAlreadyConfirmed(order);
+		boolean skipPointRelease = shouldSkipPointReleaseForPresaleRefund(order);
 		int point = pointOf(order);
 		List<OrderPromotions> promotions = orderPromotionsMapper.selectList(
 				new LambdaQueryWrapper<OrderPromotions>().eq(OrderPromotions::getMoid, orderId));
@@ -294,7 +329,16 @@ public class OrderCancelResourceReleaseService {
 		ReleaseProgress progress = new ReleaseProgress();
 		try {
 			doRelease(
-					companyId, userId, orderId, point, alreadyConfirmed, stockLines, lines, releaseAssets, progress);
+					companyId,
+					userId,
+					orderId,
+					point,
+					alreadyConfirmed,
+					stockLines,
+					lines,
+					releaseAssets,
+					skipPointRelease,
+					progress);
 		} catch (RuntimeException first) {
 			if (!retryOnFailure) {
 				throw first;
@@ -314,6 +358,7 @@ public class OrderCancelResourceReleaseService {
 						stockLines,
 						lines,
 						releaseAssets,
+						skipPointRelease,
 						progress);
 			} catch (RuntimeException retry) {
 				log.error(
@@ -339,7 +384,8 @@ public class OrderCancelResourceReleaseService {
 		long companyId = order.getCompanyId();
 		long orderId = order.getOrderId();
 		long userId = order.getUserId() == null ? 0L : order.getUserId();
-		boolean alreadyConfirmed = assetsAlreadyConfirmed(order);
+		boolean alreadyConfirmed = leftoverRetry.assetsAlreadyConfirmed(order);
+		boolean skipPointRelease = shouldSkipPointReleaseForPresaleRefund(order);
 		int point = pointOf(order);
 		List<OrderPromotions> promotions = orderPromotionsMapper.selectList(
 				new LambdaQueryWrapper<OrderPromotions>().eq(OrderPromotions::getMoid, orderId));
@@ -368,6 +414,7 @@ public class OrderCancelResourceReleaseService {
 		int explainedFrozen = alreadyConfirmed ? 0 : leftoverRetry.explainedFrozenByOtherOpenOrders(order);
 		boolean pointLeft =
 				releaseAssets
+						&& !skipPointRelease
 						&& point > 0
 						&& orderPointResourcePort.hasUnreleasedPoint(
 								companyId, userId, orderId, point, alreadyConfirmed, explainedFrozen);
@@ -432,6 +479,7 @@ public class OrderCancelResourceReleaseService {
 			List<OrderResourceLine> stockLines,
 			List<OrderResourceLine> quotaLines,
 			boolean releaseAssets,
+			boolean skipPointRelease,
 			ReleaseProgress progress) {
 		if (!progress.stockDone) {
 			if (!stockLines.isEmpty()) {
@@ -445,7 +493,7 @@ public class OrderCancelResourceReleaseService {
 				progress.couponDone = true;
 			}
 			if (!progress.pointDone) {
-				if (point > 0) {
+				if (point > 0 && !skipPointRelease) {
 					orderPointResourcePort.releasePoint(companyId, userId, orderId, point, alreadyConfirmed);
 				}
 				progress.pointDone = true;
@@ -494,7 +542,47 @@ public class OrderCancelResourceReleaseService {
 				|| "WAIT_GROUPS_SUCCESS".equalsIgnoreCase(orderStatus)) {
 			return true;
 		}
-		return isZeroFee(order) && !"NOTPAY".equalsIgnoreCase(safe(order.getOrderStatus()));
+		return false;
+	}
+
+	static boolean confirmsAssetsAtCreate(NormalOrders order) {
+		if (order == null) {
+			return false;
+		}
+		if (isZeroFee(order)) {
+			return true;
+		}
+		String orderClass = safe(order.getOrderClass());
+		String orderType = safe(order.getOrderType());
+		return "shopadmin".equalsIgnoreCase(orderClass) || "normal_shopadmin".equalsIgnoreCase(orderType);
+	}
+
+	private boolean shouldSkipPointReleaseForPresaleRefund(NormalOrders order) {
+		if (order == null
+				|| !Boolean.TRUE.equals(order.getIsPresale())
+				|| aftersalesRefundMapper == null
+				|| order.getCompanyId() == null
+				|| order.getOrderId() == null) {
+			return false;
+		}
+		List<AftersalesRefund> refunds =
+				aftersalesRefundMapper.selectList(
+						new LambdaQueryWrapper<AftersalesRefund>()
+								.eq(AftersalesRefund::getCompanyId, order.getCompanyId())
+								.eq(AftersalesRefund::getOrderId, order.getOrderId()));
+		if (refunds == null || refunds.isEmpty()) {
+			return false;
+		}
+		for (AftersalesRefund refund : refunds) {
+			if (refund == null || refund.getAftersalesBn() != null) {
+				continue;
+			}
+			Integer rp = refund.getRefundPoint();
+			if (rp != null && rp > 0) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	private static boolean isZeroFee(NormalOrders order) {

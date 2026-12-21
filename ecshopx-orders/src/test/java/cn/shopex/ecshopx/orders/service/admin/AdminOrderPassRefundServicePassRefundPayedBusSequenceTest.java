@@ -122,6 +122,8 @@ class AdminOrderPassRefundServicePassRefundPayedBusSequenceTest {
 	ThirdPartyTradeUpdateDispatchPublisher thirdPartyTradeUpdateDispatchPublisher;
 	@Mock
 	ThirdPartyTradeRefundCancelSaasErpDispatchPublisher thirdPartyTradeRefundCancelSaasErpDispatchPublisher;
+	@Mock
+	NormalOrderFullCancelItemStoreRestoreService restoreService;
 
 	AdminOrderPassRefundService svc;
 
@@ -149,7 +151,7 @@ class AdminOrderPassRefundServicePassRefundPayedBusSequenceTest {
 						wdtErpTradeCancelDispatchPublisher,
 						thirdPartyTradeUpdateDispatchPublisher,
 						thirdPartyTradeRefundCancelSaasErpDispatchPublisher,
-						mock(NormalOrderFullCancelItemStoreRestoreService.class),
+						restoreService,
 						new NormalOrderStatusUpdateService(normalOrdersMapper, org.mockito.Mockito.mock(cn.shopex.ecshopx.orders.mapper.NormalOrdersItemsMapper.class), supplierOrderMapper, orderAssociationsMapper), mock(PlatformSelfSubCancelSupport.class),
 						mock(PartialDeliveryFulfillmentReconcileService.class),
 				mock(NormalOrderCancelDiscountRestoreService.class));
@@ -237,6 +239,64 @@ class AdminOrderPassRefundServicePassRefundPayedBusSequenceTest {
 		assertEquals("buyer asked", payloadCaptor.getAllValues().get(0).get("cancel_reason"));
 
 		verify(thirdPartyTradeUpdateDispatchPublisher, times(1)).publish(anyMap());
+	}
+
+	@Test
+	void presalePassRefundWithRefundPointDoesNotReleasePoint() {
+		AftersalesRefund refund = new AftersalesRefund();
+		refund.setRefundStatus("READY");
+		refund.setRefundBn(900L);
+		refund.setSupplierId(0L);
+		refund.setOrderId(200L);
+		refund.setCompanyId(1L);
+		refund.setRefundPoint(20);
+
+		when(aftersalesRefundService.updateRefundByConfirmFilter(anyLong(), anyLong(), any(), any(), anyMap()))
+				.thenReturn(1);
+		when(cancelOrdersMapper.update(any(), any())).thenReturn(1);
+
+		NormalOrders norm = new NormalOrders();
+		norm.setCompanyId(1L);
+		norm.setOrderId(200L);
+		norm.setOrderStatus("PAYED");
+		norm.setSupplierId(0);
+		norm.setDistributorId(77L);
+		norm.setUserId(10L);
+		norm.setPointUse(20);
+		norm.setPayType("wxpay");
+		norm.setReceiptType("store");
+		norm.setIsPresale(true);
+		when(normalOrdersMapper.selectOne(any())).thenReturn(norm);
+
+		CancelOrders cancelSnap = new CancelOrders();
+		cancelSnap.setCompanyId(1L);
+		cancelSnap.setOrderId(200L);
+		cancelSnap.setCancelId(501L);
+		when(cancelOrdersMapper.selectOne(any())).thenReturn(cancelSnap);
+
+		when(normalOrdersMapper.update(any(), any())).thenReturn(1);
+		when(orderAssociationsMapper.update(any(), any())).thenReturn(1);
+		when(orderProfitMapper.update(any(), any())).thenReturn(1);
+
+		OrderAssociations assocRow = new OrderAssociations();
+		assocRow.setCompanyId(1L);
+		assocRow.setOrderId(200L);
+		assocRow.setUserId(10L);
+		assocRow.setOrderClass("normal");
+		when(orderAssociationsMapper.selectOne(any())).thenReturn(assocRow);
+
+		Map<String, Object> params = new LinkedHashMap<>();
+		params.put("company_id", 1L);
+		params.put("order_id", 200L);
+		params.put("operator_type", "shop");
+		params.put("operator_id", 1L);
+
+		TransactionTemplate tt = new TransactionTemplate(syncFiringTxManager());
+		tt.executeWithoutResult(status -> svc.passRefund(new LinkedHashMap<>(), refund, params));
+
+		verify(restoreService).restoreOnCancelSuccess(1L, 200L, 0L);
+		verify(pointMemberCancelOrderReturnPointsService, org.mockito.Mockito.never())
+				.cancelOrderReturnBackPoints(anyLong(), anyLong(), org.mockito.ArgumentMatchers.anyInt(), anyLong());
 	}
 
 	private static PlatformTransactionManager syncFiringTxManager() {

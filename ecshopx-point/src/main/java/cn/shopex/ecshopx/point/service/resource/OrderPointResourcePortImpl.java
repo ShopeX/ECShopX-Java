@@ -111,11 +111,7 @@ public class OrderPointResourcePortImpl implements OrderPointResourcePort {
 					pointMemberMapper.countOrderPointDeductionLog(userId, companyId, 9, String.valueOf(orderId));
 			return deducted > 0 && returned <= 0;
 		}
-		try {
-			return frozenOf(loadMember(companyId, userId)) >= point;
-		} catch (RuntimeException e) {
-			return false;
-		}
+		return frozenOf(loadMember(companyId, userId)) >= point;
 	}
 
 	@Override
@@ -132,13 +128,9 @@ public class OrderPointResourcePortImpl implements OrderPointResourcePort {
 		if (point <= 0) {
 			return false;
 		}
-		try {
-			long surplus =
-					frozenOf(loadMember(companyId, userId)) - Math.max(0, explainedFrozenByOtherOpenOrders);
-			return surplus >= point;
-		} catch (RuntimeException e) {
-			return false;
-		}
+		long surplus =
+				frozenOf(loadMember(companyId, userId)) - Math.max(0, explainedFrozenByOtherOpenOrders);
+		return surplus >= point;
 	}
 
 	@Override

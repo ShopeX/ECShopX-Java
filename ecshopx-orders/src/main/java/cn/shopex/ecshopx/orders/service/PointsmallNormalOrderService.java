@@ -50,6 +50,15 @@ public class PointsmallNormalOrderService {
 	 * @return 本次任务累计置为取消的订单行数
 	 */
 	public int scheduleCancelOrders() {
+		orderCancelResourceReleaseService.beginLeftoverCronRun();
+		try {
+			return scheduleCancelOrdersInRun();
+		} finally {
+			orderCancelResourceReleaseService.endLeftoverCronRun();
+		}
+	}
+
+	private int scheduleCancelOrdersInRun() {
 		long nowEpoch = System.currentTimeMillis() / 1000L;
 		long autoCancelThreshold = nowEpoch + 60;
 
@@ -108,6 +117,7 @@ public class PointsmallNormalOrderService {
 				new LambdaQueryWrapper<NormalOrders>()
 						.eq(NormalOrders::getOrderStatus, "CANCEL")
 						.eq(NormalOrders::getOrderClass, "pointsmall");
+		OrderCancelResourceReleaseService.boundCanceledLeftoverQuery(query);
 		long totalCount = normalOrdersMapper.selectCount(query);
 		if (totalCount <= 0L) {
 			return;

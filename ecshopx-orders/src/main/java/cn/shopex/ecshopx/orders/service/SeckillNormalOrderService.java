@@ -55,6 +55,15 @@ public class SeckillNormalOrderService {
 	public int scheduleCancelOrders() {
 		log.info("[scheduleCancelOrders-seckill] 自动取消秒杀未支付订单");
 
+		orderCancelResourceReleaseService.beginLeftoverCronRun();
+		try {
+			return scheduleCancelOrdersInRun();
+		} finally {
+			orderCancelResourceReleaseService.endLeftoverCronRun();
+		}
+	}
+
+	private int scheduleCancelOrdersInRun() {
 		long nowEpoch = System.currentTimeMillis() / 1000L;
 		long autoCancelThreshold = nowEpoch + 60;
 
@@ -114,6 +123,7 @@ public class SeckillNormalOrderService {
 						.eq(NormalOrders::getOrderStatus, "CANCEL")
 						.eq(NormalOrders::getOrderClass, "seckill")
 						.eq(NormalOrders::getOrderType, "normal");
+		OrderCancelResourceReleaseService.boundCanceledLeftoverQuery(query);
 		long totalCount = normalOrdersMapper.selectCount(query);
 		if (totalCount <= 0L) {
 			return;
