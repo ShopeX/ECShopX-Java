@@ -313,21 +313,15 @@ public class OrderStockResourcePortImpl implements OrderStockResourcePort {
 		String pool = line.getPoolType() == null ? "" : line.getPoolType().toUpperCase(Locale.ROOT);
 		if ("DUAL".equals(pool) || "MERGED".equals(pool)) {
 			int storeFrozen = 0;
-			int warehouseFrozen = 0;
 			if (line.getDistributorId() > 0L) {
-				try {
-					storeFrozen = intVal(
-							loadDistributorItems(companyId, line.getDistributorId(), line.getItemId()).getStoreFrozen());
-				} catch (RuntimeException ignored) {
-					storeFrozen = 0;
-				}
+				storeFrozen = intVal(
+						loadDistributorItems(companyId, line.getDistributorId(), line.getItemId()).getStoreFrozen());
 			}
 			long supplierItemId = supplierItemIdOfPlatform(companyId, line.getItemId());
-			if (supplierItemId > 0L) {
-				warehouseFrozen = intVal(loadSupplierItems(companyId, supplierItemId).getStoreFrozen());
-			} else {
-				warehouseFrozen = intVal(loadItems(companyId, line.getItemId()).getStoreFrozen());
-			}
+			int warehouseFrozen =
+					supplierItemId > 0L
+							? intVal(loadSupplierItems(companyId, supplierItemId).getStoreFrozen())
+							: intVal(loadItems(companyId, line.getItemId()).getStoreFrozen());
 			return storeFrozen + warehouseFrozen;
 		}
 		if ("DISTRIBUTOR".equals(pool) || "SHOP".equals(pool)) {

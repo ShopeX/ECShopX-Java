@@ -171,6 +171,15 @@ class OrderStockResourcePortImplTest {
 	}
 
 	@Test
+	void dualLeftoverReleaseQtyFailsWhenStorePoolReadThrows() {
+		OrderResourceLine dual =
+				new OrderResourceLine(1L, 16L, 2, "DUAL", 5L, 0L, 1, "logistics", "normal", false, false);
+		dual.setStorePoolSplitPersisted(true);
+		when(distributorItemsMapper.selectOne(any())).thenThrow(new RuntimeException("store pool read failed"));
+		assertThrows(RuntimeException.class, () -> port.leftoverReleaseQty(1L, dual, 0));
+	}
+
+	@Test
 	void freezeStockSkipsLimitAndSeckillQuotaLines() {
 		OrderResourceLine limit =
 				new OrderResourceLine(1L, 16L, 2, "LIMIT", 0L, 88L, 0, "logistics", "normal", false, false);
