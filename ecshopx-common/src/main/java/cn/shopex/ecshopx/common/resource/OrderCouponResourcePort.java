@@ -28,4 +28,7 @@ public interface OrderCouponResourcePort {
 	void confirmCoupon(long companyId, long userId, long orderId);
 
 	void releaseCoupon(long companyId, long userId, long orderId, boolean alreadyConfirmed);
+
+	/** 券仍锁定在该订单上、尚未核销。 */
+	boolean hasUnconfirmedCoupon(long companyId, long userId, long orderId);
 }

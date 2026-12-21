@@ -186,6 +186,20 @@ public class LimitPersonBuyService {
 		}
 	}
 
+	/** 该订单是否仍有 {@link #RESERVE_RESERVED} 占坑。 */
+	public boolean hasReservedForOrder(long companyId, long orderId) {
+		if (companyId <= 0L || orderId <= 0L) {
+			return false;
+		}
+		Long count =
+				limitPersonPromotionsMapper.selectCount(
+						new LambdaQueryWrapper<LimitPersonPromotions>()
+								.eq(LimitPersonPromotions::getCompanyId, companyId)
+								.eq(LimitPersonPromotions::getOrderId, orderId)
+								.eq(LimitPersonPromotions::getReserveStatus, RESERVE_RESERVED));
+		return count != null && count > 0L;
+	}
+
 	/** 支付成功：该订单下占坑行 {@link #RESERVE_RESERVED} → {@link #RESERVE_CONFIRMED}。 */
 	public void confirmForOrder(long companyId, long orderId) {
 		if (companyId <= 0L || orderId <= 0L) {

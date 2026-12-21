@@ -90,6 +90,15 @@ public class OrderPointResourcePortImpl implements OrderPointResourcePort {
 	}
 
 	@Override
+	public boolean hasUnconfirmedPoint(long companyId, long userId, long orderId, int point) {
+		if (point <= 0) {
+			return false;
+		}
+		return pointMemberMapper.countOrderPointDeductionLog(userId, companyId, 12, String.valueOf(orderId))
+				<= 0;
+	}
+
+	@Override
 	@Transactional(rollbackFor = Exception.class)
 	public void releasePoint(long companyId, long userId, long orderId, int point, boolean alreadyConfirmed) {
 		if (point <= 0) {

@@ -171,11 +171,15 @@ public class OfflinePaymentDoCheckService {
 				throw new ResourceException("审核数据不存在");
 			}
 			int rowCs = row.getCheckStatus() == null ? 0 : row.getCheckStatus();
-			if (rowCs != 0) {
-				throw new ResourceException("订单已审核，请勿重复操作");
-			}
 			if (row.getOrderId() == null || !row.getOrderId().equals(orderIdNum)) {
 				throw new ResourceException("审核数据不存在");
+			}
+			if (rowCs != 0) {
+				if (cs == 1 && rowCs == 1 && retryConfirmIfAssetsPending(companyId, orderIdNum, row.getNodeType())) {
+					OfflinePayment latest = offlinePaymentMapper.selectById(id);
+					return OFFLINE_PAYMENT_SNAKE_ROW.convertValue(latest, new TypeReference<>() {});
+				}
+				throw new ResourceException("订单已审核，请勿重复操作");
 			}
 			NormalOrders order = normalOrdersMapper.selectOne(
 					new LambdaQueryWrapper<NormalOrders>()
@@ -268,12 +272,13 @@ public class OfflinePaymentDoCheckService {
 			Map<String, Object> tradeRow =
 					OFFLINE_PAYMENT_SNAKE_ROW.convertValue(reloaded, new TypeReference<>() {});
 			ordersTradeFinishDispatchPublisher.publish(tradeRow);
-			confirmPaidOrderAssetsIfFullyPaid(companyId, orderIdNum, nodeType);
 		});
+		confirmPaidOrderAssetsIfFullyPaid(companyId, orderIdNum, nodeType, false);
 	}
 
 	/** 线下收款确认成功后确认资产；预售定金节点不确认。确认失败抛错，订单保持已支付。 */
-	private void confirmPaidOrderAssetsIfFullyPaid(long companyId, long orderId, String nodeType) {
+	private void confirmPaidOrderAssetsIfFullyPaid(
+			long companyId, long orderId, String nodeType, boolean pendingOnly) {
 		if ("deposit".equals(trimToEmpty(nodeType))) {
 			return;
 		}
@@ -288,9 +293,46 @@ public class OfflinePaymentDoCheckService {
 		}
 		long userId = order.getUserId() == null ? 0L : order.getUserId();
 		int point = order.getPointUse() == null ? 0 : Math.max(0, order.getPointUse());
+		if (pendingOnly
+				&& !(orderCouponResourcePort.hasUnconfirmedCoupon(companyId, userId, orderId)
+						|| (point > 0
+								&& orderPointResourcePort.hasUnconfirmedPoint(
+										companyId, userId, orderId, point))
+						|| orderQuotaResourcePort.hasUnconfirmedQuota(companyId, orderId))) {
+			return;
+		}
 		orderCouponResourcePort.confirmCoupon(companyId, userId, orderId);
 		orderPointResourcePort.confirmPoint(companyId, userId, orderId, point);
 		orderQuotaResourcePort.confirmQuota(companyId, orderId);
+	}
+
+	/** 审核已通过但资产仍待确认时允许重试确认。 */
+	private boolean retryConfirmIfAssetsPending(long companyId, long orderId, String nodeType) {
+		if ("deposit".equals(trimToEmpty(nodeType))) {
+			return false;
+		}
+		NormalOrders order =
+				normalOrdersMapper.selectOne(
+						new LambdaQueryWrapper<NormalOrders>()
+								.eq(NormalOrders::getCompanyId, companyId)
+								.eq(NormalOrders::getOrderId, orderId)
+								.last("LIMIT 1"));
+		if (order == null) {
+			return false;
+		}
+		long userId = order.getUserId() == null ? 0L : order.getUserId();
+		int point = order.getPointUse() == null ? 0 : Math.max(0, order.getPointUse());
+		boolean pending =
+				orderCouponResourcePort.hasUnconfirmedCoupon(companyId, userId, orderId)
+						|| (point > 0
+								&& orderPointResourcePort.hasUnconfirmedPoint(
+										companyId, userId, orderId, point))
+						|| orderQuotaResourcePort.hasUnconfirmedQuota(companyId, orderId);
+		if (!pending) {
+			return false;
+		}
+		confirmPaidOrderAssetsIfFullyPaid(companyId, orderId, nodeType, true);
+		return true;
 	}
 
 	private void executeRefuse(

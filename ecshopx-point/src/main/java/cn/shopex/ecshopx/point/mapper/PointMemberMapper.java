@@ -21,6 +21,7 @@ import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.annotations.Update;
 
 @Mapper
@@ -48,4 +49,13 @@ public interface PointMemberMapper extends BaseMapper<PointMember> {
 			@Param("outcome") int outcome,
 			@Param("orderIdStr") String orderIdStr,
 			@Param("now") int now);
+
+	@Select(
+			"SELECT COUNT(1) FROM point_member_log WHERE company_id = #{companyId} AND user_id = #{userId} "
+					+ "AND order_id = #{orderIdStr} AND journal_type = #{journalType}")
+	int countOrderPointDeductionLog(
+			@Param("userId") long userId,
+			@Param("companyId") long companyId,
+			@Param("journalType") int journalType,
+			@Param("orderIdStr") String orderIdStr);
 }

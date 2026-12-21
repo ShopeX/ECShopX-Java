@@ -120,6 +120,8 @@ public class OrdersTradeFinishReconcileService {
 			if (Boolean.TRUE.equals(order.getIsPresale()) && "PAYED".equals(trim(order.getPayStatus()))
 					&& paySuccessApplyService.isBoundPresaleTrade(companyId, orderId, tradeId)) {
 				// 已完成的定金/尾款各有一笔成功交易，不应互相触发重复支付退款。
+				// 确认失败后订单已是 PAYED，对账仍须重试确认资产。
+				paySuccessApplyService.markPayedIfNeeded(applyPayload);
 				return Optional.empty();
 			}
 			String branch = resolveReconcileBranch(order, tradeId, nowSec);
@@ -144,7 +146,7 @@ public class OrdersTradeFinishReconcileService {
 				continue;
 			}
 
-			handleNonPayableBranch(branch, order, tradeRow, companyId, orderId, tradeId);
+			handleNonPayableBranch(branch, order, tradeRow, applyPayload, companyId, orderId, tradeId);
 			return Optional.empty();
 		}
 
@@ -217,6 +219,7 @@ public class OrdersTradeFinishReconcileService {
 			String branch,
 			NormalOrders order,
 			Map<String, Object> tradeRow,
+			Map<String, Object> applyPayload,
 			long companyId,
 			long orderId,
 			String tradeId) {
@@ -252,6 +255,7 @@ public class OrdersTradeFinishReconcileService {
 			return;
 		}
 		if (BRANCH_SAME_TRADE_IGNORE.equals(branch)) {
+			paySuccessApplyService.markPayedIfNeeded(applyPayload);
 			log.info(
 					"trade_finish_reconcile_same_trade_ignore order_id={} company_id={} trade_id={} order_status={} result=ignored",
 					orderId,

@@ -120,6 +120,16 @@ public class OrderCouponResourcePortImpl implements OrderCouponResourcePort {
 	}
 
 	@Override
+	public boolean hasUnconfirmedCoupon(long companyId, long userId, long orderId) {
+		for (UserDiscount row : lockedCouponsForOrder(companyId, userId, orderId)) {
+			if (row != null && isUnusedStatus(row.getStatus()) && lockOrderIdOf(row) == orderId) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	@Override
 	@Transactional(rollbackFor = Exception.class)
 	public void releaseCoupon(long companyId, long userId, long orderId, boolean alreadyConfirmed) {
 		if (alreadyConfirmed) {

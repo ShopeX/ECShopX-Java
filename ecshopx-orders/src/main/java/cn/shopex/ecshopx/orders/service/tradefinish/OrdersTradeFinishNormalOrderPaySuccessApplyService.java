@@ -159,6 +159,10 @@ public class OrdersTradeFinishNormalOrderPaySuccessApplyService {
 								.set(NormalOrders::getOrderStatus, targetOrderStatus)
 								.set(NormalOrders::getPayStatus, "PAYED"));
 		if (updatedNormal <= 0) {
+			if (isFullyPaidOrder(existing)) {
+				scheduleConfirmPaidOrderAssetsAfterCommit(
+						companyId, orderId, existing, tradeFinishPayload, true);
+			}
 			return Optional.empty();
 		}
 
@@ -185,8 +189,9 @@ public class OrdersTradeFinishNormalOrderPaySuccessApplyService {
 		existing.setOrderStatus(targetOrderStatus);
 		existing.setPayStatus("PAYED");
 		maybeAutoCompleteShopadminOrShopscreenZiti(companyId, orderId, existing);
-		confirmPaidOrderAssetsIfNeeded(companyId, orderId, existing, tradeFinishPayload);
 		scheduleSaasErpTradeUpdateAfterCommit(companyId, orderId, existing);
+		scheduleConfirmPaidOrderAssetsAfterCommit(
+				companyId, orderId, existing, tradeFinishPayload, false);
 
 		return Optional.of(buildPaySuccessPayload(tradeFinishPayload, companyId, orderId));
 	}
@@ -203,6 +208,11 @@ public class OrdersTradeFinishNormalOrderPaySuccessApplyService {
 			String tradeSource) {
 		String payStatus = trim(order.getPayStatus());
 		if ("CANCEL".equals(trim(order.getOrderStatus())) || "CLOSED".equals(payStatus)) {
+			return Optional.empty();
+		}
+		if ("PAYED".equals(payStatus) || "DONE".equals(trim(order.getOrderStatus()))) {
+			scheduleConfirmPaidOrderAssetsAfterCommit(
+					companyId, orderId, order, tradeFinishPayload, true);
 			return Optional.empty();
 		}
 		String nodeType = trim(tradeFinishPayload.get("presale_node_type"));
@@ -334,6 +344,8 @@ public class OrdersTradeFinishNormalOrderPaySuccessApplyService {
 		after.setOrderStatus(targetOrderStatus);
 		after.setPayStatus("PAYED");
 		maybeAutoCompleteShopadminOrShopscreenZiti(companyId, orderId, after);
+		scheduleConfirmPaidOrderAssetsAfterCommit(
+				companyId, orderId, after, tradeFinishPayload, true);
 
 		return Optional.of(buildPaySuccessPayload(tradeFinishPayload, companyId, orderId));
 	}
@@ -515,12 +527,42 @@ public class OrdersTradeFinishNormalOrderPaySuccessApplyService {
 	}
 
 	/**
+	 * 已支付提交后再确认资产，确认失败不回滚 PAYED。无真实事务时立即确认，便于单测断言。
+	 */
+	private void scheduleConfirmPaidOrderAssetsAfterCommit(
+			long companyId,
+			long orderId,
+			NormalOrders order,
+			Map<String, Object> tradeFinishPayload,
+			boolean pendingOnly) {
+		Runnable confirm =
+				() -> confirmPaidOrderAssetsIfNeeded(
+						companyId, orderId, order, tradeFinishPayload, pendingOnly);
+		if (TransactionSynchronizationManager.isSynchronizationActive()
+				&& TransactionSynchronizationManager.isActualTransactionActive()) {
+			TransactionSynchronizationManager.registerSynchronization(
+					new TransactionSynchronization() {
+						@Override
+						public void afterCommit() {
+							confirm.run();
+						}
+					});
+			return;
+		}
+		confirm.run();
+	}
+
+	/**
 	 * 全额支付成功后确认券/积分/限购。零元创单与店务落库已在 Task 6 确认；线下收款由
-	 * {@code OfflinePaymentDoCheckService} 确认。重复通知因订单已非 NOTPAY/PART_PAYMENT 不会再次进入本方法成功分支。
-	 * 确认失败向上抛出，由调用方重试。
+	 * {@code OfflinePaymentDoCheckService} 确认。已支付重试仅在资源仍待确认时再次确认。
+	 * 确认失败向上抛出，订单保持已支付。
 	 */
 	private void confirmPaidOrderAssetsIfNeeded(
-			long companyId, long orderId, NormalOrders order, Map<String, Object> tradeFinishPayload) {
+			long companyId,
+			long orderId,
+			NormalOrders order,
+			Map<String, Object> tradeFinishPayload,
+			boolean pendingOnly) {
 		if (order == null) {
 			return;
 		}
@@ -535,9 +577,30 @@ public class OrdersTradeFinishNormalOrderPaySuccessApplyService {
 		}
 		long userId = order.getUserId() == null ? 0L : order.getUserId();
 		int point = order.getPointUse() == null ? 0 : Math.max(0, order.getPointUse());
+		if (pendingOnly && !hasUnconfirmedPaidOrderAssets(companyId, userId, orderId, point)) {
+			return;
+		}
 		orderCouponResourcePort.confirmCoupon(companyId, userId, orderId);
 		orderPointResourcePort.confirmPoint(companyId, userId, orderId, point);
 		orderQuotaResourcePort.confirmQuota(companyId, orderId);
+	}
+
+	private boolean hasUnconfirmedPaidOrderAssets(long companyId, long userId, long orderId, int point) {
+		return orderCouponResourcePort.hasUnconfirmedCoupon(companyId, userId, orderId)
+				|| (point > 0 && orderPointResourcePort.hasUnconfirmedPoint(companyId, userId, orderId, point))
+				|| orderQuotaResourcePort.hasUnconfirmedQuota(companyId, orderId);
+	}
+
+	private static boolean isFullyPaidOrder(NormalOrders order) {
+		if (order == null) {
+			return false;
+		}
+		String orderStatus = trim(order.getOrderStatus());
+		String payStatus = trim(order.getPayStatus());
+		return "PAYED".equals(payStatus)
+				|| "PAYED".equals(orderStatus)
+				|| "DONE".equals(orderStatus)
+				|| "WAIT_GROUPS_SUCCESS".equals(orderStatus);
 	}
 
 	private static boolean isZeroFee(String totalFee) {

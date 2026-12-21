@@ -102,6 +102,11 @@ public class OrderQuotaResourcePortImpl implements OrderQuotaResourcePort {
 	}
 
 	@Override
+	public boolean hasUnconfirmedQuota(long companyId, long orderId) {
+		return limitPersonBuyService.hasReservedForOrder(companyId, orderId);
+	}
+
+	@Override
 	@Transactional(rollbackFor = Exception.class)
 	public void releaseQuota(long companyId, long userId, long orderId, List<OrderResourceLine> lines) {
 		if (orderId <= 0L || CollectionUtils.isEmpty(lines)) {

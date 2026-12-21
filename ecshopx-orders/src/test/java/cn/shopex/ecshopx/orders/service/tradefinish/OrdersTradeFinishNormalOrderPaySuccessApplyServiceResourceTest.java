@@ -1,12 +1,16 @@
 package cn.shopex.ecshopx.orders.service.tradefinish;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import cn.shopex.ecshopx.common.dispatch.ThirdPartyTradeUpdateDispatchPublisher;
+import cn.shopex.ecshopx.common.exception.ResourceException;
 import cn.shopex.ecshopx.common.resource.OrderCouponResourcePort;
 import cn.shopex.ecshopx.common.resource.OrderPointResourcePort;
 import cn.shopex.ecshopx.common.resource.OrderQuotaResourcePort;
@@ -113,6 +117,38 @@ class OrdersTradeFinishNormalOrderPaySuccessApplyServiceResourceTest {
 		service.markPayedIfNeeded(successPayload(100L, "PAYED"));
 		service.markPayedIfNeeded(successPayload(100L, "PAYED"));
 		verify(couponPort, times(1)).confirmCoupon(1L, 9L, 100L);
+	}
+
+	@Test
+	void confirmFailureKeepsOrderPaidAndRetryConfirmsOnce() {
+		NormalOrders order = unpaidOrder();
+		when(normalOrdersMapper.selectOne(any())).thenReturn(order);
+		when(normalOrdersMapper.update(any(), any()))
+				.thenAnswer(
+						invocation -> {
+							if ("PAYED".equals(order.getPayStatus()) || "PAYED".equals(order.getOrderStatus())) {
+								return 0;
+							}
+							order.setOrderStatus("PAYED");
+							order.setPayStatus("PAYED");
+							return 1;
+						});
+		when(couponPort.hasUnconfirmedCoupon(1L, 9L, 100L)).thenReturn(true);
+		when(pointPort.hasUnconfirmedPoint(1L, 9L, 100L, 20)).thenReturn(true);
+		when(quotaPort.hasUnconfirmedQuota(1L, 100L)).thenReturn(true);
+		doThrow(new ResourceException("confirm failed"))
+				.doNothing()
+				.when(couponPort)
+				.confirmCoupon(1L, 9L, 100L);
+
+		assertThrows(ResourceException.class, () -> service.markPayedIfNeeded(successPayload(100L, "PAYED")));
+		assertEquals("PAYED", order.getPayStatus());
+		assertEquals("PAYED", order.getOrderStatus());
+
+		service.markPayedIfNeeded(successPayload(100L, "PAYED"));
+		verify(couponPort, times(2)).confirmCoupon(1L, 9L, 100L);
+		verify(pointPort, times(1)).confirmPoint(1L, 9L, 100L, 20);
+		verify(quotaPort, times(1)).confirmQuota(1L, 100L);
 	}
 
 	private void stubNormalUnpaidOrder() {

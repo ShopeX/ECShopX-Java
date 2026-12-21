@@ -26,4 +26,7 @@ public interface OrderPointResourcePort {
 	void confirmPoint(long companyId, long userId, long orderId, int point);
 
 	void releasePoint(long companyId, long userId, long orderId, int point, boolean alreadyConfirmed);
+
+	/** 该订单积分尚未确认扣减（无对应扣减流水）。 */
+	boolean hasUnconfirmedPoint(long companyId, long userId, long orderId, int point);
 }

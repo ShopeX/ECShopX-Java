@@ -28,4 +28,7 @@ public interface OrderQuotaResourcePort {
 	void confirmQuota(long companyId, long orderId);
 
 	void releaseQuota(long companyId, long userId, long orderId, List<OrderResourceLine> lines);
+
+	/** 该订单仍有 RESERVED 限购占坑。 */
+	boolean hasUnconfirmedQuota(long companyId, long orderId);
 }

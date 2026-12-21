@@ -18,6 +18,8 @@ import java.time.Instant;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.util.StringUtils;
 
 /**
@@ -75,6 +77,7 @@ public class OrderPresalePaymentStateService {
 	public void completeDeposit(long companyId, long orderId, String tradeId) {
 		OrderPresalePaymentNode node = requireNode(companyId, orderId, "deposit");
 		if (!markNodePayed(node, tradeId)) {
+			retryConfirmIfOrderFullyPaid(companyId, orderId);
 			return;
 		}
 		// 预售限购 consume 延后至尾款/全款付清（定金阶段不占额度终态）
@@ -117,11 +120,12 @@ public class OrderPresalePaymentStateService {
 	public void completeFull(long companyId, long orderId, String tradeId) {
 		OrderPresalePaymentNode node = requireNode(companyId, orderId, "full");
 		if (!markNodePayed(node, tradeId)) {
+			retryConfirmIfOrderFullyPaid(companyId, orderId);
 			return;
 		}
 		updateOrderPayStatus(orderId, "PAYED");
-		confirmPaidOrderAssets(companyId, orderId);
 		consumeLimitReservationIfPresent(companyId, orderId);
+		scheduleConfirmPaidOrderAssetsAfterCommit(companyId, orderId, false);
 	}
 
 	/** 尾款节点支付完成：PAYED + 订单 PAYED（尾款窗口校验由创建支付单处负责）。 */
@@ -138,11 +142,12 @@ public class OrderPresalePaymentStateService {
 			throw new ResourceException("尾款支付不能复用定金支付单号");
 		}
 		if (!markNodePayed(node, tradeId)) {
+			retryConfirmIfOrderFullyPaid(companyId, orderId);
 			return;
 		}
 		updateOrderPayStatus(orderId, "PAYED");
-		confirmPaidOrderAssets(companyId, orderId);
 		consumeLimitReservationIfPresent(companyId, orderId);
+		scheduleConfirmPaidOrderAssetsAfterCommit(companyId, orderId, false);
 	}
 
 	/**
@@ -217,6 +222,7 @@ public class OrderPresalePaymentStateService {
 		}
 		String payStatus = order.getPayStatus() == null ? "" : order.getPayStatus().trim();
 		if ("PAYED".equals(payStatus)) {
+			retryConfirmIfOrderFullyPaid(companyId, orderId);
 			return true;
 		}
 		OrderPresalePaymentNode tail =
@@ -230,6 +236,7 @@ public class OrderPresalePaymentStateService {
 			return false;
 		}
 		updateOrderPayStatus(orderId, "PAYED");
+		scheduleConfirmPaidOrderAssetsAfterCommit(companyId, orderId, true);
 		return true;
 	}
 
@@ -339,6 +346,7 @@ public class OrderPresalePaymentStateService {
 			return;
 		}
 		if ("PAYED".equals(tail.getPayStatus())) {
+			retryConfirmIfOrderFullyPaid(companyId, orderId);
 			return;
 		}
 		if (cashPayable(tail) > 0) {
@@ -360,7 +368,7 @@ public class OrderPresalePaymentStateService {
 		ou.set(NormalOrders::getTailPayDeadline, null);
 		ou.set(NormalOrders::getUpdateTime, now);
 		orderMapper.update(null, ou);
-		confirmPaidOrderAssets(companyId, orderId);
+		scheduleConfirmPaidOrderAssetsAfterCommit(companyId, orderId, false);
 	}
 
 	/**
@@ -415,8 +423,42 @@ public class OrderPresalePaymentStateService {
 		}
 	}
 
-	/** 预售仅在全款或尾款完成后确认券/积分/限购；确认失败抛错，允许重试。 */
-	private void confirmPaidOrderAssets(long companyId, long orderId) {
+	private void retryConfirmIfOrderFullyPaid(long companyId, long orderId) {
+		NormalOrders order =
+				orderMapper.selectOne(
+						new LambdaQueryWrapper<NormalOrders>()
+								.eq(NormalOrders::getCompanyId, companyId)
+								.eq(NormalOrders::getOrderId, orderId)
+								.last("LIMIT 1"));
+		if (order == null) {
+			return;
+		}
+		String payStatus = order.getPayStatus() == null ? "" : order.getPayStatus().trim();
+		if (!"PAYED".equals(payStatus)) {
+			return;
+		}
+		scheduleConfirmPaidOrderAssetsAfterCommit(companyId, orderId, true);
+	}
+
+	private void scheduleConfirmPaidOrderAssetsAfterCommit(
+			long companyId, long orderId, boolean pendingOnly) {
+		Runnable confirm = () -> confirmPaidOrderAssets(companyId, orderId, pendingOnly);
+		if (TransactionSynchronizationManager.isSynchronizationActive()
+				&& TransactionSynchronizationManager.isActualTransactionActive()) {
+			TransactionSynchronizationManager.registerSynchronization(
+					new TransactionSynchronization() {
+						@Override
+						public void afterCommit() {
+							confirm.run();
+						}
+					});
+			return;
+		}
+		confirm.run();
+	}
+
+	/** 预售仅在全款或尾款完成后确认券/积分/限购；确认失败抛错，订单保持已支付，允许重试。 */
+	private void confirmPaidOrderAssets(long companyId, long orderId, boolean pendingOnly) {
 		NormalOrders order =
 				orderMapper.selectOne(
 						new LambdaQueryWrapper<NormalOrders>()
@@ -428,6 +470,14 @@ public class OrderPresalePaymentStateService {
 		}
 		long userId = order.getUserId() == null ? 0L : order.getUserId();
 		int point = order.getPointUse() == null ? 0 : Math.max(0, order.getPointUse());
+		if (pendingOnly
+				&& !(orderCouponResourcePort.hasUnconfirmedCoupon(companyId, userId, orderId)
+						|| (point > 0
+								&& orderPointResourcePort.hasUnconfirmedPoint(
+										companyId, userId, orderId, point))
+						|| orderQuotaResourcePort.hasUnconfirmedQuota(companyId, orderId))) {
+			return;
+		}
 		orderCouponResourcePort.confirmCoupon(companyId, userId, orderId);
 		orderPointResourcePort.confirmPoint(companyId, userId, orderId, point);
 		orderQuotaResourcePort.confirmQuota(companyId, orderId);
