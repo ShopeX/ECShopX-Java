@@ -140,7 +140,6 @@ public class GroupsOrderService {
 				new LambdaQueryWrapper<NormalOrders>()
 						.eq(NormalOrders::getOrderStatus, "CANCEL")
 						.eq(NormalOrders::getOrderClass, "groups");
-		OrderCancelResourceReleaseService.boundCanceledLeftoverQuery(query);
 		long totalCount = normalOrdersMapper.selectCount(query);
 		if (totalCount <= 0L) {
 			return;

@@ -594,8 +594,36 @@ class NormalOrderCancelResourceReleaseTest {
 		String leftoverSql =
 				String.valueOf(cap.getAllValues().get(1).getSqlSegment())
 						+ String.valueOf(cap.getAllValues().get(1).getParamNameValuePairs());
-		org.junit.jupiter.api.Assertions.assertTrue(
-				leftoverSql.contains("update_time") || leftoverSql.contains("cancel_item_num"));
+		org.junit.jupiter.api.Assertions.assertTrue(leftoverSql.contains("CANCEL") || leftoverSql.contains("order_status"));
+		org.junit.jupiter.api.Assertions.assertFalse(leftoverSql.contains("update_time"));
+	}
+
+	@Test
+	void oldCanceledOrderWithWrittenCancelQtyStillRetriesUnreleasedLeftover() {
+		NormalOrders order = unpaidOrder();
+		order.setOrderStatus("CANCEL");
+		order.setUpdateTime((int) (System.currentTimeMillis() / 1000L) - 8 * 24 * 3600);
+		NormalOrdersItems item = unpaidItem(2, 0, 2);
+		when(normalOrdersMapper.selectCount(any())).thenReturn(0L, 1L);
+		when(normalOrdersMapper.selectList(any())).thenReturn(List.of(order));
+		when(normalOrdersItemsMapper.selectList(any())).thenReturn(List.of(item));
+		when(orderPromotionsMapper.selectList(any())).thenReturn(List.of());
+		when(stockPort.leftoverReleaseQty(eq(1L), any(), anyInt())).thenReturn(0);
+		when(couponPort.hasUnreleasedCoupon(1L, 9L, 100L, false)).thenReturn(true);
+
+		cronService.scheduleCancelOrders();
+
+		@SuppressWarnings("unchecked")
+		ArgumentCaptor<LambdaQueryWrapper<NormalOrders>> cap =
+				ArgumentCaptor.forClass(LambdaQueryWrapper.class);
+		verify(normalOrdersMapper, times(2)).selectCount(cap.capture());
+		String leftoverSql =
+				String.valueOf(cap.getAllValues().get(1).getSqlSegment())
+						+ String.valueOf(cap.getAllValues().get(1).getParamNameValuePairs());
+		org.junit.jupiter.api.Assertions.assertFalse(
+				leftoverSql.contains("update_time"),
+				"old CANCEL leftovers with written cancel qty must not age out");
+		verify(couponPort).releaseCoupon(1L, 9L, 100L, false);
 	}
 
 	@Test

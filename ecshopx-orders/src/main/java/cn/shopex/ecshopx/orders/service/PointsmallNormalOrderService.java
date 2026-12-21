@@ -117,7 +117,6 @@ public class PointsmallNormalOrderService {
 				new LambdaQueryWrapper<NormalOrders>()
 						.eq(NormalOrders::getOrderStatus, "CANCEL")
 						.eq(NormalOrders::getOrderClass, "pointsmall");
-		OrderCancelResourceReleaseService.boundCanceledLeftoverQuery(query);
 		long totalCount = normalOrdersMapper.selectCount(query);
 		if (totalCount <= 0L) {
 			return;

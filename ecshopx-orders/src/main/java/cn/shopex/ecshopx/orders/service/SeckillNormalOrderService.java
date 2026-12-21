@@ -123,7 +123,6 @@ public class SeckillNormalOrderService {
 						.eq(NormalOrders::getOrderStatus, "CANCEL")
 						.eq(NormalOrders::getOrderClass, "seckill")
 						.eq(NormalOrders::getOrderType, "normal");
-		OrderCancelResourceReleaseService.boundCanceledLeftoverQuery(query);
 		long totalCount = normalOrdersMapper.selectCount(query);
 		if (totalCount <= 0L) {
 			return;

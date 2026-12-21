@@ -48,13 +48,6 @@ import org.springframework.stereotype.Service;
 public class OrderCancelResourceReleaseService {
 
 	private static final Logger log = LoggerFactory.getLogger(OrderCancelResourceReleaseService.class);
-	static final int LEFTOVER_RETRY_WINDOW_SECONDS = 7 * 24 * 3600;
-	private static final String LEFTOVER_REMAINING_OR_UNWRITTEN_SQL =
-			"(EXISTS (SELECT 1 FROM orders_normal_orders_items i WHERE i.company_id = orders_normal_orders.company_id"
-					+ " AND i.order_id = orders_normal_orders.order_id"
-					+ " AND IFNULL(i.num,0) - IFNULL(i.delivery_item_num,0) - IFNULL(i.cancel_item_num,0) > 0)"
-					+ " OR NOT EXISTS (SELECT 1 FROM orders_normal_orders_items i WHERE i.company_id = orders_normal_orders.company_id"
-					+ " AND i.order_id = orders_normal_orders.order_id AND IFNULL(i.cancel_item_num,0) > 0))";
 
 	private final NormalOrdersMapper normalOrdersMapper;
 	private final NormalOrdersItemsMapper normalOrdersItemsMapper;
@@ -108,18 +101,6 @@ public class OrderCancelResourceReleaseService {
 
 	public void endLeftoverCronRun() {
 		leftoverRetry.endCronRun();
-	}
-
-	public static void boundCanceledLeftoverQuery(LambdaQueryWrapper<NormalOrders> query) {
-		if (query == null) {
-			return;
-		}
-		int since = (int) (System.currentTimeMillis() / 1000L) - LEFTOVER_RETRY_WINDOW_SECONDS;
-		query.and(
-				w ->
-						w.ge(NormalOrders::getUpdateTime, since)
-								.or()
-								.apply(LEFTOVER_REMAINING_OR_UNWRITTEN_SQL));
 	}
 
 	/** 整单取消剩余未履约数量；取消数量不再增加时直接返回。 */

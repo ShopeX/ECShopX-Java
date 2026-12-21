@@ -414,22 +414,16 @@ public class NormalOrderCronService {
 	}
 
 	private static LambdaQueryWrapper<NormalOrders> canceledNormalRetryQuery() {
-		LambdaQueryWrapper<NormalOrders> query =
-				new LambdaQueryWrapper<NormalOrders>()
-						.eq(NormalOrders::getOrderStatus, "CANCEL")
-						.in(NormalOrders::getOrderClass, List.of("normal", "shopguide", "employee_purchase", "shopadmin"))
-						.notIn(NormalOrders::getPayType, List.of("offline_pay", "point"));
-		OrderCancelResourceReleaseService.boundCanceledLeftoverQuery(query);
-		return query;
+		return new LambdaQueryWrapper<NormalOrders>()
+				.eq(NormalOrders::getOrderStatus, "CANCEL")
+				.in(NormalOrders::getOrderClass, List.of("normal", "shopguide", "employee_purchase", "shopadmin"))
+				.notIn(NormalOrders::getPayType, List.of("offline_pay", "point"));
 	}
 
 	private static LambdaQueryWrapper<NormalOrders> canceledOfflinePayRetryQuery() {
-		LambdaQueryWrapper<NormalOrders> query =
-				new LambdaQueryWrapper<NormalOrders>()
-						.eq(NormalOrders::getOrderStatus, "CANCEL")
-						.eq(NormalOrders::getPayType, "offline_pay");
-		OrderCancelResourceReleaseService.boundCanceledLeftoverQuery(query);
-		return query;
+		return new LambdaQueryWrapper<NormalOrders>()
+				.eq(NormalOrders::getOrderStatus, "CANCEL")
+				.eq(NormalOrders::getPayType, "offline_pay");
 	}
 
 	private void retryCanceledLeftoverReleases(LambdaQueryWrapper<NormalOrders> countQuery) {
