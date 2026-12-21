@@ -15,6 +15,7 @@ import cn.shopex.ecshopx.employeepurchase.domain.OrdersRelActivity;
 import cn.shopex.ecshopx.employeepurchase.mapper.OrdersRelActivityMapper;
 import cn.shopex.ecshopx.employeepurchase.service.EmployeePurchaseOrderRestoreItemStoreService;
 import cn.shopex.ecshopx.employeepurchase.service.EmployeePurchasePrepaidRestoreService;
+import cn.shopex.ecshopx.employeepurchase.service.passphrase.EmployeePurchasePassphraseOrderService;
 import java.lang.reflect.Method;
 import java.util.List;
 import java.util.Map;
@@ -34,6 +35,7 @@ class EmployeePurchaseOrderCancelRestorePortImplTest {
 	@Mock private OrdersRelActivityMapper ordersRelActivityMapper;
 	@Mock private EmployeePurchaseOrderRestoreItemStoreService employeePurchaseOrderRestoreItemStoreService;
 	@Mock private EmployeePurchasePrepaidRestoreService employeePurchasePrepaidRestoreService;
+	@Mock private EmployeePurchasePassphraseOrderService employeePurchasePassphraseOrderService;
 
 	@InjectMocks private EmployeePurchaseOrderCancelRestorePortImpl port;
 
@@ -138,5 +140,28 @@ class EmployeePurchaseOrderCancelRestorePortImplTest {
 		verify(employeePurchasePrepaidRestoreService, times(2)).restoreRemainingOrPartial(rel, 0);
 		verify(employeePurchaseOrderRestoreItemStoreService, times(2))
 				.restoreItemStoreAndAggregate(eq(1L), eq(rel), anyInt(), any());
+	}
+
+	@Test
+	void redisPendingAfterDbRestoreRetriesQuotaReleaseWithoutRepeatingDbRestore() {
+		OrdersRelActivity rel = new OrdersRelActivity();
+		rel.setOrderId(100L);
+		rel.setCompanyId(1L);
+		rel.setEnterpriseId(2L);
+		rel.setActivityId(3L);
+		rel.setUserId(9L);
+		rel.setPurchaseMode("prepaid_point");
+		rel.setCancelRestoreDone(true);
+		rel.setParticipateQuotaOrderConsumed(true);
+		when(ordersRelActivityMapper.selectById(100L)).thenReturn(rel);
+
+		org.junit.jupiter.api.Assertions.assertFalse(port.isCancelRestoreDone(1L, 100L));
+
+		port.restoreOnOrderCancel(100L, 1L);
+
+		verify(employeePurchasePrepaidRestoreService, never()).restoreRemainingOrPartial(rel, 0);
+		verify(employeePurchaseOrderRestoreItemStoreService, never())
+				.restoreItemStoreAndAggregate(eq(1L), eq(rel), anyInt(), any());
+		verify(employeePurchasePassphraseOrderService).releaseQuotaOnCancel(rel);
 	}
 }

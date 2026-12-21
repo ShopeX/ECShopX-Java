@@ -376,7 +376,8 @@ final class OrderCancelLeftoverRetry {
 						.eq(NormalOrders::getCancelResourcePending, 1)
 						.apply(
 								"EXISTS (SELECT 1 FROM orders_normal_orders_items i"
-										+ " WHERE i.order_id = order_id AND i.company_id = company_id"
+										+ " WHERE i.order_id = orders_normal_orders.order_id"
+										+ " AND i.company_id = orders_normal_orders.company_id"
 										+ " AND IFNULL(i.cancel_item_num,0) > 0)");
 		if (companyId != null) {
 			query.eq(NormalOrders::getCompanyId, companyId);

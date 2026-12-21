@@ -1178,6 +1178,13 @@ class NormalOrderCancelResourceReleaseTest {
 			if (sql.contains("PAYED") && sql.contains("cancel_resource_pending")) {
 				sawPayedPendingBound = true;
 				org.junit.jupiter.api.Assertions.assertFalse(sql.contains("update_time"));
+				org.junit.jupiter.api.Assertions.assertTrue(
+						sql.contains("orders_normal_orders.order_id")
+								&& sql.contains("orders_normal_orders.company_id"),
+						"PAYED leftover EXISTS must correlate to the outer order row");
+				org.junit.jupiter.api.Assertions.assertFalse(
+						sql.contains("i.order_id = order_id") || sql.contains("i.company_id = company_id"),
+						"unqualified order_id/company_id would match any canceled item");
 			}
 		}
 		org.junit.jupiter.api.Assertions.assertTrue(

@@ -154,6 +154,29 @@ public class EmployeePurchasePassphraseOrderService {
 		if (rel.getCompanyId() == null || rel.getActivityId() == null || rel.getEnterpriseId() == null) {
 			return;
 		}
+		if (!TransactionSynchronizationManager.isSynchronizationActive()) {
+			releaseQuotaNow(rel);
+			return;
+		}
+		Long orderId = rel.getOrderId();
+		TransactionSynchronizationManager.registerSynchronization(
+				new TransactionSynchronization() {
+					@Override
+					public void afterCommit() {
+						OrdersRelActivity latest =
+								orderId == null ? rel : ordersRelActivityMapper.selectById(orderId);
+						releaseQuotaNow(latest == null ? rel : latest);
+					}
+				});
+	}
+
+	private void releaseQuotaNow(OrdersRelActivity rel) {
+		if (rel == null || !Boolean.TRUE.equals(rel.getParticipateQuotaOrderConsumed())) {
+			return;
+		}
+		if (rel.getCompanyId() == null || rel.getActivityId() == null || rel.getEnterpriseId() == null) {
+			return;
+		}
 		passphraseParticipateQuotaRedisService.releaseOneSlot(
 				rel.getCompanyId(), rel.getActivityId(), rel.getEnterpriseId());
 		rel.setParticipateQuotaOrderConsumed(false);

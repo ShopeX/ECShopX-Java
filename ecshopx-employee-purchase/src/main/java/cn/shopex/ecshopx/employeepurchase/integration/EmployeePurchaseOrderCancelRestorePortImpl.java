@@ -23,6 +23,7 @@ import cn.shopex.ecshopx.employeepurchase.domain.OrdersRelActivity;
 import cn.shopex.ecshopx.employeepurchase.mapper.OrdersRelActivityMapper;
 import cn.shopex.ecshopx.employeepurchase.service.EmployeePurchaseOrderRestoreItemStoreService;
 import cn.shopex.ecshopx.employeepurchase.service.EmployeePurchasePrepaidRestoreService;
+import cn.shopex.ecshopx.employeepurchase.service.passphrase.EmployeePurchasePassphraseOrderService;
 import cn.shopex.ecshopx.employeepurchase.support.PurchaseModeSupport;
 import java.util.HashSet;
 import java.util.List;
@@ -49,18 +50,21 @@ public class EmployeePurchaseOrderCancelRestorePortImpl implements EmployeePurch
 	private final OrdersRelActivityMapper ordersRelActivityMapper;
 	private final EmployeePurchaseOrderRestoreItemStoreService employeePurchaseOrderRestoreItemStoreService;
 	private final EmployeePurchasePrepaidRestoreService employeePurchasePrepaidRestoreService;
+	private final EmployeePurchasePassphraseOrderService employeePurchasePassphraseOrderService;
 
 	public EmployeePurchaseOrderCancelRestorePortImpl(
 			OrderNormalOrderHeaderReadPort orderNormalOrderHeaderReadPort,
 			OrderNormalOrderItemsReadPort orderNormalOrderItemsReadPort,
 			OrdersRelActivityMapper ordersRelActivityMapper,
 			EmployeePurchaseOrderRestoreItemStoreService employeePurchaseOrderRestoreItemStoreService,
-			EmployeePurchasePrepaidRestoreService employeePurchasePrepaidRestoreService) {
+			EmployeePurchasePrepaidRestoreService employeePurchasePrepaidRestoreService,
+			EmployeePurchasePassphraseOrderService employeePurchasePassphraseOrderService) {
 		this.orderNormalOrderHeaderReadPort = orderNormalOrderHeaderReadPort;
 		this.orderNormalOrderItemsReadPort = orderNormalOrderItemsReadPort;
 		this.ordersRelActivityMapper = ordersRelActivityMapper;
 		this.employeePurchaseOrderRestoreItemStoreService = employeePurchaseOrderRestoreItemStoreService;
 		this.employeePurchasePrepaidRestoreService = employeePurchasePrepaidRestoreService;
+		this.employeePurchasePassphraseOrderService = employeePurchasePassphraseOrderService;
 	}
 
 	@Override
@@ -84,7 +88,10 @@ public class EmployeePurchaseOrderCancelRestorePortImpl implements EmployeePurch
 		if (rel == null || !companyIdMatches(rel, companyId)) {
 			return true;
 		}
-		return Boolean.TRUE.equals(rel.getCancelRestoreDone());
+		if (!Boolean.TRUE.equals(rel.getCancelRestoreDone())) {
+			return false;
+		}
+		return !Boolean.TRUE.equals(rel.getParticipateQuotaOrderConsumed());
 	}
 
 	@Override
@@ -111,6 +118,7 @@ public class EmployeePurchaseOrderCancelRestorePortImpl implements EmployeePurch
 			return;
 		}
 		if (Boolean.TRUE.equals(rel.getCancelRestoreDone())) {
+			employeePurchasePassphraseOrderService.releaseQuotaOnCancel(rel);
 			markRestoredInCurrentTx(orderId);
 			return;
 		}
