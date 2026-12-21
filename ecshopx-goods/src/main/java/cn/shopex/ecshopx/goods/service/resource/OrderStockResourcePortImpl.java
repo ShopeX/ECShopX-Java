@@ -324,7 +324,10 @@ public class OrderStockResourcePortImpl implements OrderStockResourcePort {
 					.eq(PointsmallItems::getCompanyId, companyId)
 					.eq(PointsmallItems::getItemId, line.getItemId())
 					.last("LIMIT 1"));
-			return row == null ? 0 : intVal(row.getStoreFrozen());
+			if (row == null) {
+				throw new ResourceException("积分商品库存池不存在");
+			}
+			return intVal(row.getStoreFrozen());
 		}
 		if ("seckill".equals(orderClass)) {
 			SeckillRelGoods row = seckillRelGoodsMapper.selectOne(new LambdaQueryWrapper<SeckillRelGoods>()
@@ -332,7 +335,10 @@ public class OrderStockResourcePortImpl implements OrderStockResourcePort {
 					.eq(SeckillRelGoods::getSeckillId, line.getSupplierId())
 					.eq(SeckillRelGoods::getItemId, line.getItemId())
 					.last("LIMIT 1"));
-			return row == null ? 0 : intVal(row.getActivityStoreFrozen());
+			if (row == null) {
+				throw new ResourceException("秒杀库存池不存在");
+			}
+			return intVal(row.getActivityStoreFrozen());
 		}
 		if ("groups".equals(orderClass)) {
 			PromotionGroupsRelGoods row = promotionGroupsRelGoodsMapper.selectOne(
@@ -341,7 +347,10 @@ public class OrderStockResourcePortImpl implements OrderStockResourcePort {
 							.eq(PromotionGroupsRelGoods::getGroupsActivityId, line.getSupplierId())
 							.eq(PromotionGroupsRelGoods::getItemId, line.getItemId())
 							.last("LIMIT 1"));
-			return row == null ? 0 : intVal(row.getActivityStoreFrozen());
+			if (row == null) {
+				throw new ResourceException("拼团库存池不存在");
+			}
+			return intVal(row.getActivityStoreFrozen());
 		}
 		if ("employee_purchase".equals(orderClass) || "normal_employee_purchase".equals(orderClass)) {
 			long activityId = line.getSupplierId();
@@ -349,7 +358,7 @@ public class OrderStockResourcePortImpl implements OrderStockResourcePort {
 				return intVal(loadItems(companyId, line.getItemId()).getStoreFrozen());
 			}
 			if (jdbcTemplate == null) {
-				return 0;
+				throw new ResourceException("内购库存池读取失败");
 			}
 			try {
 				Integer frozen = jdbcTemplate.queryForObject(
@@ -359,9 +368,12 @@ public class OrderStockResourcePortImpl implements OrderStockResourcePort {
 						companyId,
 						activityId,
 						line.getItemId());
+				if (frozen == null) {
+					throw new ResourceException("内购库存池不存在");
+				}
 				return intVal(frozen);
 			} catch (EmptyResultDataAccessException ex) {
-				return 0;
+				throw new ResourceException("内购库存池不存在");
 			}
 		}
 		String pool = line.getPoolType() == null ? "" : line.getPoolType().toUpperCase(Locale.ROOT);
@@ -389,7 +401,10 @@ public class OrderStockResourcePortImpl implements OrderStockResourcePort {
 					.eq(PointsmallItems::getCompanyId, companyId)
 					.eq(PointsmallItems::getItemId, line.getItemId())
 					.last("LIMIT 1"));
-			return row == null ? 0 : intVal(row.getStoreFrozen());
+			if (row == null) {
+				throw new ResourceException("积分商品库存池不存在");
+			}
+			return intVal(row.getStoreFrozen());
 		}
 		return intVal(loadItems(companyId, line.getItemId()).getStoreFrozen());
 	}

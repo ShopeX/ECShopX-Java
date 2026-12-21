@@ -74,6 +74,7 @@ import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.test.context.junit.jupiter.SpringJUnitConfig;
+import org.springframework.transaction.SavepointManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.EnableTransactionManagement;
 import org.springframework.transaction.annotation.Transactional;
@@ -126,6 +127,7 @@ class AdminCancelReleaseFailureKeepsCancelTransactionTest {
 		txManager.reset();
 		stockPort.failRelease.set(true);
 		stockPort.releaseCalls.set(0);
+		stockPort.releasedWhileTxActive = false;
 		stockPort.leftoverQty = 0;
 		org.mockito.Mockito.reset(
 				invoiceCancelService, partialDeliveryFulfillmentReconcileService, tradeRefundDispatchPublisher);
@@ -232,7 +234,12 @@ class AdminCancelReleaseFailureKeepsCancelTransactionTest {
 
 		assertTrue(txManager.rolledBack, "later cancel-transaction failure must roll back cancel");
 		assertFalse(txManager.committed, "rolled-back cancel must not commit");
-		assertEquals(0, stockPort.releaseCalls.get(), "release must not run if cancel rolls back before commit");
+		assertTrue(
+				stockPort.releaseCalls.get() >= 1,
+				"four resource ports must run inside the cancel transaction before commit");
+		assertTrue(
+				stockPort.releasedWhileTxActive,
+				"release must run while the cancel transaction is still active");
 	}
 
 	@Test
@@ -261,9 +268,12 @@ class AdminCancelReleaseFailureKeepsCancelTransactionTest {
 						adminCancelService.execute(
 								1L, "admin", 1L, 0L, 9L, "", 100L, "客户现在不想购买", Map.of(), "shop"));
 
-		assertTrue(txManager.committed, "cancel must already be committed before release");
-		assertFalse(txManager.rolledBack, "post-release failure must not roll back committed cancel");
-		assertTrue(stockPort.releaseCalls.get() >= 1, "release runs only after cancel commit");
+		assertTrue(txManager.committed, "cancel transaction must commit after in-transaction release");
+		assertFalse(txManager.rolledBack, "post-commit dispatch failure must not roll back committed cancel");
+		assertTrue(stockPort.releaseCalls.get() >= 1, "release runs inside the cancel transaction before commit");
+		assertTrue(
+				stockPort.releasedWhileTxActive,
+				"release must run while the cancel transaction is still active");
 		verify(statusUpdateService).applyStatusUpdate(1L, 100L, 0L, "CANCEL", "SUCCESS");
 		assertTrue(item.getCancelItemNum() != null && item.getCancelItemNum() > 0);
 	}
@@ -283,7 +293,12 @@ class AdminCancelReleaseFailureKeepsCancelTransactionTest {
 				RuntimeException.class, () -> passRefundService.updateMainOrderCancelSuccess(1L, 100L, 0L));
 
 		assertTrue(txManager.rolledBack, "later pass-refund failure must roll back cancel");
-		assertEquals(0, stockPort.releaseCalls.get(), "release must not run if cancel rolls back before commit");
+		assertTrue(
+				stockPort.releaseCalls.get() >= 1,
+				"four resource ports must run inside the cancel transaction before commit");
+		assertTrue(
+				stockPort.releasedWhileTxActive,
+				"release must run while the cancel transaction is still active");
 	}
 
 	private static NormalOrders unpaidOrder(String status) {
@@ -569,6 +584,7 @@ class AdminCancelReleaseFailureKeepsCancelTransactionTest {
 	static final class TxStockPort implements OrderStockResourcePort {
 		final AtomicBoolean failRelease = new AtomicBoolean(true);
 		final AtomicInteger releaseCalls = new AtomicInteger();
+		volatile boolean releasedWhileTxActive;
 		volatile int leftoverQty;
 
 		@Override
@@ -581,6 +597,7 @@ class AdminCancelReleaseFailureKeepsCancelTransactionTest {
 		@Transactional
 		public void releaseStock(long companyId, long orderId, List<OrderResourceLine> lines) {
 			releaseCalls.incrementAndGet();
+			releasedWhileTxActive = TransactionSynchronizationManager.isActualTransactionActive();
 			if (failRelease.get()) {
 				throw new RuntimeException("stock failed");
 			}
@@ -601,6 +618,10 @@ class AdminCancelReleaseFailureKeepsCancelTransactionTest {
 		private final ThreadLocal<Boolean> outerStarted = ThreadLocal.withInitial(() -> false);
 		volatile boolean committed;
 		volatile boolean rolledBack;
+
+		RecordingTxManager() {
+			setNestedTransactionAllowed(true);
+		}
 
 		void reset() {
 			committed = false;
@@ -669,8 +690,20 @@ class AdminCancelReleaseFailureKeepsCancelTransactionTest {
 			current.remove();
 		}
 
-		private static final class TxObject {
+		private static final class TxObject implements SavepointManager {
 			TxState state;
+			private int savepointSeq;
+
+			@Override
+			public Object createSavepoint() {
+				return ++savepointSeq;
+			}
+
+			@Override
+			public void rollbackToSavepoint(Object savepoint) {}
+
+			@Override
+			public void releaseSavepoint(Object savepoint) {}
 		}
 
 		private static final class TxState {

@@ -132,7 +132,9 @@ final class OrderCancelLeftoverRetry {
 				explained += occupancyForLeftover(companyId, line, open);
 			}
 			explained += consumedLeftoverStockQty(companyId, line);
-			int qty = orderStockResourcePort.leftoverReleaseQty(companyId, line, explained);
+			int cancelQty = line.getQty();
+			int safeQty = orderStockResourcePort.leftoverReleaseQty(companyId, line, explained);
+			int qty = Math.min(cancelQty, Math.max(0, safeQty));
 			if (qty > 0) {
 				retry.add(copyLineWithQty(line, qty));
 			}
@@ -533,10 +535,11 @@ final class OrderCancelLeftoverRetry {
 		for (Map.Entry<Long, List<NormalOrdersItems>> entry : byOrder.entrySet()) {
 			NormalOrders openOrder = loadOrder(companyId, entry.getKey());
 			if (openOrder == null) {
-				openOrder = new NormalOrders();
-				openOrder.setCompanyId(companyId);
-				openOrder.setOrderId(entry.getKey());
-				openOrder.setOrderClass("normal");
+				throw new IllegalStateException(
+						"open order missing for leftover occupancy companyId="
+								+ companyId
+								+ " orderId="
+								+ entry.getKey());
 			}
 			List<NormalOrdersItems> heldItems = new ArrayList<>();
 			for (NormalOrdersItems item : entry.getValue()) {

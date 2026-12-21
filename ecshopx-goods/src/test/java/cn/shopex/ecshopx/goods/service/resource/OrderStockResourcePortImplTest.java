@@ -56,6 +56,9 @@ class OrderStockResourcePortImplTest {
 	private SupplierItemsMapper supplierItemsMapper;
 
 	@Mock
+	private cn.shopex.ecshopx.promotions.mapper.SeckillRelGoodsMapper seckillRelGoodsMapper;
+
+	@Mock
 	private OnlineRuleInventoryService onlineRuleInventoryService;
 
 	@Mock
@@ -168,6 +171,14 @@ class OrderStockResourcePortImplTest {
 	void leftoverReleaseQtyPoolReadFailureIsNotTreatedAsZero() {
 		when(itemsMapper.selectOne(any())).thenThrow(new RuntimeException("pool read failed"));
 		assertThrows(RuntimeException.class, () -> port.leftoverReleaseQty(1L, line(16L, 2), 0));
+	}
+
+	@Test
+	void leftoverReleaseQtyMissingPoolRowIsNotTreatedAsZero() {
+		when(seckillRelGoodsMapper.selectOne(any())).thenReturn(null);
+		OrderResourceLine seckill =
+				new OrderResourceLine(1L, 16L, 2, "PLATFORM", 0L, 77L, 0, "logistics", "seckill", false, false);
+		assertThrows(RuntimeException.class, () -> port.leftoverReleaseQty(1L, seckill, 0));
 	}
 
 	@Test

@@ -47,7 +47,7 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
- * 取消入口：先增加 {@code cancel_item_num} 并提交取消结果，再按取消数量释放冻结/已确认资源。
+ * 取消入口：先增加 {@code cancel_item_num} 并写入取消状态，再在同一事务内按取消数量释放冻结/已确认资源。
  * 释放失败时保留取消结果，并按本次取消数量重试释放。
  */
 @Service
@@ -66,7 +66,7 @@ public class OrderCancelResourceReleaseService {
 	private final EmployeePurchaseOrderCancelRestorePort employeePurchaseOrderCancelRestorePort;
 	private final AftersalesRefundMapper aftersalesRefundMapper;
 	private final OrderCancelLeftoverRetry leftoverRetry;
-	private TransactionTemplate releaseRequiresNewTx;
+	private TransactionTemplate releaseNestedTx;
 
 	public OrderCancelResourceReleaseService(
 			NormalOrdersMapper normalOrdersMapper,
@@ -106,12 +106,12 @@ public class OrderCancelResourceReleaseService {
 	@Autowired(required = false)
 	public void setTransactionManager(PlatformTransactionManager transactionManager) {
 		if (transactionManager == null) {
-			this.releaseRequiresNewTx = null;
+			this.releaseNestedTx = null;
 			return;
 		}
 		TransactionTemplate template = new TransactionTemplate(transactionManager);
-		template.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
-		this.releaseRequiresNewTx = template;
+		template.setPropagationBehavior(TransactionDefinition.PROPAGATION_NESTED);
+		this.releaseNestedTx = template;
 	}
 
 	public void beginLeftoverCronRun() {
@@ -181,18 +181,17 @@ public class OrderCancelResourceReleaseService {
 			}
 		}
 		if (!previousUnreleasedByItemId.isEmpty()) {
-			releaseLeftoverStock(order, items, previousUnreleasedByItemId);
+			runReleaseInsideCancelTransaction(
+					() -> releaseLeftoverStock(order, items, previousUnreleasedByItemId), true);
 		}
 		NormalOrders releaseOrder = order;
-		runReleaseAfterCancelCommit(
-				() -> {
-					try {
-						releaseLines(releaseOrder, items, cancelQtyByItemId, fullyCanceledRemaining, true);
-					} finally {
-						restoreEmployeePurchaseNonStock(releaseOrder);
-					}
-					markCancelResourcesReleasedIfDone(refreshCommittedOrder(releaseOrder));
-				});
+		boolean released =
+				runReleaseInsideCancelTransaction(
+						() ->
+								releaseLines(
+										releaseOrder, items, cancelQtyByItemId, fullyCanceledRemaining, true),
+						false);
+		runEmployeeRestoreAfterCommit(releaseOrder, released);
 	}
 
 	/** 仅重试释放：按当前取消数量释放仍未释放的资源，不再增加 {@code cancel_item_num}。 */
@@ -232,13 +231,14 @@ public class OrderCancelResourceReleaseService {
 				}
 				if (!cancelQtyByItemId.isEmpty()) {
 					NormalOrders releaseOrder = order;
-					runReleaseAfterCancelCommit(
+					runReleaseInsideCancelTransaction(
 							() ->
 									releaseLeftoverLines(
 											releaseOrder,
 											items,
 											cancelQtyByItemId,
-											shouldReleaseWholeOrderAssets(items)));
+											shouldReleaseWholeOrderAssets(items)),
+							true);
 				}
 			}
 		} catch (RuntimeException e) {
@@ -247,11 +247,7 @@ public class OrderCancelResourceReleaseService {
 		try {
 			NormalOrders committed = refreshCommittedOrder(order);
 			if (shouldRestoreAndMarkCancelResources(committed)) {
-				runReleaseAfterCancelCommit(
-						() -> {
-							restoreEmployeePurchaseNonStock(committed);
-							markCancelResourcesReleasedIfDone(committed);
-						});
+				runEmployeeRestoreAfterCommit(committed, leftoverError == null);
 			}
 		} catch (RuntimeException e) {
 			if (leftoverError == null) {
@@ -328,47 +324,68 @@ public class OrderCancelResourceReleaseService {
 		}
 		NormalOrders releaseOrder = order;
 		boolean releaseAssetsForCall = releaseAssetsNow;
-		runReleaseAfterCancelCommit(
-				() -> {
-					try {
-						releaseLines(releaseOrder, items, claimedByItemId, releaseAssetsForCall, true);
-					} finally {
-						restoreEmployeePurchaseNonStock(releaseOrder);
-					}
-					NormalOrders committed = refreshCommittedOrder(releaseOrder);
-					if (shouldRestoreAndMarkCancelResources(committed)) {
-						markCancelResourcesReleasedIfDone(committed);
-					}
-				});
+		boolean released =
+				runReleaseInsideCancelTransaction(
+						() ->
+								releaseLines(
+										releaseOrder, items, claimedByItemId, releaseAssetsForCall, true),
+						false);
+		NormalOrders committed = refreshCommittedOrder(releaseOrder);
+		if (shouldRestoreAndMarkCancelResources(committed) || shouldRestoreAndMarkCancelResources(releaseOrder)) {
+			runEmployeeRestoreAfterCommit(committed, released);
+		}
 		return true;
 	}
 
-	private void runReleaseAfterCancelCommit(Runnable action) {
+	private boolean runReleaseInsideCancelTransaction(Runnable action, boolean rethrow) {
+		try {
+			if (releaseNestedTx != null
+					&& TransactionSynchronizationManager.isActualTransactionActive()) {
+				releaseNestedTx.executeWithoutResult(status -> action.run());
+			} else {
+				action.run();
+			}
+			return true;
+		} catch (RuntimeException e) {
+			log.error(
+					"[cancelResourceRelease] release failed, cancel kept, leftover will retry",
+					e);
+			if (rethrow) {
+				throw e;
+			}
+			return false;
+		}
+	}
+
+	private void runEmployeeRestoreAfterCommit(NormalOrders order, boolean releaseSucceeded) {
+		Runnable action =
+				() -> {
+					restoreEmployeePurchaseNonStock(order);
+					if (!releaseSucceeded) {
+						return;
+					}
+					NormalOrders committed = refreshCommittedOrder(order);
+					if (shouldRestoreAndMarkCancelResources(committed)) {
+						markCancelResourcesReleasedIfDone(committed);
+					}
+				};
 		if (TransactionSynchronizationManager.isSynchronizationActive()) {
 			TransactionSynchronizationManager.registerSynchronization(
 					new TransactionSynchronization() {
 						@Override
 						public void afterCommit() {
 							try {
-								runReleaseIsolated(action);
+								action.run();
 							} catch (RuntimeException e) {
 								log.error(
-										"[cancelResourceRelease] release failed after cancel commit, leftover will retry",
+										"[cancelResourceRelease] employee restore failed after cancel commit, leftover will retry",
 										e);
 							}
 						}
 					});
 			return;
 		}
-		runReleaseIsolated(action);
-	}
-
-	private void runReleaseIsolated(Runnable action) {
-		if (releaseRequiresNewTx == null) {
-			action.run();
-			return;
-		}
-		releaseRequiresNewTx.executeWithoutResult(status -> action.run());
+		action.run();
 	}
 
 	private NormalOrders refreshCommittedOrder(NormalOrders order) {

@@ -25,9 +25,12 @@ import cn.shopex.ecshopx.orders.mapper.CancelOrdersMapper;
 import cn.shopex.ecshopx.orders.mapper.NormalOrdersMapper;
 import cn.shopex.ecshopx.orders.mapper.OrderAssociationsMapper;
 import cn.shopex.ecshopx.orders.service.admin.AdminNormalOrderPartialCancelService;
+import cn.shopex.ecshopx.orders.service.resource.OrderCancelResourceReleaseService;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import java.util.Map;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
@@ -35,20 +38,26 @@ import org.springframework.util.StringUtils;
 @Service
 public class NormalOrdersCancelUploadImportRowService {
 
+	private static final Logger log =
+			LoggerFactory.getLogger(NormalOrdersCancelUploadImportRowService.class);
+
 	private final NormalOrdersMapper normalOrdersMapper;
 	private final OrderAssociationsMapper orderAssociationsMapper;
 	private final CancelOrdersMapper cancelOrdersMapper;
 	private final AdminNormalOrderPartialCancelService adminNormalOrderPartialCancelService;
+	private final OrderCancelResourceReleaseService orderCancelResourceReleaseService;
 
 	public NormalOrdersCancelUploadImportRowService(
 			NormalOrdersMapper normalOrdersMapper,
 			OrderAssociationsMapper orderAssociationsMapper,
 			CancelOrdersMapper cancelOrdersMapper,
-			AdminNormalOrderPartialCancelService adminNormalOrderPartialCancelService) {
+			AdminNormalOrderPartialCancelService adminNormalOrderPartialCancelService,
+			OrderCancelResourceReleaseService orderCancelResourceReleaseService) {
 		this.normalOrdersMapper = normalOrdersMapper;
 		this.orderAssociationsMapper = orderAssociationsMapper;
 		this.cancelOrdersMapper = cancelOrdersMapper;
 		this.adminNormalOrderPartialCancelService = adminNormalOrderPartialCancelService;
+		this.orderCancelResourceReleaseService = orderCancelResourceReleaseService;
 	}
 
 	@Transactional(rollbackFor = Exception.class)
@@ -147,6 +156,15 @@ public class NormalOrdersCancelUploadImportRowService {
 				.set(OrderAssociations::getCancelStatus, "SUCCESS")
 				.set(OrderAssociations::getUpdateTime, now);
 		orderAssociationsMapper.update(null, au);
+		try {
+			orderCancelResourceReleaseService.cancelRemainingAndRelease(companyId, orderId);
+		} catch (RuntimeException e) {
+			log.error(
+					"[importCancel] release failed, cancel kept companyId={} orderId={}",
+					companyId,
+					orderId,
+					e);
+		}
 	}
 
 	private void insertCancelRecord(NormalOrders order, String cancelReason, int progress, String refundStatus) {

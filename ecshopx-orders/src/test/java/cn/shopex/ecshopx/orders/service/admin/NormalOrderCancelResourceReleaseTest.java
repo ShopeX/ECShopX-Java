@@ -135,6 +135,7 @@ class NormalOrderCancelResourceReleaseTest {
 						finishOrderJobDispatchPublisher);
 		ReflectionTestUtils.setField(cronService, "oemShuyun", false);
 		lenient().when(normalOrdersItemsMapper.update(eq(null), any())).thenReturn(1);
+		lenient().when(normalOrdersMapper.selectOne(any())).thenReturn(unpaidOrder());
 		lenient()
 				.when(quotaPort.unreleasedLimitQty(anyLong(), anyLong(), anyLong(), anyLong(), anyLong()))
 				.thenReturn(99);
@@ -1510,6 +1511,81 @@ class NormalOrderCancelResourceReleaseTest {
 			}
 		}
 		org.junit.jupiter.api.Assertions.assertTrue(sawCleared);
+	}
+
+	@Test
+	void leftoverRetryReleasesThisLineCancelQtyWhenFreezeStillHeld() {
+		NormalOrders leftover = unpaidOrder();
+		leftover.setOrderStatus("CANCEL");
+		leftover.setCancelResourcePending(1);
+		NormalOrdersItems leftoverItem = unpaidItem(2, 0, 2);
+		when(normalOrdersMapper.selectOne(any())).thenReturn(leftover);
+		when(normalOrdersItemsMapper.selectList(any())).thenReturn(List.of(leftoverItem));
+		when(orderPromotionsMapper.selectList(any())).thenReturn(List.of());
+		when(stockPort.leftoverReleaseQty(eq(1L), any(), anyInt())).thenReturn(2);
+
+		releaseService.retryReleaseFromCancelQty(leftover);
+
+		verify(stockPort)
+				.releaseStock(
+						eq(1L),
+						eq(100L),
+						argThat(lines -> lines.size() == 1 && lines.get(0).getQty() == 2));
+	}
+
+	@Test
+	void leftoverRetryFailsVisibleWhenOpenOccupancyOrderMissing() {
+		NormalOrders leftover = unpaidOrder();
+		leftover.setOrderStatus("CANCEL");
+		leftover.setOrderClass("seckill");
+		leftover.setCancelResourcePending(1);
+		NormalOrdersItems leftoverItem = unpaidItem(2, 0, 2);
+		leftoverItem.setActId(77L);
+		NormalOrdersItems openItem = unpaidItem(2, 0, 0);
+		openItem.setId(21L);
+		openItem.setOrderId(200L);
+		openItem.setActId(77L);
+		when(normalOrdersMapper.selectOne(any()))
+				.thenAnswer(
+						invocation -> {
+							@SuppressWarnings("unchecked")
+							LambdaQueryWrapper<NormalOrders> wrapper = invocation.getArgument(0);
+							String sql =
+									String.valueOf(wrapper.getSqlSegment())
+											+ String.valueOf(wrapper.getParamNameValuePairs());
+							if (sql.contains("200")) {
+								return null;
+							}
+							return leftover;
+						});
+		when(normalOrdersItemsMapper.selectList(any()))
+				.thenAnswer(
+						invocation -> {
+							@SuppressWarnings("unchecked")
+							LambdaQueryWrapper<NormalOrdersItems> wrapper = invocation.getArgument(0);
+							String sql =
+									String.valueOf(wrapper.getSqlSegment())
+											+ String.valueOf(wrapper.getParamNameValuePairs());
+							if (sql.contains("IFNULL(num,0)")) {
+								return List.of(openItem);
+							}
+							if (sql.contains("200")) {
+								return List.of(openItem);
+							}
+							return List.of(leftoverItem);
+						});
+		when(orderPromotionsMapper.selectList(any())).thenReturn(List.of());
+		lenient()
+				.when(stockPort.leftoverReleaseQty(eq(1L), any(), anyInt()))
+				.thenAnswer(
+						invocation -> {
+							int explained = invocation.getArgument(2);
+							return explained >= 2 ? 0 : 2;
+						});
+
+		org.junit.jupiter.api.Assertions.assertThrows(
+				RuntimeException.class, () -> releaseService.retryReleaseFromCancelQty(leftover));
+		verify(stockPort, never()).releaseStock(eq(1L), eq(100L), anyList());
 	}
 
 	@Test

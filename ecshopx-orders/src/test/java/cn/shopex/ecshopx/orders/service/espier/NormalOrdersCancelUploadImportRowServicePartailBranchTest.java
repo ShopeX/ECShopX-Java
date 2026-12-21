@@ -16,6 +16,7 @@ import cn.shopex.ecshopx.orders.mapper.CancelOrdersMapper;
 import cn.shopex.ecshopx.orders.mapper.NormalOrdersMapper;
 import cn.shopex.ecshopx.orders.mapper.OrderAssociationsMapper;
 import cn.shopex.ecshopx.orders.service.admin.AdminNormalOrderPartialCancelService;
+import cn.shopex.ecshopx.orders.service.resource.OrderCancelResourceReleaseService;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
@@ -39,6 +40,9 @@ class NormalOrdersCancelUploadImportRowServicePartailBranchTest {
 
 	@Mock
 	AdminNormalOrderPartialCancelService adminNormalOrderPartialCancelService;
+
+	@Mock
+	OrderCancelResourceReleaseService orderCancelResourceReleaseService;
 
 	@InjectMocks
 	NormalOrdersCancelUploadImportRowService service;

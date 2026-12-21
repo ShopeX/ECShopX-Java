@@ -265,7 +265,8 @@ class NormalOrdersCancelPartailImportRowJushuitanDispatchFlowTest {
 						normalOrdersMapper,
 						mock(OrderAssociationsMapper.class),
 						mock(CancelOrdersMapper.class),
-						partialCancel);
+						partialCancel,
+						mock(cn.shopex.ecshopx.orders.service.resource.OrderCancelResourceReleaseService.class));
 
 		Map<String, Object> row = new LinkedHashMap<>();
 		row.put("order_id", String.valueOf(orderId));
@@ -436,7 +437,8 @@ class NormalOrdersCancelPartailImportRowJushuitanDispatchFlowTest {
 						normalOrdersMapper,
 						mock(OrderAssociationsMapper.class),
 						mock(CancelOrdersMapper.class),
-						partialCancel);
+						partialCancel,
+						mock(cn.shopex.ecshopx.orders.service.resource.OrderCancelResourceReleaseService.class));
 
 		Map<String, Object> row = new LinkedHashMap<>();
 		row.put("order_id", String.valueOf(orderId));
@@ -587,7 +589,8 @@ class NormalOrdersCancelPartailImportRowJushuitanDispatchFlowTest {
 						normalOrdersMapper,
 						mock(OrderAssociationsMapper.class),
 						mock(CancelOrdersMapper.class),
-						partialCancel);
+						partialCancel,
+						mock(cn.shopex.ecshopx.orders.service.resource.OrderCancelResourceReleaseService.class));
 
 		Map<String, Object> row = new LinkedHashMap<>();
 		row.put("order_id", String.valueOf(orderId));
