@@ -24,6 +24,7 @@ import cn.shopex.ecshopx.orders.mapper.NormalOrdersItemsMapper;
 import cn.shopex.ecshopx.orders.mapper.NormalOrdersMapper;
 import cn.shopex.ecshopx.orders.mapper.OrderAssociationsMapper;
 import cn.shopex.ecshopx.orders.service.normal.create.OrderPresalePaymentStateService;
+import cn.shopex.ecshopx.orders.service.resource.OrderPaidAssetConfirmService;
 import cn.shopex.ecshopx.orders.service.setting.OrderValiditySettingRedisReadService;
 import cn.shopex.ecshopx.supplier.domain.SupplierOrder;
 import cn.shopex.ecshopx.supplier.mapper.SupplierOrderMapper;
@@ -43,6 +44,8 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 @ExtendWith(MockitoExtension.class)
 @MockitoSettings(strictness = Strictness.LENIENT)
@@ -59,7 +62,8 @@ class OrdersTradeFinishNormalOrderPaySuccessApplyServiceResourceTest {
 	@Mock private OrderPresalePaymentStateService presalePaymentStateService;
 	@Mock private ThirdPartyTradeUpdateDispatchPublisher thirdPartyTradeUpdateDispatchPublisher;
 
-	@InjectMocks
+	private OrderPaidAssetConfirmService confirmService;
+
 	private OrdersTradeFinishNormalOrderPaySuccessApplyService service;
 
 	private final AtomicInteger paidUpdates = new AtomicInteger();
@@ -113,6 +117,17 @@ class OrdersTradeFinishNormalOrderPaySuccessApplyServiceResourceTest {
 						})
 				.when(quotaPort)
 				.confirmQuota(anyLong(), anyLong());
+		confirmService = org.mockito.Mockito.spy(new OrderPaidAssetConfirmService(couponPort, pointPort, quotaPort));
+		service =
+				new OrdersTradeFinishNormalOrderPaySuccessApplyService(
+						normalOrdersMapper,
+						normalOrdersItemsMapper,
+						orderAssociationsMapper,
+						supplierOrderMapper,
+						orderValiditySettingRedisReadService,
+						presalePaymentStateService,
+						thirdPartyTradeUpdateDispatchPublisher,
+						confirmService);
 	}
 
 	@Test
@@ -253,6 +268,29 @@ class OrdersTradeFinishNormalOrderPaySuccessApplyServiceResourceTest {
 
 		verify(quotaPort).confirmQuota(1L, 100L);
 		verify(pointPort, never()).confirmPoint(1L, 9L, 100L, 20);
+	}
+
+	@Test
+	void confirmRunsThroughRequiresNewEntryAfterPayedCommit() {
+		stubNormalUnpaidOrder();
+		TransactionSynchronizationManager.initSynchronization();
+		TransactionSynchronizationManager.setActualTransactionActive(true);
+		try {
+			service.markPayedIfNeeded(successPayload(100L, "PAYED"));
+			verify(confirmService, never()).confirmUnconfirmedPaidOrderAssets(1L, 9L, 100L, 20);
+			verify(couponPort, never()).confirmCoupon(1L, 9L, 100L);
+
+			for (TransactionSynchronization sync : TransactionSynchronizationManager.getSynchronizations()) {
+				sync.afterCommit();
+			}
+
+			verify(confirmService).confirmUnconfirmedPaidOrderAssets(1L, 9L, 100L, 20);
+			verify(couponPort).confirmCoupon(1L, 9L, 100L);
+			verify(pointPort).confirmPoint(1L, 9L, 100L, 20);
+			verify(quotaPort).confirmQuota(1L, 100L);
+		} finally {
+			TransactionSynchronizationManager.clear();
+		}
 	}
 
 	private void stubNormalUnpaidOrder() {

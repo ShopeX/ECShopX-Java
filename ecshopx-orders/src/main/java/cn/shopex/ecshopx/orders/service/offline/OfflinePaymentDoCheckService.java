@@ -25,6 +25,7 @@ import cn.shopex.ecshopx.common.port.order.OrderProcessLogPublishPort;
 import cn.shopex.ecshopx.common.resource.OrderCouponResourcePort;
 import cn.shopex.ecshopx.common.resource.OrderPointResourcePort;
 import cn.shopex.ecshopx.common.resource.OrderQuotaResourcePort;
+import cn.shopex.ecshopx.orders.service.resource.OrderPaidAssetConfirmService;
 import cn.shopex.ecshopx.espier.domain.OfflineBankAccount;
 import cn.shopex.ecshopx.espier.mapper.OfflineBankAccountMapper;
 import cn.shopex.ecshopx.orders.domain.NormalOrders;
@@ -48,6 +49,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
@@ -78,6 +80,7 @@ public class OfflinePaymentDoCheckService {
 	private final OrdersTradeFinishDispatchPublisher ordersTradeFinishDispatchPublisher;
 	private final ObjectMapper objectMapper;
 	private final TransactionTemplate transactionTemplate;
+	private final OrderPaidAssetConfirmService orderPaidAssetConfirmService;
 	private final OrderCouponResourcePort orderCouponResourcePort;
 	private final OrderPointResourcePort orderPointResourcePort;
 	private final OrderQuotaResourcePort orderQuotaResourcePort;
@@ -97,6 +100,41 @@ public class OfflinePaymentDoCheckService {
 			OrderCouponResourcePort orderCouponResourcePort,
 			OrderPointResourcePort orderPointResourcePort,
 			OrderQuotaResourcePort orderQuotaResourcePort) {
+		this(
+				companysRedisTemplate,
+				sharedStringRedisTemplate,
+				offlinePaymentMapper,
+				offlineBankAccountMapper,
+				normalOrdersMapper,
+				tradeMapper,
+				orderProcessLogPublishPort,
+				ordersTradeFinishDispatchPublisher,
+				objectMapper,
+				transactionTemplate,
+				new OrderPaidAssetConfirmService(
+						orderCouponResourcePort, orderPointResourcePort, orderQuotaResourcePort),
+				orderCouponResourcePort,
+				orderPointResourcePort,
+				orderQuotaResourcePort);
+	}
+
+	@Autowired
+	public OfflinePaymentDoCheckService(
+			@Qualifier("companysRedisTemplate") StringRedisTemplate companysRedisTemplate,
+			@Qualifier("sharedStringRedisTemplate") StringRedisTemplate sharedStringRedisTemplate,
+			OfflinePaymentMapper offlinePaymentMapper,
+			OfflineBankAccountMapper offlineBankAccountMapper,
+			NormalOrdersMapper normalOrdersMapper,
+			TradeMapper tradeMapper,
+			OrderProcessLogPublishPort orderProcessLogPublishPort,
+			@Qualifier("ordersTradeFinishDispatchPublisherOfflineCsv292")
+					OrdersTradeFinishDispatchPublisher ordersTradeFinishDispatchPublisher,
+			ObjectMapper objectMapper,
+			TransactionTemplate transactionTemplate,
+			OrderPaidAssetConfirmService orderPaidAssetConfirmService,
+			OrderCouponResourcePort orderCouponResourcePort,
+			OrderPointResourcePort orderPointResourcePort,
+			OrderQuotaResourcePort orderQuotaResourcePort) {
 		this.companysRedisTemplate = companysRedisTemplate;
 		this.sharedStringRedisTemplate = sharedStringRedisTemplate;
 		this.offlinePaymentMapper = offlinePaymentMapper;
@@ -107,6 +145,7 @@ public class OfflinePaymentDoCheckService {
 		this.ordersTradeFinishDispatchPublisher = ordersTradeFinishDispatchPublisher;
 		this.objectMapper = objectMapper;
 		this.transactionTemplate = transactionTemplate;
+		this.orderPaidAssetConfirmService = orderPaidAssetConfirmService;
 		this.orderCouponResourcePort = orderCouponResourcePort;
 		this.orderPointResourcePort = orderPointResourcePort;
 		this.orderQuotaResourcePort = orderQuotaResourcePort;
@@ -293,15 +332,7 @@ public class OfflinePaymentDoCheckService {
 		}
 		long userId = order.getUserId() == null ? 0L : order.getUserId();
 		int point = order.getPointUse() == null ? 0 : Math.max(0, order.getPointUse());
-		if (orderCouponResourcePort.hasUnconfirmedCoupon(companyId, userId, orderId)) {
-			orderCouponResourcePort.confirmCoupon(companyId, userId, orderId);
-		}
-		if (point > 0 && orderPointResourcePort.hasUnconfirmedPoint(companyId, userId, orderId, point)) {
-			orderPointResourcePort.confirmPoint(companyId, userId, orderId, point);
-		}
-		if (orderQuotaResourcePort.hasUnconfirmedQuota(companyId, orderId)) {
-			orderQuotaResourcePort.confirmQuota(companyId, orderId);
-		}
+		orderPaidAssetConfirmService.confirmUnconfirmedPaidOrderAssets(companyId, userId, orderId, point);
 	}
 
 	/** 审核已通过但资产仍待确认时允许重试确认。 */

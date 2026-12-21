@@ -237,8 +237,23 @@ class OfflinePaymentDoCheckServiceTradeFinishPublishTest {
 		body.put("bank_account_id", 7L);
 		body.put("pay_fee", "100.00");
 
+		NormalOrders paid = new NormalOrders();
+		paid.setCompanyId(companyId);
+		paid.setOrderId(orderIdNum);
+		paid.setUserId(9001L);
+		paid.setPointUse(20);
+		paid.setPayStatus("PAYED");
+		paid.setOrderStatus("PAYED");
+		when(normalOrdersMapper.selectOne(any())).thenReturn(paid);
+		when(couponPort.hasUnconfirmedCoupon(companyId, 9001L, orderIdNum)).thenReturn(true);
+		when(pointPort.hasUnconfirmedPoint(companyId, 9001L, orderIdNum, 20)).thenReturn(true);
+		when(quotaPort.hasUnconfirmedQuota(companyId, orderIdNum)).thenReturn(true);
+
 		service.doCheck(companyId, 1L, "admin", "op", body);
 
+		verify(couponPort).confirmCoupon(companyId, 9001L, orderIdNum);
+		verify(pointPort).confirmPoint(companyId, 9001L, orderIdNum, 20);
+		verify(quotaPort).confirmQuota(companyId, orderIdNum);
 		verify(ordersTradeFinishDispatchPublisher, times(1)).publish(tradeRowCaptor.capture());
 		Map<String, Object> published = tradeRowCaptor.getValue();
 		assertThat(published)

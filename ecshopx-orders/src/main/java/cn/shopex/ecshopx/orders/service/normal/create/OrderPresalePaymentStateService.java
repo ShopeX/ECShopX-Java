@@ -7,6 +7,7 @@ import cn.shopex.ecshopx.common.resource.OrderCouponResourcePort;
 import cn.shopex.ecshopx.common.resource.OrderPointResourcePort;
 import cn.shopex.ecshopx.common.resource.OrderQuotaResourcePort;
 import cn.shopex.ecshopx.orders.domain.NormalOrders;
+import cn.shopex.ecshopx.orders.service.resource.OrderPaidAssetConfirmService;
 import cn.shopex.ecshopx.orders.domain.OrderPresalePaymentNode;
 import cn.shopex.ecshopx.orders.mapper.NormalOrdersMapper;
 import cn.shopex.ecshopx.orders.mapper.OrderPresalePaymentNodeMapper;
@@ -16,6 +17,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import java.time.Instant;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
@@ -44,11 +46,7 @@ public class OrderPresalePaymentStateService {
 
 	private final ObjectProvider<PresaleLimitReservationPort> limitReservationPort;
 
-	private final OrderCouponResourcePort orderCouponResourcePort;
-
-	private final OrderPointResourcePort orderPointResourcePort;
-
-	private final OrderQuotaResourcePort orderQuotaResourcePort;
+	private final OrderPaidAssetConfirmService orderPaidAssetConfirmService;
 
 	public OrderPresalePaymentStateService(
 			OrderPresalePaymentNodeMapper nodeMapper,
@@ -58,13 +56,27 @@ public class OrderPresalePaymentStateService {
 			OrderCouponResourcePort orderCouponResourcePort,
 			OrderPointResourcePort orderPointResourcePort,
 			OrderQuotaResourcePort orderQuotaResourcePort) {
+		this(
+				nodeMapper,
+				orderMapper,
+				tailPayNoticeSchedulePort,
+				limitReservationPort,
+				new OrderPaidAssetConfirmService(
+						orderCouponResourcePort, orderPointResourcePort, orderQuotaResourcePort));
+	}
+
+	@Autowired
+	public OrderPresalePaymentStateService(
+			OrderPresalePaymentNodeMapper nodeMapper,
+			NormalOrdersMapper orderMapper,
+			ObjectProvider<PresaleTailPayNoticeSchedulePort> tailPayNoticeSchedulePort,
+			ObjectProvider<PresaleLimitReservationPort> limitReservationPort,
+			OrderPaidAssetConfirmService orderPaidAssetConfirmService) {
 		this.nodeMapper = nodeMapper;
 		this.orderMapper = orderMapper;
 		this.tailPayNoticeSchedulePort = tailPayNoticeSchedulePort;
 		this.limitReservationPort = limitReservationPort;
-		this.orderCouponResourcePort = orderCouponResourcePort;
-		this.orderPointResourcePort = orderPointResourcePort;
-		this.orderQuotaResourcePort = orderQuotaResourcePort;
+		this.orderPaidAssetConfirmService = orderPaidAssetConfirmService;
 	}
 
 	/** 定金节点支付完成：PAYED + 订单流转（全额覆盖时联动完成尾款，C5 边界）。 */
@@ -473,15 +485,7 @@ public class OrderPresalePaymentStateService {
 		}
 		long userId = order.getUserId() == null ? 0L : order.getUserId();
 		int point = order.getPointUse() == null ? 0 : Math.max(0, order.getPointUse());
-		if (orderCouponResourcePort.hasUnconfirmedCoupon(companyId, userId, orderId)) {
-			orderCouponResourcePort.confirmCoupon(companyId, userId, orderId);
-		}
-		if (point > 0 && orderPointResourcePort.hasUnconfirmedPoint(companyId, userId, orderId, point)) {
-			orderPointResourcePort.confirmPoint(companyId, userId, orderId, point);
-		}
-		if (orderQuotaResourcePort.hasUnconfirmedQuota(companyId, orderId)) {
-			orderQuotaResourcePort.confirmQuota(companyId, orderId);
-		}
+		orderPaidAssetConfirmService.confirmUnconfirmedPaidOrderAssets(companyId, userId, orderId, point);
 	}
 
 	/** 定金阶段仅当主单已全额付清（尾款 0 元覆盖等）时消耗预售限购占坑。 */

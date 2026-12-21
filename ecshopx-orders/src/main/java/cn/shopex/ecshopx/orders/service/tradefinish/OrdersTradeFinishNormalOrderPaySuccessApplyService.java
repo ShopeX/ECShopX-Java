@@ -21,6 +21,7 @@ import cn.shopex.ecshopx.common.resource.OrderCouponResourcePort;
 import cn.shopex.ecshopx.common.resource.OrderPointResourcePort;
 import cn.shopex.ecshopx.common.resource.OrderQuotaResourcePort;
 import cn.shopex.ecshopx.orders.domain.NormalOrders;
+import cn.shopex.ecshopx.orders.service.resource.OrderPaidAssetConfirmService;
 import cn.shopex.ecshopx.orders.domain.NormalOrdersItems;
 import cn.shopex.ecshopx.orders.domain.OrderAssociations;
 import cn.shopex.ecshopx.orders.mapper.NormalOrdersItemsMapper;
@@ -42,6 +43,7 @@ import java.util.Optional;
 import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -72,9 +74,7 @@ public class OrdersTradeFinishNormalOrderPaySuccessApplyService {
 	private final OrderValiditySettingRedisReadService orderValiditySettingRedisReadService;
 	private final OrderPresalePaymentStateService presalePaymentStateService;
 	private final ThirdPartyTradeUpdateDispatchPublisher thirdPartyTradeUpdateDispatchPublisher;
-	private final OrderCouponResourcePort orderCouponResourcePort;
-	private final OrderPointResourcePort orderPointResourcePort;
-	private final OrderQuotaResourcePort orderQuotaResourcePort;
+	private final OrderPaidAssetConfirmService orderPaidAssetConfirmService;
 
 	public OrdersTradeFinishNormalOrderPaySuccessApplyService(
 			NormalOrdersMapper normalOrdersMapper,
@@ -87,6 +87,28 @@ public class OrdersTradeFinishNormalOrderPaySuccessApplyService {
 			OrderCouponResourcePort orderCouponResourcePort,
 			OrderPointResourcePort orderPointResourcePort,
 			OrderQuotaResourcePort orderQuotaResourcePort) {
+		this(
+				normalOrdersMapper,
+				normalOrdersItemsMapper,
+				orderAssociationsMapper,
+				supplierOrderMapper,
+				orderValiditySettingRedisReadService,
+				presalePaymentStateService,
+				thirdPartyTradeUpdateDispatchPublisher,
+				new OrderPaidAssetConfirmService(
+						orderCouponResourcePort, orderPointResourcePort, orderQuotaResourcePort));
+	}
+
+	@Autowired
+	public OrdersTradeFinishNormalOrderPaySuccessApplyService(
+			NormalOrdersMapper normalOrdersMapper,
+			NormalOrdersItemsMapper normalOrdersItemsMapper,
+			OrderAssociationsMapper orderAssociationsMapper,
+			SupplierOrderMapper supplierOrderMapper,
+			OrderValiditySettingRedisReadService orderValiditySettingRedisReadService,
+			OrderPresalePaymentStateService presalePaymentStateService,
+			ThirdPartyTradeUpdateDispatchPublisher thirdPartyTradeUpdateDispatchPublisher,
+			OrderPaidAssetConfirmService orderPaidAssetConfirmService) {
 		this.normalOrdersMapper = normalOrdersMapper;
 		this.normalOrdersItemsMapper = normalOrdersItemsMapper;
 		this.orderAssociationsMapper = orderAssociationsMapper;
@@ -94,9 +116,7 @@ public class OrdersTradeFinishNormalOrderPaySuccessApplyService {
 		this.orderValiditySettingRedisReadService = orderValiditySettingRedisReadService;
 		this.presalePaymentStateService = presalePaymentStateService;
 		this.thirdPartyTradeUpdateDispatchPublisher = thirdPartyTradeUpdateDispatchPublisher;
-		this.orderCouponResourcePort = orderCouponResourcePort;
-		this.orderPointResourcePort = orderPointResourcePort;
-		this.orderQuotaResourcePort = orderQuotaResourcePort;
+		this.orderPaidAssetConfirmService = orderPaidAssetConfirmService;
 	}
 
 	/**
@@ -533,7 +553,8 @@ public class OrdersTradeFinishNormalOrderPaySuccessApplyService {
 	}
 
 	/**
-	 * 已支付提交后再确认资产，确认失败不回滚 PAYED。无真实事务时立即确认，便于单测断言。
+	 * 已支付提交后再经 {@link OrderPaidAssetConfirmService} 的 REQUIRES_NEW 事务确认资产。
+	 * 无真实事务时立即确认，便于单测断言。
 	 */
 	private void scheduleConfirmPaidOrderAssetsAfterCommit(
 			long companyId,
@@ -586,19 +607,7 @@ public class OrdersTradeFinishNormalOrderPaySuccessApplyService {
 		}
 		long userId = order.getUserId() == null ? 0L : order.getUserId();
 		int point = order.getPointUse() == null ? 0 : Math.max(0, order.getPointUse());
-		confirmUnconfirmedPaidOrderAssets(companyId, userId, orderId, point);
-	}
-
-	private void confirmUnconfirmedPaidOrderAssets(long companyId, long userId, long orderId, int point) {
-		if (orderCouponResourcePort.hasUnconfirmedCoupon(companyId, userId, orderId)) {
-			orderCouponResourcePort.confirmCoupon(companyId, userId, orderId);
-		}
-		if (point > 0 && orderPointResourcePort.hasUnconfirmedPoint(companyId, userId, orderId, point)) {
-			orderPointResourcePort.confirmPoint(companyId, userId, orderId, point);
-		}
-		if (orderQuotaResourcePort.hasUnconfirmedQuota(companyId, orderId)) {
-			orderQuotaResourcePort.confirmQuota(companyId, orderId);
-		}
+		orderPaidAssetConfirmService.confirmUnconfirmedPaidOrderAssets(companyId, userId, orderId, point);
 	}
 
 	private static boolean isFullyPaidOrder(NormalOrders order) {
