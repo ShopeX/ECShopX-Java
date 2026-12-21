@@ -234,7 +234,7 @@ public class SupplierItemsReviewGoodsService
 				itemsRepository.insert(row);
 				rsItem = row;
 				syncItemSpec(rsItem.getItemId(), supplierSkuId, companyId);
-				persistPoolItemStore(rsItem.getItemId(), v);
+				persistPoolItemStore(rsItem.getItemId());
 				if (Boolean.TRUE.equals(v.getIsDefault())) {
 					defaultItemId = rsItem.getItemId();
 				}
@@ -337,9 +337,9 @@ public class SupplierItemsReviewGoodsService
 				if (rsItem.getGoodsId() != null && rsItem.getGoodsId() > 0) {
 					unifiedGoodsId = rsItem.getGoodsId();
 				}
+				preserveExistingPriceAndStore(patch);
 				itemsRepository.updateByItemId(rsItem.getItemId(), companyId, patch);
 				syncItemSpec(rsItem.getItemId(), supplierSkuId, companyId);
-				persistShopItemStore(rsItem.getItemId(), distributorId, v);
 				if (Boolean.TRUE.equals(v.getIsDefault())) {
 					defaultItemId = rsItem.getItemId();
 				}
@@ -350,7 +350,7 @@ public class SupplierItemsReviewGoodsService
 				itemsRepository.insert(row);
 				rsItem = row;
 				syncItemSpec(rsItem.getItemId(), supplierSkuId, companyId);
-				persistShopItemStore(rsItem.getItemId(), distributorId, v);
+				persistShopItemStore(rsItem.getItemId(), distributorId);
 				if (Boolean.TRUE.equals(v.getIsDefault())) {
 					defaultItemId = rsItem.getItemId();
 				}
@@ -413,7 +413,7 @@ public class SupplierItemsReviewGoodsService
 		}
 	}
 
-	/** Existing pool sale price and local inventory are excluded from content synchronization. */
+	/** Existing pool/shop sale price and local inventory are excluded from content synchronization (ECX-11778). */
 	private void preserveExistingPriceAndStore(Items patch) {
 		patch.setPrice(null);
 		patch.setStore(null);
@@ -426,6 +426,8 @@ public class SupplierItemsReviewGoodsService
 		row.setItemId(null);
 		row.setGoodsId(0L);
 		row.setDefaultItemId(0L);
+		// ECX-11778: 首次同步初始库存为 0，供应商库存不带入店铺副本（销售价取供应商价）
+		row.setStore(0);
 		return row;
 	}
 
@@ -509,20 +511,19 @@ public class SupplierItemsReviewGoodsService
 		return p;
 	}
 
-	private void persistPoolItemStore(long poolItemId, SupplierItems supplierSku) {
-		if (poolItemId <= 0L || supplierSku == null) {
+	/** ECX-11778: 首次同步初始库存为 0（供应商库存不带入），再次同步不覆盖已有库存。 */
+	private void persistPoolItemStore(long poolItemId) {
+		if (poolItemId <= 0L) {
 			return;
 		}
-		int store = supplierSku.getStore() != null ? supplierSku.getStore() : 0;
-		itemStoreService.overwriteItemStore(poolItemId, store, 0L);
+		itemStoreService.overwriteItemStore(poolItemId, 0, 0L);
 	}
 
-	private void persistShopItemStore(long shopItemId, long distributorId, SupplierItems supplierSku) {
-		if (shopItemId <= 0L || distributorId <= 0L || supplierSku == null) {
+	private void persistShopItemStore(long shopItemId, long distributorId) {
+		if (shopItemId <= 0L || distributorId <= 0L) {
 			return;
 		}
-		int store = supplierSku.getStore() != null ? supplierSku.getStore() : 0;
-		itemStoreService.overwriteItemStore(shopItemId, store, distributorId);
+		itemStoreService.overwriteItemStore(shopItemId, 0, distributorId);
 	}
 
 	private Items mapSupplierToNewPoolItem(SupplierItems v, long supplierSkuId, long companyId) {
@@ -532,6 +533,8 @@ public class SupplierItemsReviewGoodsService
 		row.setItemId(null);
 		row.setGoodsId(0L);
 		row.setDefaultItemId(0L);
+		// ECX-11778: 首次同步初始库存为 0，供应商库存不带入平台商品池副本（销售价取供应商价）
+		row.setStore(0);
 		return row;
 	}
 

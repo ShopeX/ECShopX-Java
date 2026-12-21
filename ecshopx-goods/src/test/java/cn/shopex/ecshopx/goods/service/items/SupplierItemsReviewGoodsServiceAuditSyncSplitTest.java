@@ -163,14 +163,14 @@ class SupplierItemsReviewGoodsServiceAuditSyncSplitTest {
 		org.mockito.ArgumentCaptor<Items> created = org.mockito.ArgumentCaptor.forClass(Items.class);
 		verify(itemsRepository).insert(created.capture());
 		org.assertj.core.api.Assertions.assertThat(created.getValue().getPrice()).isEqualTo(1200);
-		org.assertj.core.api.Assertions.assertThat(created.getValue().getStore()).isEqualTo(99);
-		verify(itemStoreService).overwriteItemStore(9001L, 99, 0L);
+		// ECX-11778：首次同步库存为 0，不取供应商库存
+		org.assertj.core.api.Assertions.assertThat(created.getValue().getStore()).isZero();
+		verify(itemStoreService).overwriteItemStore(9001L, 0, 0L);
 		verify(itemsBarcodeRepository).saveBarcode(eq(7001L), eq(0L), eq(9001L), eq(9001L), eq("690001"));
 	}
 	@org.junit.jupiter.params.ParameterizedTest
 	@org.junit.jupiter.params.provider.ValueSource(ints = {0, 99})
-	void syncToPool_existingItem_preservesSalePriceAndInventory(int supplierStore) {
-		SupplierItems supplier = new SupplierItems();
+	void syncToPool_existingItem_preservesSalePriceAndInventory(int supplierStore) {		SupplierItems supplier = new SupplierItems();
 		supplier.setCompanyId(7001L);
 		supplier.setGoodsId(42L);
 		supplier.setItemId(42L);
