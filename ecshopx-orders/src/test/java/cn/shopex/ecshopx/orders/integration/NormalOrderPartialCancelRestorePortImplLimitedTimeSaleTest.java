@@ -1,5 +1,6 @@
 package cn.shopex.ecshopx.orders.integration;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
@@ -22,8 +23,10 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 
 @ExtendWith(MockitoExtension.class)
 class NormalOrderPartialCancelRestorePortImplLimitedTimeSaleTest {
@@ -79,5 +82,33 @@ class NormalOrderPartialCancelRestorePortImplLimitedTimeSaleTest {
 		port.partialCancelRestore(1L, 100L, false);
 
 		verify(orderCancelResourceReleaseService, never()).releaseAlreadyCanceledQty(eq(1L), eq(100L), any());
+	}
+
+	@Test
+	void partialCancelRestore_onReject_keepsPreviouslyApprovedCancelItemNum() {
+		NormalOrders order = new NormalOrders();
+		order.setCompanyId(1L);
+		order.setOrderId(100L);
+		when(normalOrdersMapper.selectOne(any())).thenReturn(order);
+		NormalOrdersItems item = new NormalOrdersItems();
+		item.setId(11L);
+		item.setOrderId(100L);
+		item.setCompanyId(1L);
+		item.setCancelItemNum(3);
+		when(normalOrdersItemsMapper.selectList(any())).thenReturn(List.of(item));
+		AftersalesDetail rejected = new AftersalesDetail();
+		rejected.setSubOrderId(11L);
+		rejected.setNum(2);
+		when(aftersalesDetailMapper.selectList(any())).thenReturn(List.of(rejected));
+
+		port.partialCancelRestore(1L, 100L, false, 9002L);
+
+		@SuppressWarnings("unchecked")
+		ArgumentCaptor<LambdaUpdateWrapper<NormalOrdersItems>> cap =
+				ArgumentCaptor.forClass(LambdaUpdateWrapper.class);
+		verify(normalOrdersItemsMapper).update(eq(null), cap.capture());
+		assertThat(cap.getValue().getSqlSet()).contains("cancel_item_num");
+		assertThat(cap.getValue().getParamNameValuePairs().values()).contains(1);
+		assertThat(cap.getValue().getParamNameValuePairs().values()).doesNotContain(0);
 	}
 }

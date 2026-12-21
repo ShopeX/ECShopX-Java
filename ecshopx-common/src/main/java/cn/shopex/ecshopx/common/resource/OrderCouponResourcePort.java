@@ -37,4 +37,12 @@ public interface OrderCouponResourcePort {
 			long companyId, long userId, long orderId, boolean alreadyConfirmed) {
 		return false;
 	}
+
+	/** 仅释放指定券码；已支付回退时跳过已是未使用状态的券。 */
+	default void releaseCouponCodes(
+			long companyId,
+			long userId,
+			long orderId,
+			boolean alreadyConfirmed,
+			List<String> codes) {}
 }

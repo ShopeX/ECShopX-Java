@@ -35,4 +35,22 @@ public interface OrderStockResourcePort {
 	default boolean hasFrozenCovering(long companyId, long orderId, List<OrderResourceLine> lines) {
 		return false;
 	}
+
+	/**
+	 * 共享池冻结中，扣除未完成订单剩余冻结后，本行可安全重试释放的数量。
+	 * {@code explainedOpenFreeze} 为未完成订单在同一库存池上的剩余冻结之和。
+	 */
+	default int leftoverReleaseQty(
+			long companyId, OrderResourceLine line, int explainedOpenFreeze) {
+		return 0;
+	}
+
+	/** 两行是否路由到同一冻结库存池。 */
+	default boolean sharesFrozenPool(
+			long companyId, OrderResourceLine leftover, OrderResourceLine open) {
+		return leftover != null
+				&& open != null
+				&& leftover.getItemId() > 0L
+				&& leftover.getItemId() == open.getItemId();
+	}
 }

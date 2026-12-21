@@ -119,6 +119,29 @@ public class OrderPointResourcePortImpl implements OrderPointResourcePort {
 	}
 
 	@Override
+	public boolean hasUnreleasedPoint(
+			long companyId,
+			long userId,
+			long orderId,
+			int point,
+			boolean alreadyConfirmed,
+			int explainedFrozenByOtherOpenOrders) {
+		if (alreadyConfirmed) {
+			return hasUnreleasedPoint(companyId, userId, orderId, point, true);
+		}
+		if (point <= 0) {
+			return false;
+		}
+		try {
+			long surplus =
+					frozenOf(loadMember(companyId, userId)) - Math.max(0, explainedFrozenByOtherOpenOrders);
+			return surplus >= point;
+		} catch (RuntimeException e) {
+			return false;
+		}
+	}
+
+	@Override
 	@Transactional(rollbackFor = Exception.class)
 	public void releasePoint(long companyId, long userId, long orderId, int point, boolean alreadyConfirmed) {
 		if (point <= 0) {

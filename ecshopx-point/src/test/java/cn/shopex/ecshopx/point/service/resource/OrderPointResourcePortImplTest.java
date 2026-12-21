@@ -107,6 +107,18 @@ class OrderPointResourcePortImplTest {
 	}
 
 	@Test
+	void unpaidLeftoverFalseWhenFrozenExplainedByOtherOpenOrders() {
+		when(pointMemberMapper.selectOne(any())).thenReturn(member(80L, 20L));
+		assertThat(port.hasUnreleasedPoint(1L, 9L, 100L, 20, false, 20)).isFalse();
+	}
+
+	@Test
+	void unpaidLeftoverTrueWhenSurplusCoversThisOrder() {
+		when(pointMemberMapper.selectOne(any())).thenReturn(member(80L, 40L));
+		assertThat(port.hasUnreleasedPoint(1L, 9L, 100L, 20, false, 20)).isTrue();
+	}
+
+	@Test
 	void releaseAlreadyConfirmedDelegatesToCancelReturn() {
 		port.releasePoint(1L, 9L, 100L, 20, true);
 		verify(pointMemberCancelOrderReturnPointsService).cancelOrderReturnBackPoints(9L, 1L, 20, 100L);

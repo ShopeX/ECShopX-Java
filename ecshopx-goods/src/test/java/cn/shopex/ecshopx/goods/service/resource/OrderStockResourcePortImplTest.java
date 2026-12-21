@@ -144,6 +144,18 @@ class OrderStockResourcePortImplTest {
 	}
 
 	@Test
+	void leftoverReleaseQtyIsZeroWhenOpenOrdersExplainAllFrozen() {
+		when(itemsMapper.selectOne(any())).thenReturn(item(16L, 10, 4));
+		assertEquals(0, port.leftoverReleaseQty(1L, line(16L, 2), 4));
+	}
+
+	@Test
+	void leftoverReleaseQtyCapsToSurplusFreeze() {
+		when(itemsMapper.selectOne(any())).thenReturn(item(16L, 10, 3));
+		assertEquals(1, port.leftoverReleaseQty(1L, line(16L, 2), 2));
+	}
+
+	@Test
 	void freezeStockSkipsLimitAndSeckillQuotaLines() {
 		OrderResourceLine limit =
 				new OrderResourceLine(1L, 16L, 2, "LIMIT", 0L, 88L, 0, "logistics", "normal", false, false);

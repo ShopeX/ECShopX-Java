@@ -73,11 +73,29 @@ public class NormalOrderPartialCancelRestorePortImpl implements NormalOrderParti
 							.eq(NormalOrders::getCompanyId, companyId)
 							.eq(NormalOrders::getOrderId, orderId)
 							.set(NormalOrders::getOrderStatus, "PAYED"));
-			normalOrdersItemsMapper.update(
-					null,
-					new LambdaUpdateWrapper<NormalOrdersItems>()
-							.eq(NormalOrdersItems::getOrderId, orderId)
-							.set(NormalOrdersItems::getCancelItemNum, 0));
+			Map<Long, Integer> rejectedQty = thisApprovalQty(companyId, aftersalesBn);
+			List<NormalOrdersItems> items =
+					normalOrdersItemsMapper.selectList(
+							new LambdaQueryWrapper<NormalOrdersItems>()
+									.eq(NormalOrdersItems::getCompanyId, companyId)
+									.eq(NormalOrdersItems::getOrderId, orderId));
+			if (items != null) {
+				for (NormalOrdersItems item : items) {
+					if (item == null || item.getId() == null) {
+						continue;
+					}
+					int rejected = Math.max(0, rejectedQty.getOrDefault(item.getId(), 0));
+					if (rejected <= 0) {
+						continue;
+					}
+					int kept = Math.max(0, (item.getCancelItemNum() == null ? 0 : item.getCancelItemNum()) - rejected);
+					normalOrdersItemsMapper.update(
+							null,
+							new LambdaUpdateWrapper<NormalOrdersItems>()
+									.eq(NormalOrdersItems::getId, item.getId())
+									.set(NormalOrdersItems::getCancelItemNum, kept));
+				}
+			}
 			return;
 		}
 		orderCancelResourceReleaseService.releaseAlreadyCanceledQty(

@@ -145,6 +145,55 @@ public class OrderCouponResourcePortImpl implements OrderCouponResourcePort {
 
 	@Override
 	@Transactional(rollbackFor = Exception.class)
+	public void releaseCouponCodes(
+			long companyId, long userId, long orderId, boolean alreadyConfirmed, List<String> codes) {
+		if (CollectionUtils.isEmpty(codes)) {
+			return;
+		}
+		java.util.LinkedHashSet<String> wanted = new java.util.LinkedHashSet<>();
+		for (String raw : codes) {
+			if (StringUtils.hasText(raw)) {
+				wanted.add(raw.trim());
+			}
+		}
+		if (wanted.isEmpty()) {
+			return;
+		}
+		if (alreadyConfirmed) {
+			for (UserDiscount row : consumedCouponsForOrder(companyId, userId, orderId)) {
+				if (row == null || !StringUtils.hasText(row.getCode()) || !wanted.contains(row.getCode().trim())) {
+					continue;
+				}
+				if (row.getStatus() != null && row.getStatus() == 1) {
+					continue;
+				}
+				if (orderCancelUserDiscountRestorePort != null) {
+					orderCancelUserDiscountRestorePort.callbackUserCard(row.getCode(), orderId);
+				}
+			}
+			return;
+		}
+		for (UserDiscount row : lockedCouponsForOrder(companyId, userId, orderId)) {
+			if (row == null || !StringUtils.hasText(row.getCode()) || !wanted.contains(row.getCode().trim())) {
+				continue;
+			}
+			if (!isUnusedStatus(row.getStatus()) || lockOrderIdOf(row) != orderId) {
+				continue;
+			}
+			assertUpdated(userDiscountMapper.update(
+					null,
+					new LambdaUpdateWrapper<UserDiscount>()
+							.eq(UserDiscount::getId, row.getId())
+							.eq(UserDiscount::getCompanyId, companyId)
+							.eq(UserDiscount::getUserId, userId)
+							.eq(UserDiscount::getLockOrderId, orderId)
+							.in(UserDiscount::getStatus, UNUSED_STATUSES)
+							.set(UserDiscount::getLockOrderId, 0L)));
+		}
+	}
+
+	@Override
+	@Transactional(rollbackFor = Exception.class)
 	public void releaseCoupon(long companyId, long userId, long orderId, boolean alreadyConfirmed) {
 		if (alreadyConfirmed) {
 			for (UserDiscount row : consumedCouponsForOrder(companyId, userId, orderId)) {

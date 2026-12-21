@@ -130,6 +130,113 @@ public class OrderStockResourcePortImpl implements OrderStockResourcePort {
 	}
 
 	@Override
+	public int leftoverReleaseQty(long companyId, OrderResourceLine line, int explainedOpenFreeze) {
+		if (line == null || line.getQty() <= 0 || line.getItemId() <= 0L) {
+			return 0;
+		}
+		String poolSkip = line.getPoolType() == null ? "" : line.getPoolType().trim().toUpperCase(Locale.ROOT);
+		if ("LIMIT".equals(poolSkip) || "SECKILL_QUOTA".equals(poolSkip)) {
+			return 0;
+		}
+		try {
+			int surplus = Math.max(0, frozenOf(companyId, line) - Math.max(0, explainedOpenFreeze));
+			return Math.min(line.getQty(), surplus);
+		} catch (RuntimeException ignored) {
+			return 0;
+		}
+	}
+
+	@Override
+	public boolean sharesFrozenPool(long companyId, OrderResourceLine leftover, OrderResourceLine open) {
+		if (leftover == null || open == null || leftover.getItemId() <= 0L || open.getItemId() <= 0L) {
+			return false;
+		}
+		if (leftover.getItemId() != open.getItemId()) {
+			return false;
+		}
+		return frozenPoolKey(companyId, leftover).equals(frozenPoolKey(companyId, open))
+				|| dualTouches(leftover, open);
+	}
+
+	private String frozenPoolKey(long companyId, OrderResourceLine line) {
+		if (line.isPresale()) {
+			long supplierItemId = 0L;
+			try {
+				supplierItemId = supplierItemIdOfPlatform(companyId, line.getItemId());
+			} catch (RuntimeException ignored) {
+				supplierItemId = 0L;
+			}
+			return supplierItemId > 0L ? "PRESALE_SUPPLIER:" + supplierItemId : "PRESALE_PLATFORM:" + line.getItemId();
+		}
+		String orderClass = line.getOrderClass() == null ? "" : line.getOrderClass().toLowerCase(Locale.ROOT);
+		if ("pointsmall".equals(orderClass) || "POINTSMALL".equalsIgnoreCase(line.getPoolType())) {
+			return "POINTSMALL:" + line.getItemId();
+		}
+		if ("seckill".equals(orderClass)) {
+			return "SECKILL:" + line.getSupplierId() + ":" + line.getItemId();
+		}
+		if ("groups".equals(orderClass)) {
+			return "GROUP:" + line.getSupplierId() + ":" + line.getItemId();
+		}
+		if ("employee_purchase".equals(orderClass) || "normal_employee_purchase".equals(orderClass)) {
+			if (line.getSupplierId() > 0L) {
+				return "EMPLOYEE:" + line.getSupplierId() + ":" + line.getItemId();
+			}
+			return "PLATFORM:" + line.getItemId();
+		}
+		String pool = line.getPoolType() == null ? "" : line.getPoolType().toUpperCase(Locale.ROOT);
+		if ("DUAL".equals(pool) || "MERGED".equals(pool)) {
+			return "DUAL:" + line.getDistributorId() + ":" + line.getItemId();
+		}
+		if ("DISTRIBUTOR".equals(pool) || "SHOP".equals(pool)) {
+			return "DISTRIBUTOR:" + line.getDistributorId() + ":" + line.getItemId();
+		}
+		if ("SUPPLIER".equals(pool)) {
+			long supplierItemId = line.getSupplierId();
+			try {
+				supplierItemId = resolveSupplierItemId(companyId, line);
+			} catch (RuntimeException ignored) {
+				supplierItemId = line.getSupplierId();
+			}
+			return "SUPPLIER:" + supplierItemId;
+		}
+		return "PLATFORM:" + line.getItemId();
+	}
+
+	private static boolean dualTouches(OrderResourceLine leftover, OrderResourceLine open) {
+		String left = leftover.getPoolType() == null ? "" : leftover.getPoolType().toUpperCase(Locale.ROOT);
+		String right = open.getPoolType() == null ? "" : open.getPoolType().toUpperCase(Locale.ROOT);
+		boolean leftDual = "DUAL".equals(left) || "MERGED".equals(left);
+		boolean rightDual = "DUAL".equals(right) || "MERGED".equals(right);
+		if (!leftDual && !rightDual) {
+			return false;
+		}
+		if (leftover.isPresale() || open.isPresale()) {
+			return false;
+		}
+		String leftClass = leftover.getOrderClass() == null ? "" : leftover.getOrderClass().toLowerCase(Locale.ROOT);
+		String rightClass = open.getOrderClass() == null ? "" : open.getOrderClass().toLowerCase(Locale.ROOT);
+		if ("seckill".equals(leftClass)
+				|| "seckill".equals(rightClass)
+				|| "groups".equals(leftClass)
+				|| "groups".equals(rightClass)
+				|| "pointsmall".equals(leftClass)
+				|| "pointsmall".equals(rightClass)) {
+			return false;
+		}
+		boolean leftStore = leftDual || "DISTRIBUTOR".equals(left) || "SHOP".equals(left);
+		boolean rightStore = rightDual || "DISTRIBUTOR".equals(right) || "SHOP".equals(right);
+		boolean leftWarehouse =
+				leftDual || "PLATFORM".equals(left) || "SUPPLIER".equals(left) || left.isEmpty();
+		boolean rightWarehouse =
+				rightDual || "PLATFORM".equals(right) || "SUPPLIER".equals(right) || right.isEmpty();
+		if (leftStore && rightStore && leftover.getDistributorId() == open.getDistributorId()) {
+			return true;
+		}
+		return leftWarehouse && rightWarehouse;
+	}
+
+	@Override
 	public boolean hasFrozenCovering(long companyId, long orderId, List<OrderResourceLine> lines) {
 		if (lines == null || lines.isEmpty()) {
 			return false;

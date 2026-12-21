@@ -113,8 +113,7 @@ public class AftersalesAgreedCouponRestoreService implements AftersalesAgreedCou
 								.eq(AftersalesDetail::getCompanyId, companyId)
 								.eq(AftersalesDetail::getOrderId, String.valueOf(orderId)));
 
-		boolean anyCoupon = false;
-		boolean allCouponsFullyAgreed = true;
+		List<String> eligibleCodes = new ArrayList<>();
 		for (Map.Entry<String, List<NormalOrdersItems>> entry : couponToLines.entrySet()) {
 			List<NormalOrdersItems> linesForCoupon = new ArrayList<>();
 			for (NormalOrdersItems line : entry.getValue()) {
@@ -127,7 +126,6 @@ public class AftersalesAgreedCouponRestoreService implements AftersalesAgreedCou
 			if (linesForCoupon.isEmpty()) {
 				continue;
 			}
-			anyCoupon = true;
 			boolean allLinesFullyAgreed = true;
 			for (NormalOrdersItems line : linesForCoupon) {
 				int purchaseQty = line.getNum();
@@ -137,11 +135,11 @@ public class AftersalesAgreedCouponRestoreService implements AftersalesAgreedCou
 					break;
 				}
 			}
-			if (!allLinesFullyAgreed) {
-				allCouponsFullyAgreed = false;
+			if (allLinesFullyAgreed) {
+				eligibleCodes.add(entry.getKey());
 			}
 		}
-		if (!anyCoupon || !allCouponsFullyAgreed) {
+		if (eligibleCodes.isEmpty()) {
 			return;
 		}
 		NormalOrders order =
@@ -153,15 +151,15 @@ public class AftersalesAgreedCouponRestoreService implements AftersalesAgreedCou
 		long userId = order == null || order.getUserId() == null ? 0L : order.getUserId();
 		try {
 			if (orderCouponResourcePort != null) {
-				orderCouponResourcePort.releaseCoupon(companyId, userId, orderId, true);
+				orderCouponResourcePort.releaseCouponCodes(companyId, userId, orderId, true, eligibleCodes);
 			} else if (orderCancelUserDiscountRestorePort != null) {
-				for (String couponCode : couponToLines.keySet()) {
+				for (String couponCode : eligibleCodes) {
 					orderCancelUserDiscountRestorePort.callbackUserCard(couponCode, orderId);
 				}
 			}
 		} catch (Exception e) {
 			log.debug(
-					"[aftersalesAgreedCouponRestore] releaseCoupon failed, orderId={}",
+					"[aftersalesAgreedCouponRestore] releaseCouponCodes failed, orderId={}",
 					orderId,
 					e);
 		}

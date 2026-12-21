@@ -237,7 +237,8 @@ public class AftersalesReviewService {
 				throw new ResourceException("售后单数据异常");
 			}
 			if (Boolean.TRUE.equals(a.getIsPartialCancel())) {
-				normalOrderPartialCancelRestorePort.partialCancelRestore(companyId, orderId, false);
+				normalOrderPartialCancelRestorePort.partialCancelRestore(
+						companyId, orderId, false, aftersalesBn);
 			} else {
 				List<AftersalesDetail> details =
 						aftersalesDetailMapper.selectList(

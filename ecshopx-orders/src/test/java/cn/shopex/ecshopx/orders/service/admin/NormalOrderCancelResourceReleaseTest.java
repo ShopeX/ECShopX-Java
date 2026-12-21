@@ -1,6 +1,7 @@
 package cn.shopex.ecshopx.orders.service.admin;
 
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
@@ -234,10 +235,17 @@ class NormalOrderCancelResourceReleaseTest {
 
 		order.setOrderStatus("CANCEL");
 		item.setCancelItemNum(2);
-		when(stockPort.hasFrozenCovering(eq(1L), eq(100L), anyList())).thenReturn(false);
+		when(stockPort.leftoverReleaseQty(eq(1L), any(), anyInt())).thenReturn(0);
 		when(couponPort.hasUnreleasedCoupon(1L, 9L, 100L, false)).thenReturn(true);
-		when(pointPort.hasUnreleasedPoint(1L, 9L, 100L, 20, false)).thenReturn(true);
+		when(pointPort.hasUnreleasedPoint(eq(1L), eq(9L), eq(100L), eq(20), eq(false), anyInt()))
+				.thenReturn(true);
 		when(quotaPort.hasUnreleasedQuota(1L, 100L)).thenReturn(true);
+		OrderPromotions limit = new OrderPromotions();
+		limit.setMoid(100L);
+		limit.setItemId(200L);
+		limit.setActivityId(88L);
+		limit.setActivityType("limited_buy");
+		when(orderPromotionsMapper.selectList(any())).thenReturn(List.of(limit));
 		org.mockito.Mockito.doNothing().when(couponPort).releaseCoupon(1L, 9L, 100L, false);
 		when(normalOrdersMapper.selectCount(any())).thenReturn(0L, 1L);
 		when(normalOrdersMapper.selectList(any())).thenReturn(List.of(order));
@@ -248,6 +256,81 @@ class NormalOrderCancelResourceReleaseTest {
 		verify(couponPort, times(3)).releaseCoupon(1L, 9L, 100L, false);
 		verify(pointPort).releasePoint(1L, 9L, 100L, 20, false);
 		verify(quotaPort).releaseQuota(eq(1L), eq(9L), eq(100L), anyList());
+	}
+
+	@Test
+	void sharedPoolLeftoverRetryDoesNotReleaseStockWhenSurplusIsZero() {
+		NormalOrders order = unpaidOrder();
+		order.setOrderStatus("CANCEL");
+		NormalOrdersItems item = unpaidItem(2, 0, 2);
+		when(normalOrdersMapper.selectCount(any())).thenReturn(0L, 1L);
+		when(normalOrdersMapper.selectList(any())).thenReturn(List.of(order));
+		NormalOrdersItems live = unpaidItem(2, 0, 0);
+		live.setId(21L);
+		live.setOrderId(200L);
+		when(normalOrdersItemsMapper.selectList(any())).thenReturn(List.of(item), List.of(live));
+		when(orderPromotionsMapper.selectList(any())).thenReturn(List.of());
+		when(stockPort.sharesFrozenPool(eq(1L), any(), any())).thenReturn(true);
+		when(stockPort.leftoverReleaseQty(eq(1L), any(), anyInt()))
+				.thenAnswer(
+						invocation -> {
+							int explained = invocation.getArgument(2);
+							return explained >= 2 ? 0 : 2;
+						});
+		when(couponPort.hasUnreleasedCoupon(1L, 9L, 100L, false)).thenReturn(true);
+
+		cronService.scheduleCancelOrders();
+
+		verify(stockPort, never()).releaseStock(eq(1L), eq(100L), anyList());
+		verify(couponPort).releaseCoupon(1L, 9L, 100L, false);
+	}
+
+	@Test
+	void unpaidLeftoverRetryDoesNotReleasePointWhenFrozenBelongsToAnotherOpenOrder() {
+		NormalOrders order = unpaidOrder();
+		order.setOrderStatus("CANCEL");
+		NormalOrdersItems item = unpaidItem(2, 0, 2);
+		NormalOrders otherOpen = unpaidOrder();
+		otherOpen.setOrderId(200L);
+		otherOpen.setOrderStatus("NOTPAY");
+		when(normalOrdersMapper.selectCount(any())).thenReturn(0L, 1L);
+		when(normalOrdersMapper.selectList(any())).thenReturn(List.of(order), List.of(otherOpen));
+		when(normalOrdersItemsMapper.selectList(any())).thenReturn(List.of(item));
+		when(orderPromotionsMapper.selectList(any())).thenReturn(List.of());
+		when(pointPort.hasUnreleasedPoint(eq(1L), eq(9L), eq(100L), eq(20), eq(false), anyInt()))
+				.thenAnswer(invocation -> invocation.<Integer>getArgument(5) < 20);
+
+		cronService.scheduleCancelOrders();
+
+		verify(pointPort, never()).releasePoint(1L, 9L, 100L, 20, false);
+	}
+
+	@Test
+	void leftoverQuotaRetrySkipsSeckillUserBuyCounters() {
+		NormalOrders order = unpaidOrder();
+		order.setOrderStatus("CANCEL");
+		order.setOrderClass("seckill");
+		NormalOrdersItems item = unpaidItem(2, 0, 2);
+		item.setActId(77L);
+		when(normalOrdersMapper.selectCount(any())).thenReturn(0L, 1L);
+		when(normalOrdersMapper.selectList(any())).thenReturn(List.of(order));
+		when(normalOrdersItemsMapper.selectList(any())).thenReturn(List.of(item));
+		when(orderPromotionsMapper.selectList(any())).thenReturn(List.of());
+
+		cronService.scheduleCancelOrders();
+
+		verify(quotaPort, never())
+				.releaseQuota(
+						eq(1L),
+						eq(9L),
+						eq(100L),
+						argThat(
+								lines ->
+										lines.stream()
+												.anyMatch(
+														line ->
+																"SECKILL_QUOTA"
+																		.equalsIgnoreCase(line.getPoolType()))));
 	}
 
 	@Test
