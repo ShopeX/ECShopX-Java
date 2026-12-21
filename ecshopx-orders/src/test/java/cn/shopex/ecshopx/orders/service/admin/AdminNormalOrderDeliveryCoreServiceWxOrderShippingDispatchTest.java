@@ -58,6 +58,7 @@ import org.springframework.transaction.support.SimpleTransactionStatus;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
+import cn.shopex.ecshopx.orders.service.resource.OrderFulfillResourceServiceTestSupport;
 
 @ExtendWith(MockitoExtension.class)
 class AdminNormalOrderDeliveryCoreServiceWxOrderShippingDispatchTest {
@@ -150,6 +151,8 @@ class AdminNormalOrderDeliveryCoreServiceWxOrderShippingDispatchTest {
 						wxOrderShippingDispatchPublisher,
 						thirdPartyTradeUpdateDispatchPublisher,
 						normalOrderDeliveryDispatchPublisher);
+		service.setOrderFulfillResourceService(
+				OrderFulfillResourceServiceTestSupport.real(normalOrdersMapper, normalOrdersItemsMapper));
 
 		when(orderValiditySettingRedisReadService.readPlatformSetting(any(Long.class)))
 				.thenReturn(Map.of("order_finish_time", 7));

@@ -90,7 +90,7 @@ public class ServiceOrderZitiWriteoffService {
 		this.wxOrderShippingDispatchPublisher = wxOrderShippingDispatchPublisher;
 	}
 
-	@Autowired(required = false)
+	@Autowired
 	public void setOrderFulfillResourceService(OrderFulfillResourceService orderFulfillResourceService) {
 		this.orderFulfillResourceService = orderFulfillResourceService;
 	}
@@ -140,9 +140,7 @@ public class ServiceOrderZitiWriteoffService {
 			throw new ResourceException("订单状态已变更，无法核销");
 		}
 
-		if (orderFulfillResourceService != null) {
-			orderFulfillResourceService.fulfillRemaining(companyId, orderId);
-		}
+		orderFulfillResourceService.fulfillRemaining(companyId, orderId);
 
 		NormalOrders snap =
 				normalOrdersMapper.selectOne(

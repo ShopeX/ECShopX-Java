@@ -46,6 +46,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
+import cn.shopex.ecshopx.orders.service.resource.OrderFulfillResourceServiceTestSupport;
 
 @ExtendWith(MockitoExtension.class)
 class OrdersTradeFinishNormalOrderPaySuccessApplyServiceTest {
@@ -102,6 +103,7 @@ class OrdersTradeFinishNormalOrderPaySuccessApplyServiceTest {
 						mock(cn.shopex.ecshopx.common.resource.OrderCouponResourcePort.class),
 						mock(cn.shopex.ecshopx.common.resource.OrderPointResourcePort.class),
 						mock(cn.shopex.ecshopx.common.resource.OrderQuotaResourcePort.class));
+		service.setOrderFulfillResourceService(OrderFulfillResourceServiceTestSupport.mockNoop());
 
 		Map<String, Object> payload = new LinkedHashMap<>();
 		payload.put("trade_state", "SUCCESS");
@@ -155,6 +157,7 @@ class OrdersTradeFinishNormalOrderPaySuccessApplyServiceTest {
 						mock(cn.shopex.ecshopx.common.resource.OrderCouponResourcePort.class),
 						mock(cn.shopex.ecshopx.common.resource.OrderPointResourcePort.class),
 						mock(cn.shopex.ecshopx.common.resource.OrderQuotaResourcePort.class));
+		service.setOrderFulfillResourceService(OrderFulfillResourceServiceTestSupport.mockNoop());
 
 		Map<String, Object> payload = successPayload(1L, 600L, "normal_normal");
 
@@ -190,6 +193,7 @@ class OrdersTradeFinishNormalOrderPaySuccessApplyServiceTest {
 						mock(cn.shopex.ecshopx.common.resource.OrderCouponResourcePort.class),
 						mock(cn.shopex.ecshopx.common.resource.OrderPointResourcePort.class),
 						mock(cn.shopex.ecshopx.common.resource.OrderQuotaResourcePort.class));
+		service.setOrderFulfillResourceService(OrderFulfillResourceServiceTestSupport.mockNoop());
 
 		assertTrue(service.markPayedIfNeeded(successPayload(1L, 700L, "normal_normal")).isEmpty());
 		verify(normalOrdersMapper).update(any(), any());
@@ -215,6 +219,7 @@ class OrdersTradeFinishNormalOrderPaySuccessApplyServiceTest {
 						mock(cn.shopex.ecshopx.common.resource.OrderCouponResourcePort.class),
 						mock(cn.shopex.ecshopx.common.resource.OrderPointResourcePort.class),
 						mock(cn.shopex.ecshopx.common.resource.OrderQuotaResourcePort.class));
+		service.setOrderFulfillResourceService(OrderFulfillResourceServiceTestSupport.mockNoop());
 
 		Map<String, Object> payload = new LinkedHashMap<>();
 		payload.put("trade_state", "SUCCESS");
@@ -259,6 +264,7 @@ class OrdersTradeFinishNormalOrderPaySuccessApplyServiceTest {
 						mock(cn.shopex.ecshopx.common.resource.OrderCouponResourcePort.class),
 						mock(cn.shopex.ecshopx.common.resource.OrderPointResourcePort.class),
 						mock(cn.shopex.ecshopx.common.resource.OrderQuotaResourcePort.class));
+		service.setOrderFulfillResourceService(OrderFulfillResourceServiceTestSupport.mockNoop());
 
 		Map<String, Object> payload = new LinkedHashMap<>();
 		payload.put("trade_state", "SUCCESS");
@@ -307,6 +313,7 @@ class OrdersTradeFinishNormalOrderPaySuccessApplyServiceTest {
 					mock(cn.shopex.ecshopx.common.resource.OrderCouponResourcePort.class),
 					mock(cn.shopex.ecshopx.common.resource.OrderPointResourcePort.class),
 					mock(cn.shopex.ecshopx.common.resource.OrderQuotaResourcePort.class));
+		service.setOrderFulfillResourceService(OrderFulfillResourceServiceTestSupport.mockNoop());
 
 		Map<String, Object> payload = new LinkedHashMap<>();
 		payload.put("trade_state", "SUCCESS");
@@ -351,6 +358,7 @@ class OrdersTradeFinishNormalOrderPaySuccessApplyServiceTest {
 					mock(cn.shopex.ecshopx.common.resource.OrderCouponResourcePort.class),
 					mock(cn.shopex.ecshopx.common.resource.OrderPointResourcePort.class),
 					mock(cn.shopex.ecshopx.common.resource.OrderQuotaResourcePort.class));
+		service.setOrderFulfillResourceService(OrderFulfillResourceServiceTestSupport.mockNoop());
 
 		Map<String, Object> payload = new LinkedHashMap<>();
 		payload.put("trade_state", "SUCCESS");
@@ -391,6 +399,7 @@ class OrdersTradeFinishNormalOrderPaySuccessApplyServiceTest {
 					mock(cn.shopex.ecshopx.common.resource.OrderCouponResourcePort.class),
 					mock(cn.shopex.ecshopx.common.resource.OrderPointResourcePort.class),
 					mock(cn.shopex.ecshopx.common.resource.OrderQuotaResourcePort.class));
+		service.setOrderFulfillResourceService(OrderFulfillResourceServiceTestSupport.mockNoop());
 
 		Map<String, Object> payload = new LinkedHashMap<>();
 		payload.put("trade_state", "SUCCESS");
@@ -428,6 +437,7 @@ class OrdersTradeFinishNormalOrderPaySuccessApplyServiceTest {
 						mock(cn.shopex.ecshopx.common.resource.OrderCouponResourcePort.class),
 						mock(cn.shopex.ecshopx.common.resource.OrderPointResourcePort.class),
 						mock(cn.shopex.ecshopx.common.resource.OrderQuotaResourcePort.class));
+		service.setOrderFulfillResourceService(OrderFulfillResourceServiceTestSupport.mockNoop());
 
 		Map<String, Object> payload = new LinkedHashMap<>();
 		payload.put("trade_state", "SUCCESS");
@@ -469,6 +479,7 @@ class OrdersTradeFinishNormalOrderPaySuccessApplyServiceTest {
 						mock(cn.shopex.ecshopx.common.resource.OrderCouponResourcePort.class),
 						mock(cn.shopex.ecshopx.common.resource.OrderPointResourcePort.class),
 						mock(cn.shopex.ecshopx.common.resource.OrderQuotaResourcePort.class));
+		service.setOrderFulfillResourceService(OrderFulfillResourceServiceTestSupport.mockNoop());
 		Map<String, Object> payload = successPayload(1L, 9010L, "normal_normal");
 		payload.put("trade_id", "trade-deposit");
 
@@ -513,6 +524,7 @@ class OrdersTradeFinishNormalOrderPaySuccessApplyServiceTest {
 					mock(cn.shopex.ecshopx.common.resource.OrderCouponResourcePort.class),
 					mock(cn.shopex.ecshopx.common.resource.OrderPointResourcePort.class),
 					mock(cn.shopex.ecshopx.common.resource.OrderQuotaResourcePort.class));
+		service.setOrderFulfillResourceService(OrderFulfillResourceServiceTestSupport.mockNoop());
 		Map<String, Object> payload = successPayload(1L, 9011L, "normal_normal");
 		payload.put("trade_id", "trade-full");
 
@@ -658,6 +670,7 @@ class OrdersTradeFinishNormalOrderPaySuccessApplyServiceTest {
 					mock(cn.shopex.ecshopx.common.resource.OrderCouponResourcePort.class),
 					mock(cn.shopex.ecshopx.common.resource.OrderPointResourcePort.class),
 					mock(cn.shopex.ecshopx.common.resource.OrderQuotaResourcePort.class));
+		service.setOrderFulfillResourceService(OrderFulfillResourceServiceTestSupport.mockNoop());
 		Map<String, Object> payload = successPayload(1L, 9012L, "normal_normal");
 		payload.put("presale_node_type", "tail");
 		payload.put("trade_id", tradeId);
@@ -713,6 +726,7 @@ class OrdersTradeFinishNormalOrderPaySuccessApplyServiceTest {
 					mock(cn.shopex.ecshopx.common.resource.OrderCouponResourcePort.class),
 					mock(cn.shopex.ecshopx.common.resource.OrderPointResourcePort.class),
 					mock(cn.shopex.ecshopx.common.resource.OrderQuotaResourcePort.class));
+		service.setOrderFulfillResourceService(OrderFulfillResourceServiceTestSupport.mockNoop());
 		Map<String, Object> payload = successPayload(1L, 9012L, "normal_normal");
 		payload.put("pay_fee", payFee);
 		payload.put("trade_id", tradeId);
@@ -789,16 +803,19 @@ class OrdersTradeFinishNormalOrderPaySuccessApplyServiceTest {
 		SupplierOrderMapper supplierOrderMapper = mock(SupplierOrderMapper.class);
 		when(supplierOrderMapper.update(any(), any())).thenReturn(1);
 		lastTradeUpdatePublisher = mock(ThirdPartyTradeUpdateDispatchPublisher.class);
-		return new OrdersTradeFinishNormalOrderPaySuccessApplyService(
-				normalOrdersMapper,
-				normalOrdersItemsMapper,
-				orderAssociationsMapper,
-				supplierOrderMapper,
-				orderValiditySettingRedisReadService,
-				presalePaymentStateService,
-				lastTradeUpdatePublisher,
-				mock(cn.shopex.ecshopx.common.resource.OrderCouponResourcePort.class),
-				mock(cn.shopex.ecshopx.common.resource.OrderPointResourcePort.class),
-				mock(cn.shopex.ecshopx.common.resource.OrderQuotaResourcePort.class));
+		OrdersTradeFinishNormalOrderPaySuccessApplyService service =
+				new OrdersTradeFinishNormalOrderPaySuccessApplyService(
+						normalOrdersMapper,
+						normalOrdersItemsMapper,
+						orderAssociationsMapper,
+						supplierOrderMapper,
+						orderValiditySettingRedisReadService,
+						presalePaymentStateService,
+						lastTradeUpdatePublisher,
+						mock(cn.shopex.ecshopx.common.resource.OrderCouponResourcePort.class),
+						mock(cn.shopex.ecshopx.common.resource.OrderPointResourcePort.class),
+						mock(cn.shopex.ecshopx.common.resource.OrderQuotaResourcePort.class));
+		service.setOrderFulfillResourceService(OrderFulfillResourceServiceTestSupport.mockNoop());
+		return service;
 	}
 }

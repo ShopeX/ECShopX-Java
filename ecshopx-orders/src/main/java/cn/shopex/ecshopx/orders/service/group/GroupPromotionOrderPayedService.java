@@ -65,7 +65,7 @@ public class GroupPromotionOrderPayedService {
 	private final ThirdPartyTradeUpdateDispatchPublisher thirdPartyTradeUpdateDispatchPublisher;
 	private OrderFulfillResourceService orderFulfillResourceService;
 
-	@Autowired(required = false)
+	@Autowired
 	public void setOrderFulfillResourceService(OrderFulfillResourceService orderFulfillResourceService) {
 		this.orderFulfillResourceService = orderFulfillResourceService;
 	}
@@ -88,7 +88,7 @@ public class GroupPromotionOrderPayedService {
 		if (memberId > 0L) {
 			granted = addNewRights(companyId, memberId, orderId);
 		}
-		if (granted && orderFulfillResourceService != null) {
+		if (granted) {
 			orderFulfillResourceService.fulfillRemaining(companyId, orderId);
 		}
 	}

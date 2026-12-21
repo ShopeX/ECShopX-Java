@@ -84,6 +84,7 @@ import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.transaction.TransactionStatus;
 import org.springframework.transaction.support.TransactionCallback;
 import org.springframework.transaction.support.TransactionTemplate;
+import cn.shopex.ecshopx.orders.service.resource.OrderFulfillResourceServiceTestSupport;
 
 /**
  * Covers the wxapp (WeChat mini-program) synchronous payment SUCCESS path: when {@link OrdersPaymentDoPaymentService}
@@ -729,6 +730,7 @@ class OrdersPaymentDoPaymentServiceWxappSyncTradeFinishPublishTest {
 					mock(cn.shopex.ecshopx.common.resource.OrderCouponResourcePort.class),
 					mock(cn.shopex.ecshopx.common.resource.OrderPointResourcePort.class),
 					mock(cn.shopex.ecshopx.common.resource.OrderQuotaResourcePort.class));
+			apply.setOrderFulfillResourceService(OrderFulfillResourceServiceTestSupport.mockNoop());
 			reconcile = new OrdersTradeFinishReconcileService(orders, tradeMapper, apply, refundService);
 
 			lenient().when(tradeMapper.selectOne(any())).thenAnswer(call -> {

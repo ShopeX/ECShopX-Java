@@ -38,6 +38,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
@@ -55,6 +56,7 @@ import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
+import cn.shopex.ecshopx.orders.service.resource.OrderFulfillResourceServiceTestSupport;
 
 @ExtendWith(MockitoExtension.class)
 @MockitoSettings(strictness = Strictness.LENIENT)
@@ -127,11 +129,15 @@ class AdminNormalOrderDeliveryUploadRemainingTest {
 
 	private final List<String> itemLineUpdateSql = new ArrayList<>();
 	private final List<String> normalOrderUpdateSql = new ArrayList<>();
+	private final AtomicBoolean casQtyWritten = new AtomicBoolean();
 
 	@BeforeEach
 	void setUp() {
+		service.setOrderFulfillResourceService(
+				OrderFulfillResourceServiceTestSupport.real(normalOrdersMapper, normalOrdersItemsMapper));
 		itemLineUpdateSql.clear();
 		normalOrderUpdateSql.clear();
+		casQtyWritten.set(false);
 		if (!TransactionSynchronizationManager.isSynchronizationActive()) {
 			TransactionSynchronizationManager.initSynchronization();
 		}
@@ -159,8 +165,11 @@ class AdminNormalOrderDeliveryUploadRemainingTest {
 						inv -> {
 							Object w = inv.getArgument(1);
 							if (w instanceof LambdaUpdateWrapper<?> uw) {
-								itemLineUpdateSql.add(
-										String.valueOf(uw.getSqlSet()) + uw.getParamNameValuePairs());
+								String sql = String.valueOf(uw.getSqlSet()) + uw.getParamNameValuePairs();
+								itemLineUpdateSql.add(sql);
+								if (sql.contains("delivery_item_num")) {
+									casQtyWritten.set(true);
+								}
 							}
 							return 1;
 						})
@@ -206,8 +215,11 @@ class AdminNormalOrderDeliveryUploadRemainingTest {
 		NormalOrdersItems selfLine = selfLine(11L, 5, 2, 1);
 		NormalOrdersItems supplierLine = supplierLine(12L, 1, 0);
 		when(normalOrdersItemsMapper.selectList(any()))
-				.thenReturn(List.of(selfLine))
-				.thenReturn(List.of(selfLineAfterPartialShip(), supplierLine));
+				.thenAnswer(
+						inv ->
+								casQtyWritten.get()
+										? List.of(selfLineAfterPartialShip(), supplierLine)
+										: List.of(selfLine));
 
 		OrderAssociations assoc = new OrderAssociations();
 		assoc.setCompanyId(COMPANY_ID);
@@ -238,8 +250,11 @@ class AdminNormalOrderDeliveryUploadRemainingTest {
 		NormalOrdersItems lineA = selfLine(11L, 5, 2, 1);
 		NormalOrdersItems lineB = selfLine(13L, 3, 1, 0);
 		when(normalOrdersItemsMapper.selectList(any()))
-				.thenReturn(List.of(lineA, lineB))
-				.thenReturn(List.of(fullySettled(lineA, 5, 1), fullySettled(lineB, 3, 0)));
+				.thenAnswer(
+						inv ->
+								casQtyWritten.get()
+										? List.of(fullySettled(lineA, 5, 1), fullySettled(lineB, 3, 0))
+										: List.of(lineA, lineB));
 
 		service.deliverUploadWholeRemaining(batchParams(), null);
 
@@ -252,8 +267,11 @@ class AdminNormalOrderDeliveryUploadRemainingTest {
 	void batchWithoutUploadRemaining_shipsFullPurchaseQty() {
 		NormalOrdersItems selfLine = selfLine(11L, 5, 2, 1);
 		when(normalOrdersItemsMapper.selectList(any()))
-				.thenReturn(List.of(selfLine))
-				.thenReturn(List.of(fullySettled(selfLine, 5, 1)));
+				.thenAnswer(
+						inv ->
+								casQtyWritten.get()
+										? List.of(fullySettled(selfLine, 5, 1))
+										: List.of(selfLine));
 
 		service.deliveryNormalPhysical(batchParams(), null, "normal");
 

@@ -38,6 +38,7 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.data.redis.core.HashOperations;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
+import cn.shopex.ecshopx.orders.service.resource.OrderFulfillResourceServiceTestSupport;
 
 /** Exercises the callback and TradeFinish with the real presale state machine and in-memory mapper state. */
 class OrdersTradePaymentCallbackServicePresaleOwnershipTest {
@@ -114,6 +115,7 @@ class OrdersTradePaymentCallbackServicePresaleOwnershipTest {
                         mock(cn.shopex.ecshopx.common.resource.OrderCouponResourcePort.class),
                         mock(cn.shopex.ecshopx.common.resource.OrderPointResourcePort.class),
                         mock(cn.shopex.ecshopx.common.resource.OrderQuotaResourcePort.class));
+        finish.setOrderFulfillResourceService(OrderFulfillResourceServiceTestSupport.mockNoop());
         TradeMapper trades = mock(TradeMapper.class);
         OrdersTradeFinishReconcileService reconcile = new OrdersTradeFinishReconcileService(
                 orders, trades, finish, mock(cn.shopex.ecshopx.aftersales.service.AftersalesRefundService.class));

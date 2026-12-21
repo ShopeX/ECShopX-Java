@@ -223,6 +223,26 @@ class AdminNormalOrderDeliveryCoreServiceResourceTest {
 		verify(stockPort, never()).fulfillStock(eq(1L), eq(100L), anyList());
 	}
 
+	@Test
+	void splitShipOfSkuDoesNotFulfillRemainingGiftLine() {
+		when(normalOrdersItemsMapper.selectOne(any())).thenAnswer(inv -> lineSnapshot());
+		when(normalOrdersItemsMapper.selectList(any()))
+				.thenAnswer(inv -> List.of(lineSnapshot(), giftSnapshot()));
+
+		runDelivery();
+
+		verify(stockPort)
+				.fulfillStock(
+						eq(1L),
+						eq(100L),
+						argThat(
+								lines ->
+										lines.size() == 1
+												&& lines.get(0).getOrderItemId() == ITEM_ROW_ID
+												&& lines.get(0).getQty() == 2
+												&& !lines.get(0).isGift()));
+	}
+
 	private void runDelivery() {
 		TransactionTemplate tt = new TransactionTemplate(syncFiringTxManager());
 		tt.executeWithoutResult(status -> deliveryService.deliveryNormalPhysical(shipTwoOfThree(), null, "normal"));
@@ -301,6 +321,25 @@ class AdminNormalOrderDeliveryCoreServiceResourceTest {
 		line.setDistributorId(0L);
 		line.setIsTotalStore(true);
 		return line;
+	}
+
+	private NormalOrdersItems giftSnapshot() {
+		NormalOrdersItems gift = new NormalOrdersItems();
+		gift.setId(12L);
+		gift.setCompanyId(COMPANY_ID);
+		gift.setOrderId(ORDER_ID);
+		gift.setNum(1);
+		gift.setDeliveryItemNum(0);
+		gift.setCancelItemNum(0);
+		gift.setDeliveryStatus("PENDING");
+		gift.setSupplierId(0);
+		gift.setGoodsId(2L);
+		gift.setItemId(17L);
+		gift.setItemName("gift");
+		gift.setDistributorId(0L);
+		gift.setIsTotalStore(true);
+		gift.setOrderItemType("gift");
+		return gift;
 	}
 
 	private static PlatformTransactionManager syncFiringTxManager() {

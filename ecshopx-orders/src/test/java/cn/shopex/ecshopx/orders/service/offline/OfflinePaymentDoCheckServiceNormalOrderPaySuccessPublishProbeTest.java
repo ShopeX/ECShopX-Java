@@ -50,6 +50,7 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.transaction.TransactionStatus;
 import org.springframework.transaction.support.TransactionTemplate;
+import cn.shopex.ecshopx.orders.service.resource.OrderFulfillResourceServiceTestSupport;
 
 /**
  * Probe: admin offline {@code do_check} approval drives {@link OrdersTradeFinishDispatchPublisher#publish} (same
@@ -158,6 +159,7 @@ class OfflinePaymentDoCheckServiceNormalOrderPaySuccessPublishProbeTest {
                         mock(cn.shopex.ecshopx.common.resource.OrderCouponResourcePort.class),
                         mock(cn.shopex.ecshopx.common.resource.OrderPointResourcePort.class),
                         mock(cn.shopex.ecshopx.common.resource.OrderQuotaResourcePort.class));
+		applyService.setOrderFulfillResourceService(OrderFulfillResourceServiceTestSupport.mockNoop());
 		OrdersTradeFinishReconcileService reconcileService =
 				new OrdersTradeFinishReconcileService(
 						normalOrdersMapper,

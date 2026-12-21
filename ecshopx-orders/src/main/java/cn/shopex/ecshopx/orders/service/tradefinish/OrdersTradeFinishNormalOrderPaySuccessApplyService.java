@@ -122,7 +122,7 @@ public class OrdersTradeFinishNormalOrderPaySuccessApplyService {
 		this.orderPaidAssetConfirmService = orderPaidAssetConfirmService;
 	}
 
-	@Autowired(required = false)
+	@Autowired
 	public void setOrderFulfillResourceService(OrderFulfillResourceService orderFulfillResourceService) {
 		this.orderFulfillResourceService = orderFulfillResourceService;
 	}
@@ -531,27 +531,15 @@ public class OrdersTradeFinishNormalOrderPaySuccessApplyService {
 				continue;
 			}
 			itemIds.add(item.getId());
-			if (orderFulfillResourceService == null) {
-				int num = item.getNum() == null ? 0 : item.getNum();
-				normalOrdersItemsMapper.update(
-						null,
-						new LambdaUpdateWrapper<NormalOrdersItems>()
-								.eq(NormalOrdersItems::getId, item.getId())
-								.set(NormalOrdersItems::getDeliveryStatus, "DONE")
-								.set(NormalOrdersItems::getDeliveryItemNum, num)
-								.set(NormalOrdersItems::getAutoCloseAftersalesTime, autoCloseAftersalesTime));
-			}
 		}
-		if (orderFulfillResourceService != null) {
-			orderFulfillResourceService.fulfillRemaining(companyId, orderId, itemIds);
-			for (Long itemId : itemIds) {
-				normalOrdersItemsMapper.update(
-						null,
-						new LambdaUpdateWrapper<NormalOrdersItems>()
-								.eq(NormalOrdersItems::getId, itemId)
-								.set(NormalOrdersItems::getDeliveryStatus, "DONE")
-								.set(NormalOrdersItems::getAutoCloseAftersalesTime, autoCloseAftersalesTime));
-			}
+		orderFulfillResourceService.fulfillRemaining(companyId, orderId, itemIds);
+		for (Long itemId : itemIds) {
+			normalOrdersItemsMapper.update(
+					null,
+					new LambdaUpdateWrapper<NormalOrdersItems>()
+							.eq(NormalOrdersItems::getId, itemId)
+							.set(NormalOrdersItems::getDeliveryStatus, "DONE")
+							.set(NormalOrdersItems::getAutoCloseAftersalesTime, autoCloseAftersalesTime));
 		}
 		return true;
 	}

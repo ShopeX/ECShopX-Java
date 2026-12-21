@@ -82,22 +82,6 @@ public class OrderFulfillResourceService {
 			casIncreaseDeliveryQty(item, increment);
 			claimed.put(item.getId(), increment);
 		}
-		if (!claimed.isEmpty()) {
-			for (NormalOrdersItems item : before) {
-				if (item == null || item.getId() == null || claimed.containsKey(item.getId())) {
-					continue;
-				}
-				if (!isGiftLine(item)) {
-					continue;
-				}
-				int remaining = remainingFulfillable(item);
-				if (remaining <= 0) {
-					continue;
-				}
-				casIncreaseDeliveryQty(item, remaining);
-				claimed.put(item.getId(), remaining);
-			}
-		}
 		fulfillClaimed(order, before, claimed);
 	}
 
@@ -217,10 +201,6 @@ public class OrderFulfillResourceService {
 		int sent = nz(item == null ? null : item.getDeliveryItemNum());
 		int cancelled = nz(item == null ? null : item.getCancelItemNum());
 		return Math.max(0, num - sent - cancelled);
-	}
-
-	private static boolean isGiftLine(NormalOrdersItems item) {
-		return item != null && "gift".equalsIgnoreCase(safe(item.getOrderItemType()));
 	}
 
 	private static List<OrderResourceLine> stockLinesOf(List<OrderResourceLine> lines) {

@@ -136,7 +136,7 @@ public class AdminNormalOrderDeliveryCoreService {
 		this.normalOrderDeliveryDispatchPublisher = normalOrderDeliveryDispatchPublisher;
 	}
 
-	@Autowired(required = false)
+	@Autowired
 	public void setOrderFulfillResourceService(OrderFulfillResourceService orderFulfillResourceService) {
 		this.orderFulfillResourceService = orderFulfillResourceService;
 	}
@@ -261,22 +261,14 @@ public class AdminNormalOrderDeliveryCoreService {
 					.set(NormalOrdersItems::getUpdateTime, now);
 			normalOrdersItemsMapper.update(null, iu);
 		}
-		if (orderFulfillResourceService != null) {
-			Map<Long, Integer> increments = new LinkedHashMap<>();
-			for (DeliveryItemNum n : built.itemNumUpdates) {
-				int increment = n.newTotal() - n.oldSent();
-				if (increment > 0) {
-					increments.put(n.itemId(), increment);
-				}
-			}
-			orderFulfillResourceService.casAndFulfillIncrements(companyId, orderId, increments);
-		} else {
-			for (DeliveryItemNum n : built.itemNumUpdates) {
-				LambdaUpdateWrapper<NormalOrdersItems> iu = new LambdaUpdateWrapper<>();
-				iu.eq(NormalOrdersItems::getId, n.itemId()).set(NormalOrdersItems::getDeliveryItemNum, n.newTotal());
-				normalOrdersItemsMapper.update(null, iu);
+		Map<Long, Integer> increments = new LinkedHashMap<>();
+		for (DeliveryItemNum n : built.itemNumUpdates) {
+			int increment = n.newTotal() - n.oldSent();
+			if (increment > 0) {
+				increments.put(n.itemId(), increment);
 			}
 		}
+		orderFulfillResourceService.casAndFulfillIncrements(companyId, orderId, increments);
 
 		boolean hasPending = hasPendingItems(companyId, orderId);
 		Map<String, Object> validity = orderValiditySettingRedisReadService.readPlatformSetting(companyId);

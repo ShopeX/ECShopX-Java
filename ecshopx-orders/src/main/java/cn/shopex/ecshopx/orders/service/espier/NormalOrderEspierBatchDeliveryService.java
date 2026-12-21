@@ -28,6 +28,7 @@ import cn.shopex.ecshopx.orders.mapper.OrderAssociationsMapper;
 import cn.shopex.ecshopx.orders.mapper.OrdersDeliveryItemsMapper;
 import cn.shopex.ecshopx.orders.mapper.OrdersDeliveryMapper;
 import cn.shopex.ecshopx.orders.service.admin.PartialDeliveryFulfillmentReconcileService;
+import cn.shopex.ecshopx.orders.service.resource.OrderFulfillResourceService;
 import cn.shopex.ecshopx.supplier.domain.SupplierOrder;
 import cn.shopex.ecshopx.supplier.mapper.SupplierOrderMapper;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
@@ -36,7 +37,10 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataAccessException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
@@ -60,6 +64,7 @@ public class NormalOrderEspierBatchDeliveryService {
 	private final SupplierOrderMapper supplierOrderMapper;
 	private final NormalOrdersEspierDeliveryCorpResolver deliveryCorpResolver;
 	private final StringRedisTemplate stringRedisTemplate;
+	private OrderFulfillResourceService orderFulfillResourceService;
 
 	public NormalOrderEspierBatchDeliveryService(
 			NormalOrdersMapper normalOrdersMapper,
@@ -78,6 +83,11 @@ public class NormalOrderEspierBatchDeliveryService {
 		this.supplierOrderMapper = supplierOrderMapper;
 		this.deliveryCorpResolver = deliveryCorpResolver;
 		this.stringRedisTemplate = stringRedisTemplate;
+	}
+
+	@Autowired
+	public void setOrderFulfillResourceService(OrderFulfillResourceService orderFulfillResourceService) {
+		this.orderFulfillResourceService = orderFulfillResourceService;
 	}
 
 	@Transactional(rollbackFor = Exception.class)
@@ -178,6 +188,7 @@ public class NormalOrderEspierBatchDeliveryService {
 		}
 
 		int canAftersales = 0;
+		Map<Long, Integer> increments = new LinkedHashMap<>();
 		for (NormalOrdersItems it : items) {
 			OrdersDeliveryItems di = new OrdersDeliveryItems();
 			di.setCompanyId(companyId);
@@ -199,10 +210,17 @@ public class NormalOrderEspierBatchDeliveryService {
 			iu.eq(NormalOrdersItems::getId, it.getId())
 					.set(NormalOrdersItems::getDeliveryStatus, "DONE")
 					.set(NormalOrdersItems::getDeliveryTime, now)
-					.set(NormalOrdersItems::getDeliveryItemNum, num)
 					.set(NormalOrdersItems::getUpdateTime, now);
 			normalOrdersItemsMapper.update(null, iu);
+
+			int sent = it.getDeliveryItemNum() == null ? 0 : it.getDeliveryItemNum();
+			int cancelled = it.getCancelItemNum() == null ? 0 : it.getCancelItemNum();
+			int increment = Math.max(0, num - sent - cancelled);
+			if (it.getId() != null && increment > 0) {
+				increments.put(it.getId(), increment);
+			}
 		}
+		orderFulfillResourceService.casAndFulfillIncrements(companyId, orderId, increments);
 
 		boolean hasPending = hasPendingItems(companyId, orderId);
 		int finishDays = 15;

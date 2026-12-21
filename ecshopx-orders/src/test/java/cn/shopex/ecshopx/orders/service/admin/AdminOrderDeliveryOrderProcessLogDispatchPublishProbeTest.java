@@ -64,6 +64,7 @@ import org.springframework.transaction.support.SimpleTransactionStatus;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
+import cn.shopex.ecshopx.orders.service.resource.OrderFulfillResourceServiceTestSupport;
 
 /**
  * Publish probe for the admin HTTP delivery chain: {@code operator_type} / {@code operator_id} shaped like
@@ -183,6 +184,8 @@ class AdminOrderDeliveryOrderProcessLogDispatchPublishProbeTest {
 						wxOrderShippingDispatchPublisher,
 						thirdPartyTradeUpdateDispatchPublisher,
 						normalOrderDeliveryDispatchPublisher);
+		service.setOrderFulfillResourceService(
+				OrderFulfillResourceServiceTestSupport.real(normalOrdersMapper, normalOrdersItemsMapper));
 
 		OrderAssociations postDeliveryAssoc = new OrderAssociations();
 		postDeliveryAssoc.setCompanyId(100L);

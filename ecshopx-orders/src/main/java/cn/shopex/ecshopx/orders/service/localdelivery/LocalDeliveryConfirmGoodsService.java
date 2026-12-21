@@ -49,7 +49,7 @@ public class LocalDeliveryConfirmGoodsService {
 		this.localDeliveryDriver = localDeliveryDriver;
 	}
 
-	@Autowired(required = false)
+	@Autowired
 	public void setOrderFulfillResourceService(OrderFulfillResourceService orderFulfillResourceService) {
 		this.orderFulfillResourceService = orderFulfillResourceService;
 	}
@@ -99,8 +99,6 @@ public class LocalDeliveryConfirmGoodsService {
 			shansongLocalDeliveryConfirmGoodsPort.confirmGoodsReturn(companyId, no);
 		}
 
-		if (orderFulfillResourceService != null) {
-			orderFulfillResourceService.fulfillRemaining(companyId, row.getOrderId());
-		}
+		orderFulfillResourceService.fulfillRemaining(companyId, row.getOrderId());
 	}
 }

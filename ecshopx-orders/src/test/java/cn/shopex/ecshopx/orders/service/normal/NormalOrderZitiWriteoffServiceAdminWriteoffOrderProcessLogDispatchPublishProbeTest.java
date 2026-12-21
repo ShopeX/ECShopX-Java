@@ -51,6 +51,7 @@ import org.springframework.transaction.support.SimpleTransactionStatus;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
+import cn.shopex.ecshopx.orders.service.resource.OrderFulfillResourceServiceTestSupport;
 
 @ExtendWith(MockitoExtension.class)
 @DisplayName("EVENT_ORDER_PROCESS_LOG: ziti writeoff publishEvent probe (admin + OpenAPI)")
@@ -128,6 +129,7 @@ class NormalOrderZitiWriteoffServiceAdminWriteoffOrderProcessLogDispatchPublishP
 						orderProcessLogPublishPort,
 						adminNormalOrderDetailService,
 						thirdPartyTradeUpdateDispatchPublisher);
+		service.setOrderFulfillResourceService(OrderFulfillResourceServiceTestSupport.mockNoop());
 		transactionTemplate = new TransactionTemplate(syncFiringTxManager());
 	}
 

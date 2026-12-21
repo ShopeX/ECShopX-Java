@@ -40,6 +40,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.stubbing.Answer;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
+import cn.shopex.ecshopx.orders.service.resource.OrderFulfillResourceServiceTestSupport;
 
 @ExtendWith(MockitoExtension.class)
 class NormalOrderEspierBatchDeliveryServicePlatformSelfOnlyTest {
@@ -64,6 +65,12 @@ class NormalOrderEspierBatchDeliveryServicePlatformSelfOnlyTest {
 	@Mock ValueOperations<String, String> valueOperations;
 
 	@InjectMocks NormalOrderEspierBatchDeliveryService service;
+
+	@BeforeEach
+	void injectFulfill() {
+		service.setOrderFulfillResourceService(
+				OrderFulfillResourceServiceTestSupport.real(normalOrdersMapper, normalOrdersItemsMapper));
+	}
 
 	@BeforeEach
 	void stubRedis() {
@@ -110,8 +117,7 @@ class NormalOrderEspierBatchDeliveryServicePlatformSelfOnlyTest {
 		selfLine.setDeliveryStatus("PENDING");
 		selfLine.setDeliveryItemNum(0);
 		when(normalOrdersItemsMapper.selectList(any())).thenReturn(List.of(selfLine));
-		// 发完自营后仍有供应商 PENDING
-		when(normalOrdersItemsMapper.selectCount(any())).thenReturn(1L);
+		// 发完自营后仍有供应商 PENDING；hasPending 现按 selectList 剩余可履约量判断
 
 		when(deliveryCorpResolver.resolveDeliveryCorpName(companyId, "OTHER", 0L)).thenReturn("OTHER");
 		when(ordersDeliveryMapper.insert(any(OrdersDelivery.class)))

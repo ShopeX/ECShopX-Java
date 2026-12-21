@@ -46,6 +46,7 @@ import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
+import cn.shopex.ecshopx.orders.service.resource.OrderFulfillResourceServiceTestSupport;
 
 @ExtendWith(MockitoExtension.class)
 @MockitoSettings(strictness = Strictness.LENIENT)
@@ -128,6 +129,7 @@ class OrdersTradeFinishNormalOrderPaySuccessApplyServiceResourceTest {
 						presalePaymentStateService,
 						thirdPartyTradeUpdateDispatchPublisher,
 						confirmService);
+		service.setOrderFulfillResourceService(OrderFulfillResourceServiceTestSupport.mockNoop());
 	}
 
 	@Test

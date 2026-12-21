@@ -97,7 +97,7 @@ public class NormalOrderZitiWriteoffService {
 		this.thirdPartyTradeUpdateDispatchPublisher = thirdPartyTradeUpdateDispatchPublisher;
 	}
 
-	@Autowired(required = false)
+	@Autowired
 	public void setOrderFulfillResourceService(OrderFulfillResourceService orderFulfillResourceService) {
 		this.orderFulfillResourceService = orderFulfillResourceService;
 	}
@@ -287,9 +287,7 @@ public class NormalOrderZitiWriteoffService {
 			throw new ResourceException("订单状态已变更，无法核销");
 		}
 
-		if (orderFulfillResourceService != null) {
-			orderFulfillResourceService.fulfillRemaining(companyId, orderId);
-		}
+		orderFulfillResourceService.fulfillRemaining(companyId, orderId);
 
 		LambdaUpdateWrapper<NormalOrdersItems> iw = new LambdaUpdateWrapper<>();
 		iw.eq(NormalOrdersItems::getCompanyId, companyId)

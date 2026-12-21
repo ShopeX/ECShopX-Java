@@ -44,6 +44,7 @@ import org.springframework.transaction.support.SimpleTransactionStatus;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
+import cn.shopex.ecshopx.orders.service.resource.OrderFulfillResourceServiceTestSupport;
 
 @ExtendWith(MockitoExtension.class)
 class ServiceOrderZitiWriteoffServiceWxOrderShippingPublishProbeTest {
@@ -104,6 +105,7 @@ class ServiceOrderZitiWriteoffServiceWxOrderShippingPublishProbeTest {
 						ordersRelChinaumspayDivisionWriteService,
 						applicationEventPublisher,
 						wxOrderShippingDispatchPublisher);
+		service.setOrderFulfillResourceService(OrderFulfillResourceServiceTestSupport.mockNoop());
 	}
 
 	@Test

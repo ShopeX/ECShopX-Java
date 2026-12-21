@@ -38,6 +38,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import cn.shopex.ecshopx.orders.service.resource.OrderFulfillResourceServiceTestSupport;
 
 /**
  * Probe: Alipay H5 sync return success path builds a trade-finish row (see {@link
@@ -106,6 +107,7 @@ class AlipaySyncReturnTradeFinishRowNormalGroupsThirdPartyTradeUpdatePublishProb
 						new ObjectMapper(),
 						omeTradeUpdateDispatchPublisher,
 						thirdPartyTradeUpdateDispatchPublisher);
+		groupPromotionOrderPayedService.setOrderFulfillResourceService(OrderFulfillResourceServiceTestSupport.mockNoop());
 		NormalGroupsTradeFinishOnPayPort onPayPort = org.mockito.Mockito.mock(NormalGroupsTradeFinishOnPayPort.class);
 		org.mockito.Mockito.doAnswer(
 						inv -> {

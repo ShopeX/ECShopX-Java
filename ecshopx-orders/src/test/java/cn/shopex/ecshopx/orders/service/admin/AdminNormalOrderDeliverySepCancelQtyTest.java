@@ -37,6 +37,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -60,6 +61,7 @@ import org.springframework.transaction.support.SimpleTransactionStatus;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
+import cn.shopex.ecshopx.orders.service.resource.OrderFulfillResourceServiceTestSupport;
 
 @ExtendWith(MockitoExtension.class)
 @MockitoSettings(strictness = Strictness.LENIENT)
@@ -131,10 +133,14 @@ class AdminNormalOrderDeliverySepCancelQtyTest {
 	private AdminNormalOrderDeliveryCoreService service;
 
 	private final List<String> itemLineUpdateSql = new ArrayList<>();
+	private final AtomicBoolean casQtyWritten = new AtomicBoolean();
 
 	@BeforeEach
 	void setUp() {
+		service.setOrderFulfillResourceService(
+				OrderFulfillResourceServiceTestSupport.real(normalOrdersMapper, normalOrdersItemsMapper));
 		itemLineUpdateSql.clear();
+		casQtyWritten.set(false);
 
 		ValueOperations<String, String> vo = mock(ValueOperations.class);
 		when(stringRedisTemplate.opsForValue()).thenReturn(vo);
@@ -159,8 +165,11 @@ class AdminNormalOrderDeliverySepCancelQtyTest {
 						inv -> {
 							Object w = inv.getArgument(1);
 							if (w instanceof LambdaUpdateWrapper<?> uw) {
-								itemLineUpdateSql.add(
-										String.valueOf(uw.getSqlSet()) + uw.getParamNameValuePairs());
+								String sql = String.valueOf(uw.getSqlSet()) + uw.getParamNameValuePairs();
+								itemLineUpdateSql.add(sql);
+								if (sql.contains("delivery_item_num")) {
+									casQtyWritten.set(true);
+								}
 							}
 							return 1;
 						})
@@ -183,7 +192,12 @@ class AdminNormalOrderDeliverySepCancelQtyTest {
 
 		NormalOrdersItems line = baseLineItem();
 		when(normalOrdersItemsMapper.selectOne(any())).thenReturn(line);
-		when(normalOrdersItemsMapper.selectList(any())).thenReturn(List.of(shippedLineSnapshot(line)));
+		when(normalOrdersItemsMapper.selectList(any()))
+				.thenAnswer(
+						inv ->
+								casQtyWritten.get()
+										? List.of(shippedLineSnapshot(line))
+										: List.of(line));
 	}
 
 	@Test

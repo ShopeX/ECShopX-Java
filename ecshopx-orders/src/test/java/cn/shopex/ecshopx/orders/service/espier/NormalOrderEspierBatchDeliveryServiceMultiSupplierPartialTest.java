@@ -3,9 +3,6 @@ package cn.shopex.ecshopx.orders.service.espier;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.isNull;
-import static org.mockito.Mockito.atLeastOnce;
-import static org.mockito.Mockito.lenient;
-import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import cn.shopex.ecshopx.orders.domain.NormalOrders;
@@ -25,6 +22,7 @@ import com.baomidou.mybatisplus.core.conditions.Wrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.junit.jupiter.api.BeforeAll;
@@ -37,6 +35,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.stubbing.Answer;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
+import cn.shopex.ecshopx.orders.service.resource.OrderFulfillResourceServiceTestSupport;
 
 @ExtendWith(MockitoExtension.class)
 class NormalOrderEspierBatchDeliveryServiceMultiSupplierPartialTest {
@@ -62,6 +61,15 @@ class NormalOrderEspierBatchDeliveryServiceMultiSupplierPartialTest {
 
 	@InjectMocks NormalOrderEspierBatchDeliveryService service;
 
+	private final AtomicBoolean casQtyWritten = new AtomicBoolean();
+	private List<NormalOrdersItems> itemsAfterCas;
+
+	@BeforeEach
+	void injectFulfill() {
+		service.setOrderFulfillResourceService(
+				OrderFulfillResourceServiceTestSupport.real(normalOrdersMapper, normalOrdersItemsMapper));
+	}
+
 	@BeforeEach
 	void stubRedis() {
 		when(stringRedisTemplate.opsForValue()).thenReturn(valueOperations);
@@ -78,8 +86,19 @@ class NormalOrderEspierBatchDeliveryServiceMultiSupplierPartialTest {
 		AtomicReference<String> assocSqlSet = new AtomicReference<>("");
 		stubHappyPathBasics(companyId, orderId, supplierId, normalSqlSet, assocSqlSet);
 
-		// 发完当前供应商行后，全单仍有其它供应商 PENDING
-		lenient().when(normalOrdersItemsMapper.selectCount(any())).thenReturn(3L);
+		NormalOrdersItems shipped = shippedCopy(companyId, orderId);
+		NormalOrdersItems otherPending = new NormalOrdersItems();
+		otherPending.setId(45874L);
+		otherPending.setCompanyId(companyId);
+		otherPending.setOrderId(orderId);
+		otherPending.setSupplierId(19);
+		otherPending.setItemId(1936L);
+		otherPending.setGoodsId(1936L);
+		otherPending.setNum(1);
+		otherPending.setItemName("tea");
+		otherPending.setDeliveryStatus("PENDING");
+		otherPending.setDeliveryItemNum(0);
+		itemsAfterCas = List.of(shipped, otherPending);
 
 		service.deliverBatchForUpload(companyId, orderId, supplierId, "OTHER", "其他");
 
@@ -88,7 +107,6 @@ class NormalOrderEspierBatchDeliveryServiceMultiSupplierPartialTest {
 		assertTrue(normalSet.contains("PARTAIL"), "main order should be PARTAIL, sqlSet=" + normalSet);
 		assertTrue(!normalSet.contains("WAIT_BUYER_CONFIRM"), "must not promote order_status on partial");
 		assertTrue(assocSet.contains("PARTAIL"), "associations should be PARTAIL, sqlSet=" + assocSet);
-		verify(normalOrdersItemsMapper, atLeastOnce()).selectCount(any());
 	}
 
 	@Test
@@ -100,8 +118,7 @@ class NormalOrderEspierBatchDeliveryServiceMultiSupplierPartialTest {
 		AtomicReference<String> normalSqlSet = new AtomicReference<>("");
 		AtomicReference<String> assocSqlSet = new AtomicReference<>("");
 		stubHappyPathBasics(companyId, orderId, supplierId, normalSqlSet, assocSqlSet);
-
-		lenient().when(normalOrdersItemsMapper.selectCount(any())).thenReturn(0L);
+		itemsAfterCas = List.of(shippedCopy(companyId, orderId));
 
 		service.deliverBatchForUpload(companyId, orderId, supplierId, "OTHER", "其他");
 
@@ -151,7 +168,14 @@ class NormalOrderEspierBatchDeliveryServiceMultiSupplierPartialTest {
 		shipLine.setItemName("milk");
 		shipLine.setDeliveryStatus("PENDING");
 		shipLine.setDeliveryItemNum(0);
-		when(normalOrdersItemsMapper.selectList(any())).thenReturn(List.of(shipLine));
+		casQtyWritten.set(false);
+		itemsAfterCas = null;
+		when(normalOrdersItemsMapper.selectList(any()))
+				.thenAnswer(
+						inv ->
+								casQtyWritten.get() && itemsAfterCas != null
+										? itemsAfterCas
+										: List.of(shipLine));
 
 		when(deliveryCorpResolver.resolveDeliveryCorpName(companyId, "OTHER", supplierId))
 				.thenReturn("OTHER");
@@ -185,8 +209,35 @@ class NormalOrderEspierBatchDeliveryServiceMultiSupplierPartialTest {
 							}
 							return 1;
 						});
-		when(normalOrdersItemsMapper.update(isNull(), any(Wrapper.class))).thenReturn(1);
+		when(normalOrdersItemsMapper.update(isNull(), any(Wrapper.class)))
+				.thenAnswer(
+						inv -> {
+							Object w = inv.getArgument(1);
+							if (w instanceof LambdaUpdateWrapper<?> uw) {
+								String sql = String.valueOf(uw.getSqlSet()) + uw.getParamNameValuePairs();
+								if (sql.contains("delivery_item_num")) {
+									casQtyWritten.set(true);
+								}
+							}
+							return 1;
+						});
 		when(supplierOrderMapper.update(isNull(), any(Wrapper.class))).thenReturn(1);
 		when(ordersDeliveryItemsMapper.insert(any(OrdersDeliveryItems.class))).thenReturn(1);
+	}
+
+	private static NormalOrdersItems shippedCopy(long companyId, long orderId) {
+		NormalOrdersItems shipped = new NormalOrdersItems();
+		shipped.setId(45873L);
+		shipped.setCompanyId(companyId);
+		shipped.setOrderId(orderId);
+		shipped.setSupplierId(18);
+		shipped.setItemId(1935L);
+		shipped.setGoodsId(1935L);
+		shipped.setNum(1);
+		shipped.setItemName("milk");
+		shipped.setDeliveryStatus("DONE");
+		shipped.setDeliveryItemNum(1);
+		shipped.setCancelItemNum(0);
+		return shipped;
 	}
 }

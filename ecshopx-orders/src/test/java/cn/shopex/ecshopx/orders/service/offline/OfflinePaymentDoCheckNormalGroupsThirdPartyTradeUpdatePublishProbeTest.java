@@ -38,6 +38,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import cn.shopex.ecshopx.orders.service.resource.OrderFulfillResourceServiceTestSupport;
 
 /**
  * Probe: offline approve path publishes {@code EVENT_TRADE_FINISH} rows that fan-in to
@@ -105,6 +106,7 @@ class OfflinePaymentDoCheckNormalGroupsThirdPartyTradeUpdatePublishProbeTest {
 						new ObjectMapper(),
 						omeTradeUpdateDispatchPublisher,
 						thirdPartyTradeUpdateDispatchPublisher);
+		groupPromotionOrderPayedService.setOrderFulfillResourceService(OrderFulfillResourceServiceTestSupport.mockNoop());
 		NormalGroupsTradeFinishOnPayPort onPayPort = org.mockito.Mockito.mock(NormalGroupsTradeFinishOnPayPort.class);
 		org.mockito.Mockito.doAnswer(
 						inv -> {

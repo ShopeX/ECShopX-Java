@@ -38,6 +38,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.data.redis.core.HashOperations;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
+import cn.shopex.ecshopx.orders.service.resource.OrderFulfillResourceServiceTestSupport;
 
 @ExtendWith(MockitoExtension.class)
 class OrdersTradePaymentCallbackServiceNormalOrderPaySuccessPublishProbeTest {
@@ -99,6 +100,7 @@ class OrdersTradePaymentCallbackServiceNormalOrderPaySuccessPublishProbeTest {
                         mock(cn.shopex.ecshopx.common.resource.OrderCouponResourcePort.class),
                         mock(cn.shopex.ecshopx.common.resource.OrderPointResourcePort.class),
                         mock(cn.shopex.ecshopx.common.resource.OrderQuotaResourcePort.class));
+		applyService.setOrderFulfillResourceService(OrderFulfillResourceServiceTestSupport.mockNoop());
 		NormalOrders existing = new NormalOrders();
 		existing.setCompanyId(9L);
 		existing.setOrderId(501L);
