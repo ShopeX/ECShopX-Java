@@ -42,4 +42,9 @@ public interface OrderQuotaResourcePort {
 			long companyId, long orderId, long limitId, long itemId, long distributorId) {
 		return 0;
 	}
+
+	/** 该订单仍有未释放的秒杀限购。 */
+	default boolean hasUnreleasedSeckillQuota(long companyId, long orderId) {
+		return false;
+	}
 }

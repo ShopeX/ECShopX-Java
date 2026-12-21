@@ -174,13 +174,6 @@ public class AdminNormalOrderPartialCancelService {
 				}
 			}
 		}
-		normalOrdersMapper.update(
-				null,
-				new LambdaUpdateWrapper<NormalOrders>()
-						.eq(NormalOrders::getCompanyId, companyId)
-						.eq(NormalOrders::getOrderId, orderId)
-						.set(NormalOrders::getCancelResourcePending, 1));
-
 		if (supplierId > 0) {
 			// 只收口当前供应商子单；主单是否进待收货由整单明细是否全部处理完决定（见下方 reconcile）
 			String supOrderStatus = "CANCEL";

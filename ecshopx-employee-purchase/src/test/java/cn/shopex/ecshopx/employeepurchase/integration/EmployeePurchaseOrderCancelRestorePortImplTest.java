@@ -24,7 +24,6 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 @ExtendWith(MockitoExtension.class)
@@ -90,13 +89,12 @@ class EmployeePurchaseOrderCancelRestorePortImplTest {
 	}
 
 	@Test
-	void restoreOnOrderCancelUsesRequiresNew() throws Exception {
+	void restoreOnOrderCancelDoesNotUseRequiresNewOnPublicEntry() throws Exception {
 		Method method =
 				EmployeePurchaseOrderCancelRestorePortImpl.class.getMethod(
 						"restoreOnOrderCancel", long.class, long.class);
 		Transactional transactional = method.getAnnotation(Transactional.class);
-		org.junit.jupiter.api.Assertions.assertNotNull(transactional);
-		org.junit.jupiter.api.Assertions.assertEquals(Propagation.REQUIRES_NEW, transactional.propagation());
+		org.junit.jupiter.api.Assertions.assertNull(transactional);
 	}
 
 	@Test
@@ -163,5 +161,53 @@ class EmployeePurchaseOrderCancelRestorePortImplTest {
 		verify(employeePurchaseOrderRestoreItemStoreService, never())
 				.restoreItemStoreAndAggregate(eq(1L), eq(rel), anyInt(), any());
 		verify(employeePurchasePassphraseOrderService).releaseQuotaOnCancel(rel);
+	}
+
+	@Test
+	void restoreWaitsUntilCancelCommitsAndSkipsIfCancelRollsBack() {
+		OrdersRelActivity rel = new OrdersRelActivity();
+		rel.setOrderId(100L);
+		rel.setCompanyId(1L);
+		rel.setEnterpriseId(2L);
+		rel.setActivityId(3L);
+		rel.setUserId(9L);
+		rel.setCancelRestoreDone(false);
+		when(ordersRelActivityMapper.selectById(100L)).thenReturn(rel);
+		when(orderNormalOrderItemsReadPort.listItems(1L, 100L))
+				.thenReturn(List.of(Map.of("item_id", 16L, "num", 1, "item_fee", 100)));
+
+		org.springframework.transaction.support.TransactionSynchronizationManager.initSynchronization();
+		try {
+			port.restoreOnOrderCancel(100L, 1L);
+			verify(employeePurchaseOrderRestoreItemStoreService, never())
+					.restoreItemStoreAndAggregate(eq(1L), eq(rel), anyInt(), any());
+
+			for (org.springframework.transaction.support.TransactionSynchronization synchronization :
+					org.springframework.transaction.support.TransactionSynchronizationManager
+							.getSynchronizations()) {
+				synchronization.afterCompletion(
+						org.springframework.transaction.support.TransactionSynchronization.STATUS_ROLLED_BACK);
+			}
+			verify(employeePurchaseOrderRestoreItemStoreService, never())
+					.restoreItemStoreAndAggregate(eq(1L), eq(rel), anyInt(), any());
+		} finally {
+			org.springframework.transaction.support.TransactionSynchronizationManager.clearSynchronization();
+		}
+
+		org.springframework.transaction.support.TransactionSynchronizationManager.initSynchronization();
+		try {
+			port.restoreOnOrderCancel(100L, 1L);
+			verify(employeePurchaseOrderRestoreItemStoreService, never())
+					.restoreItemStoreAndAggregate(eq(1L), eq(rel), anyInt(), any());
+			for (org.springframework.transaction.support.TransactionSynchronization synchronization :
+					org.springframework.transaction.support.TransactionSynchronizationManager
+							.getSynchronizations()) {
+				synchronization.afterCommit();
+			}
+			verify(employeePurchaseOrderRestoreItemStoreService, times(1))
+					.restoreItemStoreAndAggregate(eq(1L), eq(rel), anyInt(), any());
+		} finally {
+			org.springframework.transaction.support.TransactionSynchronizationManager.clearSynchronization();
+		}
 	}
 }

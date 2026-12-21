@@ -138,6 +138,7 @@ final class OrderCancelLeftoverRetry {
 		}
 		Map<Long, Integer> remainingFreezeByItemId = remainingFreezeByItemId(items);
 		boolean limitLeft = orderQuotaResourcePort.hasUnreleasedQuota(companyId, orderId);
+		boolean seckillLeft = orderQuotaResourcePort.hasUnreleasedSeckillQuota(companyId, orderId);
 		for (OrderResourceLine line : lines) {
 			if (line == null) {
 				continue;
@@ -159,7 +160,7 @@ final class OrderCancelLeftoverRetry {
 				if (leftoverQty > 0) {
 					quota.add(copyLineWithQty(line, leftoverQty));
 				}
-			} else if ("SECKILL_QUOTA".equalsIgnoreCase(pool)) {
+			} else if ("SECKILL_QUOTA".equalsIgnoreCase(pool) && seckillLeft) {
 				quota.add(line);
 			}
 		}
@@ -372,7 +373,12 @@ final class OrderCancelLeftoverRetry {
 	private List<NormalOrders> payedPartialCancelLeftoverOrders(Long companyId) {
 		LambdaQueryWrapper<NormalOrders> query =
 				new LambdaQueryWrapper<NormalOrders>()
-						.eq(NormalOrders::getOrderStatus, "PAYED")
+						.in(
+								NormalOrders::getOrderStatus,
+								"PAYED",
+								"WAIT_BUYER_CONFIRM",
+								"DONE",
+								"WAIT_GROUPS_SUCCESS")
 						.eq(NormalOrders::getCancelResourcePending, 1)
 						.apply(
 								"EXISTS (SELECT 1 FROM orders_normal_orders_items i"
@@ -388,11 +394,19 @@ final class OrderCancelLeftoverRetry {
 		}
 		List<NormalOrders> orders = new ArrayList<>();
 		for (NormalOrders order : rows) {
-			if (order != null && "PAYED".equalsIgnoreCase(safe(order.getOrderStatus()))) {
+			if (order != null && isPartialCancelLeftoverStatus(order.getOrderStatus())) {
 				orders.add(order);
 			}
 		}
 		return orders;
+	}
+
+	static boolean isPartialCancelLeftoverStatus(String orderStatus) {
+		String status = safe(orderStatus);
+		return "PAYED".equalsIgnoreCase(status)
+				|| "WAIT_BUYER_CONFIRM".equalsIgnoreCase(status)
+				|| "DONE".equalsIgnoreCase(status)
+				|| "WAIT_GROUPS_SUCCESS".equalsIgnoreCase(status);
 	}
 
 	static List<OrderResourceLine> stockLinesOf(List<OrderResourceLine> lines) {

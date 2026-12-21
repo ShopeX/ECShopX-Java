@@ -132,7 +132,7 @@ public class OrderCancelResourceReleaseService {
 		}
 		List<NormalOrdersItems> items = loadItems(companyId, orderId, 0L, false);
 		Map<Long, Integer> cancelQtyByItemId = new LinkedHashMap<>();
-		boolean fullyCanceledRemaining = true;
+		boolean fullyCanceledRemaining = shouldReleaseWholeOrderAssets(items);
 		Map<Long, Integer> approvalQty =
 				thisApprovalQtyByItemId == null ? Map.of() : thisApprovalQtyByItemId;
 		for (NormalOrdersItems item : items) {
@@ -144,9 +144,6 @@ public class OrderCancelResourceReleaseService {
 			}
 			if (releaseQty > 0 && item.getId() != null) {
 				cancelQtyByItemId.put(item.getId(), releaseQty);
-			}
-			if (remainingFreezeQty(item) > 0) {
-				fullyCanceledRemaining = false;
 			}
 		}
 		if (cancelQtyByItemId.isEmpty()) {
@@ -192,6 +189,9 @@ public class OrderCancelResourceReleaseService {
 	}
 
 	private void retryLeftoverRelease(NormalOrders order, List<NormalOrdersItems> items) {
+		if (isUnapprovedPartialCancel(order)) {
+			return;
+		}
 		RuntimeException leftoverError = null;
 		try {
 			if ("CANCEL".equalsIgnoreCase(safe(order.getOrderStatus()))
@@ -207,7 +207,8 @@ public class OrderCancelResourceReleaseService {
 					}
 				}
 				if (!cancelQtyByItemId.isEmpty()) {
-					releaseLeftoverLines(order, items, cancelQtyByItemId, !hasRemainingFreeze(items));
+					releaseLeftoverLines(
+							order, items, cancelQtyByItemId, shouldReleaseWholeOrderAssets(items));
 				}
 			}
 		} catch (RuntimeException e) {
@@ -285,7 +286,10 @@ public class OrderCancelResourceReleaseService {
 		boolean releaseAssetsNow = releaseAssets;
 		if (supplierScope > 0L || platformSelfOnly) {
 			releaseAssetsNow =
-					releaseAssets && !hasRemainingFreeze(loadItems(companyId, orderId, 0L, false));
+					releaseAssets
+							&& shouldReleaseWholeOrderAssets(loadItems(companyId, orderId, 0L, false));
+		} else {
+			releaseAssetsNow = releaseAssets && shouldReleaseWholeOrderAssets(items);
 		}
 		try {
 			releaseLines(order, items, claimedByItemId, releaseAssetsNow, true);
@@ -316,7 +320,8 @@ public class OrderCancelResourceReleaseService {
 			return false;
 		}
 		String status = safe(order.getOrderStatus());
-		return "CANCEL".equalsIgnoreCase(status) || "PAYED".equalsIgnoreCase(status);
+		return "CANCEL".equalsIgnoreCase(status)
+				|| OrderCancelLeftoverRetry.isPartialCancelLeftoverStatus(status);
 	}
 
 	private boolean employeeCancelRestoreUnfinished(NormalOrders order) {
@@ -354,7 +359,8 @@ public class OrderCancelResourceReleaseService {
 			}
 		}
 		if (!cancelQtyByItemId.isEmpty()
-				&& leftoverResourcesRemain(order, items, cancelQtyByItemId, !hasRemainingFreeze(items))) {
+				&& leftoverResourcesRemain(
+						order, items, cancelQtyByItemId, shouldReleaseWholeOrderAssets(items))) {
 			return;
 		}
 		if (employeeCancelRestoreUnfinished(order)) {
@@ -651,6 +657,33 @@ public class OrderCancelResourceReleaseService {
 					e);
 			throw e;
 		}
+	}
+
+	private static boolean isUnapprovedPartialCancel(NormalOrders order) {
+		if (order == null) {
+			return false;
+		}
+		if (!OrderCancelLeftoverRetry.isPartialCancelLeftoverStatus(order.getOrderStatus())) {
+			return false;
+		}
+		Integer pending = order.getCancelResourcePending();
+		return pending == null || pending != 1;
+	}
+
+	static boolean shouldReleaseWholeOrderAssets(List<NormalOrdersItems> items) {
+		return !hasRemainingFreeze(items) && !hasDeliveredQty(items);
+	}
+
+	private static boolean hasDeliveredQty(List<NormalOrdersItems> items) {
+		if (items == null) {
+			return false;
+		}
+		for (NormalOrdersItems item : items) {
+			if (nz(item.getDeliveryItemNum()) > 0) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	private static boolean hasRemainingFreeze(List<NormalOrdersItems> items) {

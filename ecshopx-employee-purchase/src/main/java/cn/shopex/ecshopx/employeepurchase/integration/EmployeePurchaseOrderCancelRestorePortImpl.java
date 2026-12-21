@@ -30,11 +30,13 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
-import org.springframework.transaction.annotation.Propagation;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 @Component
 public class EmployeePurchaseOrderCancelRestorePortImpl implements EmployeePurchaseOrderCancelRestorePort {
@@ -51,6 +53,7 @@ public class EmployeePurchaseOrderCancelRestorePortImpl implements EmployeePurch
 	private final EmployeePurchaseOrderRestoreItemStoreService employeePurchaseOrderRestoreItemStoreService;
 	private final EmployeePurchasePrepaidRestoreService employeePurchasePrepaidRestoreService;
 	private final EmployeePurchasePassphraseOrderService employeePurchasePassphraseOrderService;
+	private PlatformTransactionManager transactionManager;
 
 	public EmployeePurchaseOrderCancelRestorePortImpl(
 			OrderNormalOrderHeaderReadPort orderNormalOrderHeaderReadPort,
@@ -67,10 +70,14 @@ public class EmployeePurchaseOrderCancelRestorePortImpl implements EmployeePurch
 		this.employeePurchasePassphraseOrderService = employeePurchasePassphraseOrderService;
 	}
 
+	@Autowired(required = false)
+	void setTransactionManager(PlatformTransactionManager transactionManager) {
+		this.transactionManager = transactionManager;
+	}
+
 	@Override
-	@Transactional(propagation = Propagation.REQUIRES_NEW, rollbackFor = Exception.class)
 	public void restoreOnOrderCancel(long orderId, long companyId) {
-		restoreInternal(companyId, orderId, null);
+		runRestoreAfterCancelCommit(() -> restoreInternal(companyId, orderId, null));
 	}
 
 	@Override
@@ -95,7 +102,6 @@ public class EmployeePurchaseOrderCancelRestorePortImpl implements EmployeePurch
 	}
 
 	@Override
-	@Transactional(propagation = Propagation.REQUIRES_NEW, rollbackFor = Exception.class)
 	public void restoreAfterRefundPassApproved(long companyId, long orderId) {
 		Optional<Map<String, Object>> headOpt = orderNormalOrderHeaderReadPort.getHeader(companyId, orderId);
 		if (headOpt.isEmpty()) {
@@ -106,7 +112,31 @@ public class EmployeePurchaseOrderCancelRestorePortImpl implements EmployeePurch
 				&& !"normal_employee_purchase".equalsIgnoreCase(orderClass)) {
 			return;
 		}
-		restoreInternal(companyId, orderId, headOpt.get());
+		runRestoreAfterCancelCommit(() -> restoreInternal(companyId, orderId, headOpt.get()));
+	}
+
+	private void runRestoreAfterCancelCommit(Runnable restore) {
+		if (TransactionSynchronizationManager.isSynchronizationActive()) {
+			TransactionSynchronizationManager.registerSynchronization(
+					new TransactionSynchronization() {
+						@Override
+						public void afterCommit() {
+							restoreInNewTransaction(restore);
+						}
+					});
+			return;
+		}
+		restoreInNewTransaction(restore);
+	}
+
+	private void restoreInNewTransaction(Runnable restore) {
+		if (transactionManager == null) {
+			restore.run();
+			return;
+		}
+		TransactionTemplate template = new TransactionTemplate(transactionManager);
+		template.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+		template.executeWithoutResult(status -> restore.run());
 	}
 
 	private void restoreInternal(long companyId, long orderId, Map<String, Object> header) {

@@ -119,6 +119,24 @@ public class SeckillUserBuysStoreService {
 			applyUserBuysDelta(seckillId, companyId, userId, itemId, -cancelStore, -cancelPriceFen);
 		}
 
+	/** 该订单该秒杀行已释放的数量。 */
+	public int releasedOrderQty(long companyId, long orderId, long seckillId, long itemId) {
+		if (companysRedisTemplate == null
+				|| companyId <= 0L
+				|| orderId <= 0L
+				|| seckillId <= 0L
+				|| itemId <= 0L) {
+			return 0;
+		}
+		Object raw =
+				companysRedisTemplate
+						.opsForHash()
+						.get(
+								"seckill_buy_data:" + companyId,
+								"order_quota_released:" + orderId + ":" + seckillId + ":" + itemId);
+		return (int) Math.max(0L, Math.min(redisLongValue(raw), Integer.MAX_VALUE));
+	}
+
 	public void setUserBuysStore(long seckillId, long companyId, long userId, long itemId, int store, long price) {
 		if (store == 0 && price == 0L) {
 			return;

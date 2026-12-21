@@ -19,8 +19,11 @@ package cn.shopex.ecshopx.promotions.service.resource;
 import cn.shopex.ecshopx.common.exception.ResourceException;
 import cn.shopex.ecshopx.common.resource.OrderQuotaResourcePort;
 import cn.shopex.ecshopx.common.resource.OrderResourceLine;
+import cn.shopex.ecshopx.orders.domain.NormalOrdersItems;
+import cn.shopex.ecshopx.orders.mapper.NormalOrdersItemsMapper;
 import cn.shopex.ecshopx.promotions.service.LimitPersonBuyService;
 import cn.shopex.ecshopx.promotions.service.SeckillUserBuysStoreService;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
@@ -53,12 +56,22 @@ public class OrderQuotaResourcePortImpl implements OrderQuotaResourcePort {
 
 	private final LimitPersonBuyService limitPersonBuyService;
 	private final SeckillUserBuysStoreService seckillUserBuysStoreService;
+	private final NormalOrdersItemsMapper normalOrdersItemsMapper;
 
 	public OrderQuotaResourcePortImpl(
 			LimitPersonBuyService limitPersonBuyService,
 			SeckillUserBuysStoreService seckillUserBuysStoreService) {
+		this(limitPersonBuyService, seckillUserBuysStoreService, null);
+	}
+
+	@org.springframework.beans.factory.annotation.Autowired
+	public OrderQuotaResourcePortImpl(
+			LimitPersonBuyService limitPersonBuyService,
+			SeckillUserBuysStoreService seckillUserBuysStoreService,
+			NormalOrdersItemsMapper normalOrdersItemsMapper) {
 		this.limitPersonBuyService = limitPersonBuyService;
 		this.seckillUserBuysStoreService = seckillUserBuysStoreService;
+		this.normalOrdersItemsMapper = normalOrdersItemsMapper;
 	}
 
 	@Override
@@ -116,6 +129,38 @@ public class OrderQuotaResourcePortImpl implements OrderQuotaResourcePort {
 			long companyId, long orderId, long limitId, long itemId, long distributorId) {
 		return limitPersonBuyService.unreleasedNumberForOrder(
 				companyId, orderId, limitId, itemId, distributorId);
+	}
+
+	@Override
+	public boolean hasUnreleasedSeckillQuota(long companyId, long orderId) {
+		if (normalOrdersItemsMapper == null || companyId <= 0L || orderId <= 0L) {
+			return false;
+		}
+		List<NormalOrdersItems> items =
+				normalOrdersItemsMapper.selectList(
+						new LambdaQueryWrapper<NormalOrdersItems>()
+								.eq(NormalOrdersItems::getCompanyId, companyId)
+								.eq(NormalOrdersItems::getOrderId, orderId));
+		if (items == null || items.isEmpty()) {
+			return false;
+		}
+		for (NormalOrdersItems item : items) {
+			if (item == null || item.getItemId() == null || item.getItemId() <= 0L) {
+				continue;
+			}
+			long seckillId = item.getActId() == null ? 0L : item.getActId();
+			int cancelQty = item.getCancelItemNum() == null ? 0 : Math.max(0, item.getCancelItemNum());
+			if (seckillId <= 0L || cancelQty <= 0) {
+				continue;
+			}
+			int released =
+					seckillUserBuysStoreService.releasedOrderQty(
+							companyId, orderId, seckillId, item.getItemId());
+			if (released < cancelQty) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	@Override

@@ -120,4 +120,67 @@ class AdminNormalOrderPartialCancelApplyCancelQtyTest {
 		verify(partialDeliveryFulfillmentReconcileService, never())
 				.reconcileIfFullyProcessed(eq(companyId), eq(orderId));
 	}
+
+	@Test
+	void partialCancelApplyDoesNotMarkCancelResourcePending() {
+		long companyId = 1L;
+		long orderId = 100L;
+		long userId = 9L;
+
+		NormalOrders order = new NormalOrders();
+		order.setCompanyId(companyId);
+		order.setOrderId(orderId);
+		order.setUserId(userId);
+		order.setOrderStatus("PAYED");
+		order.setDeliveryStatus("PARTAIL");
+		order.setType(0);
+		order.setSupplierId(0);
+		when(normalOrdersMapper.selectOne(any())).thenReturn(order);
+
+		NormalOrdersItems item = new NormalOrdersItems();
+		item.setId(11L);
+		item.setCompanyId(companyId);
+		item.setOrderId(orderId);
+		item.setSupplierId(0);
+		item.setNum(2);
+		item.setDeliveryItemNum(1);
+		item.setCancelItemNum(0);
+		when(normalOrdersItemsMapper.selectList(any())).thenReturn(List.of(item));
+		when(normalOrdersItemsMapper.selectOne(any())).thenReturn(item);
+		when(normalOrdersItemsMapper.update(any(), any())).thenReturn(1);
+		when(aftersalesPresaleRefundScopePort.resolveScope(companyId, orderId)).thenReturn(Optional.empty());
+		when(orderValiditySettingRedisReadService.readPlatformSetting(companyId))
+				.thenReturn(Map.of("auto_aftersales", false));
+
+		Map<String, Object> createOut = new LinkedHashMap<>();
+		createOut.put("aftersales_bn", 202610099999L);
+		createOut.put("refund_fee", 0);
+		createOut.put("refund_point", 0);
+		when(aftersalesShopPartialCancelCreateService.createForShopPartialCancel(
+						eq(companyId),
+						eq(orderId),
+						eq(userId),
+						eq(0L),
+						eq("shop"),
+						eq(1L),
+						eq("买家取消"),
+						any(),
+						any(),
+						any()))
+				.thenReturn(createOut);
+
+		adminNormalOrderPartialCancelService.execute(
+				companyId, "shop", 1L, 0L, userId, orderId, "买家取消");
+
+		@SuppressWarnings("unchecked")
+		ArgumentCaptor<LambdaUpdateWrapper<NormalOrders>> cap =
+				ArgumentCaptor.forClass(LambdaUpdateWrapper.class);
+		verify(normalOrdersMapper, org.mockito.Mockito.atLeast(0)).update(eq(null), cap.capture());
+		for (LambdaUpdateWrapper<NormalOrders> wrapper : cap.getAllValues()) {
+			String sql = String.valueOf(wrapper.getSqlSet()) + wrapper.getParamNameValuePairs();
+			org.junit.jupiter.api.Assertions.assertFalse(
+					sql.contains("cancel_resource_pending"),
+					"unapproved partial cancel apply must not set cancel_resource_pending");
+		}
+	}
 }

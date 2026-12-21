@@ -289,8 +289,8 @@ public class NormalOrders {
     private Integer updateTime;
 
     /** 取消后资源是否仍待 leftover 释放。1 待处理，0 已释放完成 */
-    @MpField(value = "cancel_resource_pending", columnType = "smallint", comment = "取消后资源是否仍待 leftover 释放。1 待处理，0 已释放完成", defaultValue = "1")
-    private Integer cancelResourcePending = 1;
+    @MpField(value = "cancel_resource_pending", columnType = "smallint", comment = "取消后资源是否仍待 leftover 释放。1 待处理，0 已释放完成", defaultValue = "0")
+    private Integer cancelResourcePending = 0;
 
     /** 货币类型 */
     @MpField(value = "fee_type", columnType = "string", length = 5, comment = "货币类型", defaultValue = "CNY")
