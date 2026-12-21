@@ -211,7 +211,8 @@ public class NormalOrderCronService {
 				publishNormalOrderCancelMarketingDispatch(orderId, companyId);
 
 				try {
-					orderCancelResourceReleaseService.cancelRemainingAndRelease(order);
+					orderCancelResourceReleaseService.cancelRemainingAndRelease(
+							committedCanceledOrder(order));
 				} catch (RuntimeException e) {
 					log.warn("[scheduleCancelOrders] release failed, cancel kept, orderId={}", orderId, e);
 				}
@@ -352,7 +353,8 @@ public class NormalOrderCronService {
 				publishNormalOrderCancelMarketingDispatch(orderId, companyId);
 
 				try {
-					orderCancelResourceReleaseService.cancelRemainingAndRelease(order);
+					orderCancelResourceReleaseService.cancelRemainingAndRelease(
+							committedCanceledOrder(order));
 				} catch (RuntimeException e) {
 					log.warn("[scheduleOfflinePayCancelOrders] release failed, cancel kept, orderId={}", orderId, e);
 				}
@@ -407,12 +409,30 @@ public class NormalOrderCronService {
 			}
 		}
 		try {
-			orderCancelResourceReleaseService.cancelRemainingAndRelease(order);
+			orderCancelResourceReleaseService.cancelRemainingAndRelease(committedCanceledOrder(order));
 		} catch (RuntimeException e) {
 			log.warn("[presaleTimeout] release failed, cancel kept, orderId={}", orderId, e);
 		}
 		normalOrderCancelDiscountRestoreService.restoreOnAutoCancel(order);
 		publishNormalOrderCancelMarketingDispatch(orderId, companyId);
+	}
+
+	private NormalOrders committedCanceledOrder(NormalOrders order) {
+		if (order == null || order.getCompanyId() == null || order.getOrderId() == null) {
+			return order;
+		}
+		NormalOrders persisted =
+				normalOrdersMapper.selectOne(
+						new LambdaQueryWrapper<NormalOrders>()
+								.eq(NormalOrders::getCompanyId, order.getCompanyId())
+								.eq(NormalOrders::getOrderId, order.getOrderId())
+								.last("LIMIT 1"));
+		if (persisted != null && "CANCEL".equalsIgnoreCase(persisted.getOrderStatus())) {
+			return persisted;
+		}
+		order.setOrderStatus("CANCEL");
+		order.setCancelResourcePending(1);
+		return order;
 	}
 
 	private static LambdaQueryWrapper<NormalOrders> canceledNormalRetryQuery() {

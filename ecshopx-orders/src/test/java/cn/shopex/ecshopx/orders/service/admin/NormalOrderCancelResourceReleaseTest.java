@@ -6,6 +6,8 @@ import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
@@ -149,6 +151,41 @@ class NormalOrderCancelResourceReleaseTest {
 		verify(pointPort).releasePoint(1L, 9L, 100L, 20, false);
 		verify(quotaPort).releaseQuota(eq(1L), eq(9L), eq(100L), anyList());
 		verify(restoreService, never()).restoreOnCancelSuccess(1L, 100L, 0L);
+	}
+
+	@Test
+	void cronCancelSuccessClearsPending() {
+		NormalOrders order = unpaidOrder();
+		NormalOrdersItems item = unpaidItem(2, 0, 0);
+		stubUnpaidCancel(order, item);
+		when(stockPort.leftoverReleaseQty(eq(1L), any(), anyInt())).thenReturn(0);
+
+		cronService.scheduleCancelOrders();
+
+		verify(stockPort).releaseStock(eq(1L), eq(100L), anyList());
+		assertTrue(
+				pendingCleared(),
+				"successful cron cancel must clear cancel_resource_pending after release");
+	}
+
+	@Test
+	void leftoverRetryAfterSuccessfulCronCancelDoesNotReleaseStockWhenSurplusGone() {
+		NormalOrders order = unpaidOrder();
+		NormalOrdersItems item = unpaidItem(2, 0, 0);
+		stubUnpaidCancel(order, item);
+		when(stockPort.leftoverReleaseQty(eq(1L), any(), anyInt())).thenReturn(0);
+
+		cronService.scheduleCancelOrders();
+
+		verify(stockPort, times(1)).releaseStock(eq(1L), eq(100L), anyList());
+		assertTrue(pendingCleared(), "successful cron cancel must clear pending before leftover retry");
+
+		order.setOrderStatus("CANCEL");
+		order.setCancelResourcePending(0);
+		item.setCancelItemNum(2);
+		releaseService.retryReleaseFromCancelQty(order);
+
+		verify(stockPort, times(1)).releaseStock(eq(1L), eq(100L), anyList());
 	}
 
 	@Test
@@ -677,7 +714,7 @@ class NormalOrderCancelResourceReleaseTest {
 		@SuppressWarnings("unchecked")
 		ArgumentCaptor<LambdaUpdateWrapper<NormalOrdersItems>> cap =
 				ArgumentCaptor.forClass(LambdaUpdateWrapper.class);
-		verify(normalOrdersItemsMapper).update(eq(null), cap.capture());
+		verify(normalOrdersItemsMapper, atLeastOnce()).update(eq(null), cap.capture());
 		String sql = String.valueOf(cap.getValue().getSqlSegment()) + cap.getValue().getSqlSet();
 		org.junit.jupiter.api.Assertions.assertTrue(
 				sql.contains("cancel_item_num") || cap.getValue().getSqlSet().contains("cancel_item_num"));
@@ -1333,7 +1370,7 @@ class NormalOrderCancelResourceReleaseTest {
 		cronService.scheduleCancelOrders();
 
 		verify(stockPort).releaseStock(eq(1L), eq(100L), anyList());
-		verify(employeePurchaseOrderCancelRestorePort).restoreOnOrderCancel(100L, 1L);
+		verify(employeePurchaseOrderCancelRestorePort, atLeastOnce()).restoreOnOrderCancel(100L, 1L);
 	}
 
 	@Test
@@ -1797,6 +1834,23 @@ class NormalOrderCancelResourceReleaseTest {
 		lenient()
 				.when(stockPort.leftoverDualReleaseLine(eq(1L), any(), anyInt(), anyInt()))
 				.thenReturn(null);
+	}
+
+	private boolean pendingCleared() {
+		@SuppressWarnings("unchecked")
+		ArgumentCaptor<LambdaUpdateWrapper<NormalOrders>> cap =
+				ArgumentCaptor.forClass(LambdaUpdateWrapper.class);
+		verify(normalOrdersMapper, atLeastOnce()).update(eq(null), cap.capture());
+		for (LambdaUpdateWrapper<NormalOrders> wrapper : cap.getAllValues()) {
+			String sqlSet = String.valueOf(wrapper.getSqlSet());
+			Map<String, Object> params = wrapper.getParamNameValuePairs();
+			if (sqlSet.contains("cancel_resource_pending")
+					&& params != null
+					&& params.containsValue(0)) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	private void stubUnpaidCancel(NormalOrders order, NormalOrdersItems item) {

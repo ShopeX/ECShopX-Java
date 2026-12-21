@@ -38,7 +38,11 @@ import java.util.List;
 import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * 取消入口：先增加 {@code cancel_item_num}，再按取消数量释放冻结/已确认资源。
@@ -60,6 +64,7 @@ public class OrderCancelResourceReleaseService {
 	private final EmployeePurchaseOrderCancelRestorePort employeePurchaseOrderCancelRestorePort;
 	private final AftersalesRefundMapper aftersalesRefundMapper;
 	private final OrderCancelLeftoverRetry leftoverRetry;
+	private TransactionTemplate releaseRequiresNewTx;
 
 	public OrderCancelResourceReleaseService(
 			NormalOrdersMapper normalOrdersMapper,
@@ -94,6 +99,17 @@ public class OrderCancelResourceReleaseService {
 						orderPointResourcePort,
 						employeePurchaseOrderCancelRestorePort,
 						aftersalesRefundMapper);
+	}
+
+	@Autowired(required = false)
+	public void setTransactionManager(PlatformTransactionManager transactionManager) {
+		if (transactionManager == null) {
+			this.releaseRequiresNewTx = null;
+			return;
+		}
+		TransactionTemplate template = new TransactionTemplate(transactionManager);
+		template.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+		this.releaseRequiresNewTx = template;
 	}
 
 	public void beginLeftoverCronRun() {
@@ -165,12 +181,15 @@ public class OrderCancelResourceReleaseService {
 		if (!previousUnreleasedByItemId.isEmpty()) {
 			releaseLeftoverStock(order, items, previousUnreleasedByItemId);
 		}
-		try {
-			releaseLines(order, items, cancelQtyByItemId, fullyCanceledRemaining, true);
-		} finally {
-			restoreEmployeePurchaseNonStock(order);
-		}
-		markCancelResourcesReleasedIfDone(order);
+		runReleaseIsolated(
+				() -> {
+					try {
+						releaseLines(order, items, cancelQtyByItemId, fullyCanceledRemaining, true);
+					} finally {
+						restoreEmployeePurchaseNonStock(order);
+					}
+				});
+		markCancelResourcesReleasedIfDone(refreshCommittedOrder(order));
 	}
 
 	/** 仅重试释放：按当前取消数量释放仍未释放的资源，不再增加 {@code cancel_item_num}。 */
@@ -190,6 +209,7 @@ public class OrderCancelResourceReleaseService {
 	}
 
 	private void retryLeftoverRelease(NormalOrders order, List<NormalOrdersItems> items) {
+		order = refreshCommittedOrder(order);
 		if (isUnapprovedPartialCancel(order)) {
 			return;
 		}
@@ -208,17 +228,24 @@ public class OrderCancelResourceReleaseService {
 					}
 				}
 				if (!cancelQtyByItemId.isEmpty()) {
-					releaseLeftoverLines(
-							order, items, cancelQtyByItemId, shouldReleaseWholeOrderAssets(items));
+					NormalOrders releaseOrder = order;
+					runReleaseIsolated(
+							() ->
+									releaseLeftoverLines(
+											releaseOrder,
+											items,
+											cancelQtyByItemId,
+											shouldReleaseWholeOrderAssets(items)));
 				}
 			}
 		} catch (RuntimeException e) {
 			leftoverError = e;
 		}
 		try {
-			if (shouldRestoreAndMarkCancelResources(order)) {
-				restoreEmployeePurchaseNonStock(order);
-				markCancelResourcesReleasedIfDone(order);
+			NormalOrders committed = refreshCommittedOrder(order);
+			if (shouldRestoreAndMarkCancelResources(committed)) {
+				restoreEmployeePurchaseNonStock(committed);
+				markCancelResourcesReleasedIfDone(committed);
 			}
 		} catch (RuntimeException e) {
 			if (leftoverError == null) {
@@ -236,6 +263,7 @@ public class OrderCancelResourceReleaseService {
 		if (order == null || order.getCompanyId() == null || order.getOrderId() == null) {
 			return false;
 		}
+		order = refreshCommittedOrder(order);
 		long companyId = order.getCompanyId();
 		long orderId = order.getOrderId();
 		List<NormalOrdersItems> items = loadItems(companyId, orderId, supplierScope, platformSelfOnly);
@@ -292,15 +320,43 @@ public class OrderCancelResourceReleaseService {
 		} else {
 			releaseAssetsNow = releaseAssets && shouldReleaseWholeOrderAssets(items);
 		}
-		try {
-			releaseLines(order, items, claimedByItemId, releaseAssetsNow, true);
-		} finally {
-			restoreEmployeePurchaseNonStock(order);
-		}
-		if (shouldRestoreAndMarkCancelResources(order)) {
-			markCancelResourcesReleasedIfDone(order);
+		NormalOrders releaseOrder = order;
+		boolean releaseAssetsForCall = releaseAssetsNow;
+		runReleaseIsolated(
+				() -> {
+					try {
+						releaseLines(releaseOrder, items, claimedByItemId, releaseAssetsForCall, true);
+					} finally {
+						restoreEmployeePurchaseNonStock(releaseOrder);
+					}
+				});
+		NormalOrders committed = refreshCommittedOrder(order);
+		if (shouldRestoreAndMarkCancelResources(committed)) {
+			markCancelResourcesReleasedIfDone(committed);
 		}
 		return true;
+	}
+
+	private void runReleaseIsolated(Runnable action) {
+		if (releaseRequiresNewTx == null) {
+			action.run();
+			return;
+		}
+		releaseRequiresNewTx.executeWithoutResult(status -> action.run());
+	}
+
+	private NormalOrders refreshCommittedOrder(NormalOrders order) {
+		if (order == null || order.getCompanyId() == null || order.getOrderId() == null) {
+			return order;
+		}
+		NormalOrders persisted = loadOrder(order.getCompanyId(), order.getOrderId());
+		if (persisted == null) {
+			return order;
+		}
+		if (shouldRestoreAndMarkCancelResources(persisted)) {
+			return persisted;
+		}
+		return order;
 	}
 
 	private void markCancelResourcePending(NormalOrders order) {
