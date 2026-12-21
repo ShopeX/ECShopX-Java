@@ -751,6 +751,29 @@ public class OrderStockResourcePortImpl implements OrderStockResourcePort {
 					}
 				};
 		assertUpdated(rows);
+		try {
+			switch (action) {
+				case FREEZE ->
+						adjustEmployeeActivityRedis(companyId, activityId, line.getItemId(), book - frozen, -qty);
+				case RELEASE ->
+						adjustEmployeeActivityRedis(
+								companyId, activityId, line.getItemId(), book - frozen + qty, qty);
+				case FULFILL -> {
+					/* Redis 可售缓存不变 */
+				}
+			}
+		} catch (ResourceException ex) {
+			if (action == StockAction.FREEZE) {
+				jdbcTemplate.update(
+						"UPDATE employee_purchase_activity_items SET activity_store_frozen = activity_store_frozen - ? "
+								+ "WHERE company_id = ? AND activity_id = ? AND item_id = ?",
+						qty,
+						companyId,
+						activityId,
+						line.getItemId());
+			}
+			throw ex;
+		}
 		switch (action) {
 			case FREEZE -> {
 				lastBook = book;
@@ -889,5 +912,33 @@ public class OrderStockResourcePortImpl implements OrderStockResourcePort {
 			companysRedisTemplate.opsForHash().increment(key, field, -delta);
 			throw new ResourceException("商品库存不足");
 		}
+	}
+
+	private void adjustEmployeeActivityRedis(
+			long companyId, long activityId, long itemId, int seedAvailableIfMissing, int delta) {
+		if (companysRedisTemplate == null || delta == 0) {
+			return;
+		}
+		String key = employeeActivityRedisKey(companyId, activityId);
+		String field = employeeActivityRedisField(itemId);
+		Object existing = companysRedisTemplate.opsForHash().get(key, field);
+		if (existing == null || existing.toString().isBlank()) {
+			companysRedisTemplate
+					.opsForHash()
+					.put(key, field, String.valueOf(Math.max(0, seedAvailableIfMissing)));
+		}
+		Long newVal = companysRedisTemplate.opsForHash().increment(key, field, delta);
+		if (newVal != null && newVal < 0L) {
+			companysRedisTemplate.opsForHash().increment(key, field, (long) -delta);
+			throw new ResourceException("商品库存不足");
+		}
+	}
+
+	private static String employeeActivityRedisKey(long companyId, long activityId) {
+		return "employeePurchaseActivityItemStore:" + companyId + ":" + activityId;
+	}
+
+	private static String employeeActivityRedisField(long itemId) {
+		return "store_" + itemId;
 	}
 }

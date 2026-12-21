@@ -19,6 +19,8 @@ package cn.shopex.ecshopx.goods.service.resource;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import cn.shopex.ecshopx.common.exception.ResourceException;
@@ -36,6 +38,9 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.redis.core.HashOperations;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.jdbc.core.JdbcTemplate;
 
 @ExtendWith(MockitoExtension.class)
 class OrderStockResourcePortImplTest {
@@ -51,6 +56,15 @@ class OrderStockResourcePortImplTest {
 
 	@Mock
 	private OnlineRuleInventoryService onlineRuleInventoryService;
+
+	@Mock
+	private JdbcTemplate jdbcTemplate;
+
+	@Mock
+	private StringRedisTemplate companysRedisTemplate;
+
+	@Mock
+	private HashOperations<String, Object, Object> hashOperations;
 
 	@InjectMocks
 	private OrderStockResourcePortImpl port;
@@ -111,6 +125,21 @@ class OrderStockResourcePortImplTest {
 		port.freezeStock(1L, 100L, List.of(distributorLine(16L, 2, 5L)));
 		assertEquals(7, port.lastBook());
 		assertEquals(3, port.lastFrozen());
+	}
+
+	@Test
+	void employeeActivityFreezeDecrementsRedisAvailable() {
+		when(jdbcTemplate.queryForObject(any(String.class), eq(Integer.class), eq(1L), eq(7L), eq(16L)))
+				.thenReturn(10, 2);
+		when(jdbcTemplate.update(any(String.class), eq(3), eq(1L), eq(7L), eq(16L), eq(3))).thenReturn(1);
+		when(companysRedisTemplate.opsForHash()).thenReturn(hashOperations);
+		when(hashOperations.get("employeePurchaseActivityItemStore:1:7", "store_16")).thenReturn("8");
+		when(hashOperations.increment("employeePurchaseActivityItemStore:1:7", "store_16", -3L)).thenReturn(5L);
+		OrderResourceLine line = new OrderResourceLine(
+				1L, 16L, 3, "PLATFORM", 0L, 7L, 0, "logistics", "employee_purchase", false, false);
+		port.freezeStock(1L, 100L, List.of(line));
+		verify(hashOperations).increment("employeePurchaseActivityItemStore:1:7", "store_16", -3L);
+		assertEquals(5, port.lastFrozen());
 	}
 
 	@Test
