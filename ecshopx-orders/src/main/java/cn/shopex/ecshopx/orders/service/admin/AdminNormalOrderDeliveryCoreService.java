@@ -37,6 +37,7 @@ import cn.shopex.ecshopx.orders.mapper.OrderAssociationsMapper;
 import cn.shopex.ecshopx.orders.mapper.OrdersDeliveryItemsMapper;
 import cn.shopex.ecshopx.orders.mapper.OrdersDeliveryMapper;
 import cn.shopex.ecshopx.orders.mapper.TradeMapper;
+import cn.shopex.ecshopx.orders.service.resource.OrderFulfillResourceService;
 import cn.shopex.ecshopx.orders.service.setting.OrderValiditySettingRedisReadService;
 import cn.shopex.ecshopx.supplier.domain.SupplierOrder;
 import cn.shopex.ecshopx.supplier.mapper.SupplierOrderMapper;
@@ -57,6 +58,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.regex.Pattern;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DataAccessException;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -95,6 +97,7 @@ public class AdminNormalOrderDeliveryCoreService {
 	private final WxOrderShippingDispatchPublisher wxOrderShippingDispatchPublisher;
 	private final ThirdPartyTradeUpdateDispatchPublisher thirdPartyTradeUpdateDispatchPublisher;
 	private final NormalOrderDeliveryDispatchPublisher normalOrderDeliveryDispatchPublisher;
+	private OrderFulfillResourceService orderFulfillResourceService;
 
 	public AdminNormalOrderDeliveryCoreService(
 			NormalOrdersMapper normalOrdersMapper,
@@ -131,6 +134,11 @@ public class AdminNormalOrderDeliveryCoreService {
 		this.wxOrderShippingDispatchPublisher = wxOrderShippingDispatchPublisher;
 		this.thirdPartyTradeUpdateDispatchPublisher = thirdPartyTradeUpdateDispatchPublisher;
 		this.normalOrderDeliveryDispatchPublisher = normalOrderDeliveryDispatchPublisher;
+	}
+
+	@Autowired(required = false)
+	public void setOrderFulfillResourceService(OrderFulfillResourceService orderFulfillResourceService) {
+		this.orderFulfillResourceService = orderFulfillResourceService;
 	}
 
 	public void deliverUploadWholeRemaining(Map<String, Object> params, OrderAssociations assoc) {
@@ -253,10 +261,21 @@ public class AdminNormalOrderDeliveryCoreService {
 					.set(NormalOrdersItems::getUpdateTime, now);
 			normalOrdersItemsMapper.update(null, iu);
 		}
-		for (DeliveryItemNum n : built.itemNumUpdates) {
-			LambdaUpdateWrapper<NormalOrdersItems> iu = new LambdaUpdateWrapper<>();
-			iu.eq(NormalOrdersItems::getId, n.itemId()).set(NormalOrdersItems::getDeliveryItemNum, n.newTotal());
-			normalOrdersItemsMapper.update(null, iu);
+		if (orderFulfillResourceService != null) {
+			Map<Long, Integer> increments = new LinkedHashMap<>();
+			for (DeliveryItemNum n : built.itemNumUpdates) {
+				int increment = n.newTotal() - n.oldSent();
+				if (increment > 0) {
+					increments.put(n.itemId(), increment);
+				}
+			}
+			orderFulfillResourceService.casAndFulfillIncrements(companyId, orderId, increments);
+		} else {
+			for (DeliveryItemNum n : built.itemNumUpdates) {
+				LambdaUpdateWrapper<NormalOrdersItems> iu = new LambdaUpdateWrapper<>();
+				iu.eq(NormalOrdersItems::getId, n.itemId()).set(NormalOrdersItems::getDeliveryItemNum, n.newTotal());
+				normalOrdersItemsMapper.update(null, iu);
+			}
 		}
 
 		boolean hasPending = hasPendingItems(companyId, orderId);
@@ -651,7 +670,7 @@ public class AdminNormalOrderDeliveryCoreService {
 				if (!uploadRemaining || newSent + cancelled >= num) {
 					fullyShipped.add(it.getId());
 				}
-				itemNums.add(new DeliveryItemNum(it.getId(), newSent));
+				itemNums.add(new DeliveryItemNum(it.getId(), sent, newSent));
 				canAftersales += Math.max(shipQty, 0);
 				Map<String, Object> notice = new LinkedHashMap<>();
 				notice.put("item_name", it.getItemName());
@@ -716,7 +735,7 @@ public class AdminNormalOrderDeliveryCoreService {
 				if (sent + num + cancelled >= orderNum) {
 					fullyShipped.add(orderItemsId);
 				}
-				itemNums.add(new DeliveryItemNum(orderItemsId, sent + num));
+				itemNums.add(new DeliveryItemNum(orderItemsId, sent, sent + num));
 				canAftersales += num;
 				noticeRows.add(itemToNoticeMap(di, info));
 			}
@@ -959,7 +978,7 @@ public class AdminNormalOrderDeliveryCoreService {
 		return "";
 	}
 
-	private record DeliveryItemNum(long itemId, int newTotal) {}
+	private record DeliveryItemNum(long itemId, int oldSent, int newTotal) {}
 
 	private record DeliveryBuildResult(
 			long userId,

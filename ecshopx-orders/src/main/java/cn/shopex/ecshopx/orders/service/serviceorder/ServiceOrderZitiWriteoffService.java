@@ -33,6 +33,7 @@ import cn.shopex.ecshopx.orders.mapper.TradeMapper;
 import cn.shopex.ecshopx.orders.service.normal.MemberConsumptionOnNormalOrderFinishService;
 import cn.shopex.ecshopx.orders.service.normal.NormalOrderBrokerageOnFinishService;
 import cn.shopex.ecshopx.orders.service.normal.OrdersRelChinaumspayDivisionWriteService;
+import cn.shopex.ecshopx.orders.service.resource.OrderFulfillResourceService;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import java.util.Collections;
@@ -41,6 +42,7 @@ import java.util.List;
 import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -63,6 +65,7 @@ public class ServiceOrderZitiWriteoffService {
 	private final OrdersRelChinaumspayDivisionWriteService ordersRelChinaumspayDivisionWriteService;
 	private final ApplicationEventPublisher applicationEventPublisher;
 	private final WxOrderShippingDispatchPublisher wxOrderShippingDispatchPublisher;
+	private OrderFulfillResourceService orderFulfillResourceService;
 
 	public ServiceOrderZitiWriteoffService(
 			ServiceOrdersMapper serviceOrdersMapper,
@@ -85,6 +88,11 @@ public class ServiceOrderZitiWriteoffService {
 		this.ordersRelChinaumspayDivisionWriteService = ordersRelChinaumspayDivisionWriteService;
 		this.applicationEventPublisher = applicationEventPublisher;
 		this.wxOrderShippingDispatchPublisher = wxOrderShippingDispatchPublisher;
+	}
+
+	@Autowired(required = false)
+	public void setOrderFulfillResourceService(OrderFulfillResourceService orderFulfillResourceService) {
+		this.orderFulfillResourceService = orderFulfillResourceService;
 	}
 
 	@Transactional(rollbackFor = Exception.class)
@@ -130,6 +138,10 @@ public class ServiceOrderZitiWriteoffService {
 		int assocUpdated = orderAssociationsMapper.update(null, aw);
 		if (assocUpdated == 0) {
 			throw new ResourceException("订单状态已变更，无法核销");
+		}
+
+		if (orderFulfillResourceService != null) {
+			orderFulfillResourceService.fulfillRemaining(companyId, orderId);
 		}
 
 		NormalOrders snap =

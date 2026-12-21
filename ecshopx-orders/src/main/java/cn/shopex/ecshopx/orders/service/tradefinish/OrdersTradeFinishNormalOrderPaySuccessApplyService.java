@@ -21,6 +21,7 @@ import cn.shopex.ecshopx.common.resource.OrderCouponResourcePort;
 import cn.shopex.ecshopx.common.resource.OrderPointResourcePort;
 import cn.shopex.ecshopx.common.resource.OrderQuotaResourcePort;
 import cn.shopex.ecshopx.orders.domain.NormalOrders;
+import cn.shopex.ecshopx.orders.service.resource.OrderFulfillResourceService;
 import cn.shopex.ecshopx.orders.service.resource.OrderPaidAssetConfirmService;
 import cn.shopex.ecshopx.orders.domain.NormalOrdersItems;
 import cn.shopex.ecshopx.orders.domain.OrderAssociations;
@@ -35,6 +36,7 @@ import cn.shopex.ecshopx.supplier.mapper.SupplierOrderMapper;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import java.math.BigDecimal;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -75,6 +77,7 @@ public class OrdersTradeFinishNormalOrderPaySuccessApplyService {
 	private final OrderPresalePaymentStateService presalePaymentStateService;
 	private final ThirdPartyTradeUpdateDispatchPublisher thirdPartyTradeUpdateDispatchPublisher;
 	private final OrderPaidAssetConfirmService orderPaidAssetConfirmService;
+	private OrderFulfillResourceService orderFulfillResourceService;
 
 	public OrdersTradeFinishNormalOrderPaySuccessApplyService(
 			NormalOrdersMapper normalOrdersMapper,
@@ -117,6 +120,11 @@ public class OrdersTradeFinishNormalOrderPaySuccessApplyService {
 		this.presalePaymentStateService = presalePaymentStateService;
 		this.thirdPartyTradeUpdateDispatchPublisher = thirdPartyTradeUpdateDispatchPublisher;
 		this.orderPaidAssetConfirmService = orderPaidAssetConfirmService;
+	}
+
+	@Autowired(required = false)
+	public void setOrderFulfillResourceService(OrderFulfillResourceService orderFulfillResourceService) {
+		this.orderFulfillResourceService = orderFulfillResourceService;
 	}
 
 	/**
@@ -517,18 +525,33 @@ public class OrdersTradeFinishNormalOrderPaySuccessApplyService {
 		if (items == null || items.isEmpty()) {
 			return false;
 		}
+		Set<Long> itemIds = new HashSet<>();
 		for (NormalOrdersItems item : items) {
 			if (item == null || item.getId() == null) {
 				continue;
 			}
-			int num = item.getNum() == null ? 0 : item.getNum();
-			normalOrdersItemsMapper.update(
-					null,
-					new LambdaUpdateWrapper<NormalOrdersItems>()
-							.eq(NormalOrdersItems::getId, item.getId())
-							.set(NormalOrdersItems::getDeliveryStatus, "DONE")
-							.set(NormalOrdersItems::getDeliveryItemNum, num)
-							.set(NormalOrdersItems::getAutoCloseAftersalesTime, autoCloseAftersalesTime));
+			itemIds.add(item.getId());
+			if (orderFulfillResourceService == null) {
+				int num = item.getNum() == null ? 0 : item.getNum();
+				normalOrdersItemsMapper.update(
+						null,
+						new LambdaUpdateWrapper<NormalOrdersItems>()
+								.eq(NormalOrdersItems::getId, item.getId())
+								.set(NormalOrdersItems::getDeliveryStatus, "DONE")
+								.set(NormalOrdersItems::getDeliveryItemNum, num)
+								.set(NormalOrdersItems::getAutoCloseAftersalesTime, autoCloseAftersalesTime));
+			}
+		}
+		if (orderFulfillResourceService != null) {
+			orderFulfillResourceService.fulfillRemaining(companyId, orderId, itemIds);
+			for (Long itemId : itemIds) {
+				normalOrdersItemsMapper.update(
+						null,
+						new LambdaUpdateWrapper<NormalOrdersItems>()
+								.eq(NormalOrdersItems::getId, itemId)
+								.set(NormalOrdersItems::getDeliveryStatus, "DONE")
+								.set(NormalOrdersItems::getAutoCloseAftersalesTime, autoCloseAftersalesTime));
+			}
 		}
 		return true;
 	}

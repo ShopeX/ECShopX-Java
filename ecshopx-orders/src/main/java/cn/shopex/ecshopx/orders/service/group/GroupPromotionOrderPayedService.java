@@ -30,6 +30,7 @@ import cn.shopex.ecshopx.orders.mapper.RightsMapper;
 import cn.shopex.ecshopx.orders.mapper.ServiceOrdersMapper;
 import cn.shopex.ecshopx.orders.mapper.SubOrdersMapper;
 import cn.shopex.ecshopx.orders.mapper.TradeMapper;
+import cn.shopex.ecshopx.orders.service.resource.OrderFulfillResourceService;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -39,7 +40,9 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
 /**
@@ -60,7 +63,14 @@ public class GroupPromotionOrderPayedService {
 	private final ObjectMapper objectMapper;
 	private final OmeTradeUpdateDispatchPublisher omeTradeUpdateDispatchPublisher;
 	private final ThirdPartyTradeUpdateDispatchPublisher thirdPartyTradeUpdateDispatchPublisher;
+	private OrderFulfillResourceService orderFulfillResourceService;
 
+	@Autowired(required = false)
+	public void setOrderFulfillResourceService(OrderFulfillResourceService orderFulfillResourceService) {
+		this.orderFulfillResourceService = orderFulfillResourceService;
+	}
+
+	@Transactional(rollbackFor = Exception.class)
 	public void markServiceGroupOrderPayedAndTryGrantRights(
 			long companyId, long memberId, long orderId) {
 		serviceOrdersMapper.update(
@@ -74,8 +84,12 @@ public class GroupPromotionOrderPayedService {
 				new LambdaUpdateWrapper<OrderAssociations>()
 						.eq(OrderAssociations::getOrderId, orderId)
 						.set(OrderAssociations::getOrderStatus, "PAYED"));
+		boolean granted = false;
 		if (memberId > 0L) {
-			addNewRights(companyId, memberId, orderId);
+			granted = addNewRights(companyId, memberId, orderId);
+		}
+		if (granted && orderFulfillResourceService != null) {
+			orderFulfillResourceService.fulfillRemaining(companyId, orderId);
 		}
 	}
 
@@ -110,7 +124,7 @@ public class GroupPromotionOrderPayedService {
 		omeTradeUpdateDispatchPublisher.publish(Map.copyOf(omeSubset));
 	}
 
-	private void addNewRights(long companyId, long userId, long orderId) {
+	private boolean addNewRights(long companyId, long userId, long orderId) {
 		ServiceOrders order =
 				serviceOrdersMapper.selectOne(
 						new LambdaQueryWrapper<ServiceOrders>()
@@ -118,11 +132,11 @@ public class GroupPromotionOrderPayedService {
 								.eq(ServiceOrders::getOrderId, orderId)
 								.last("LIMIT 1"));
 		if (order == null) {
-			return;
+			return false;
 		}
 		String consumeType = order.getConsumeType();
 		if (!"all".equals(consumeType) && !"every".equals(consumeType)) {
-			return;
+			return false;
 		}
 		List<SubOrders> subList =
 				subOrdersMapper.selectList(
@@ -132,7 +146,7 @@ public class GroupPromotionOrderPayedService {
 								.orderByDesc(SubOrders::getLabelId)
 								.last("LIMIT " + SUB_ORDER_LIST_LIMIT));
 		if (subList == null || subList.isEmpty()) {
-			return;
+			return false;
 		}
 		if ("all".equals(consumeType)) {
 			int start;
@@ -146,7 +160,7 @@ public class GroupPromotionOrderPayedService {
 				start = startOfTodayEpoch();
 				end = (int) (start + 86400L * order.getFixedTerm() - 1);
 			} else {
-				return;
+				return false;
 			}
 			List<Map<String, Object>> labelInfos = new ArrayList<>();
 			for (SubOrders v : subList) {
@@ -172,7 +186,7 @@ public class GroupPromotionOrderPayedService {
 					mobileOrEmpty(order.getMobile()),
 					2,
 					null);
-			return;
+			return true;
 		}
 		for (SubOrders v : subList) {
 			int start = startOfTodayEpoch();
@@ -199,6 +213,7 @@ public class GroupPromotionOrderPayedService {
 					v.getIsNotLimitNum() == null ? 2 : v.getIsNotLimitNum(),
 					safeString(order.getOperatorDesc()));
 		}
+		return true;
 	}
 
 	private void insertOneRights(

@@ -30,6 +30,7 @@ import cn.shopex.ecshopx.orders.mapper.NormalOrdersMapper;
 import cn.shopex.ecshopx.orders.mapper.OrderAssociationsMapper;
 import cn.shopex.ecshopx.orders.mapper.TradeMapper;
 import cn.shopex.ecshopx.orders.service.admin.AdminNormalOrderDetailService;
+import cn.shopex.ecshopx.orders.service.resource.OrderFulfillResourceService;
 import cn.shopex.ecshopx.orders.service.setting.OrderValiditySettingRedisReadService;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
@@ -40,6 +41,7 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
@@ -66,6 +68,7 @@ public class NormalOrderZitiWriteoffService {
 	private final OrderProcessLogPublishPort orderProcessLogPublishPort;
 	private final AdminNormalOrderDetailService adminNormalOrderDetailService;
 	private final ThirdPartyTradeUpdateDispatchPublisher thirdPartyTradeUpdateDispatchPublisher;
+	private OrderFulfillResourceService orderFulfillResourceService;
 
 	public NormalOrderZitiWriteoffService(
 			NormalOrdersMapper normalOrdersMapper,
@@ -92,6 +95,11 @@ public class NormalOrderZitiWriteoffService {
 		this.orderProcessLogPublishPort = orderProcessLogPublishPort;
 		this.adminNormalOrderDetailService = adminNormalOrderDetailService;
 		this.thirdPartyTradeUpdateDispatchPublisher = thirdPartyTradeUpdateDispatchPublisher;
+	}
+
+	@Autowired(required = false)
+	public void setOrderFulfillResourceService(OrderFulfillResourceService orderFulfillResourceService) {
+		this.orderFulfillResourceService = orderFulfillResourceService;
 	}
 
 	@Transactional(rollbackFor = Exception.class)
@@ -277,6 +285,10 @@ public class NormalOrderZitiWriteoffService {
 		int mainUpdated = normalOrdersMapper.update(null, uw);
 		if (mainUpdated == 0) {
 			throw new ResourceException("订单状态已变更，无法核销");
+		}
+
+		if (orderFulfillResourceService != null) {
+			orderFulfillResourceService.fulfillRemaining(companyId, orderId);
 		}
 
 		LambdaUpdateWrapper<NormalOrdersItems> iw = new LambdaUpdateWrapper<>();
