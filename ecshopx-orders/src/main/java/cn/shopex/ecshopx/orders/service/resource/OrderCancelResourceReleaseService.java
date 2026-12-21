@@ -67,6 +67,7 @@ public class OrderCancelResourceReleaseService {
 	private final AftersalesRefundMapper aftersalesRefundMapper;
 	private final OrderCancelLeftoverRetry leftoverRetry;
 	private TransactionTemplate releaseNestedTx;
+	private OrderCancelUnpaidSideEffectService unpaidSideEffectService;
 
 	public OrderCancelResourceReleaseService(
 			NormalOrdersMapper normalOrdersMapper,
@@ -101,6 +102,11 @@ public class OrderCancelResourceReleaseService {
 						orderPointResourcePort,
 						employeePurchaseOrderCancelRestorePort,
 						aftersalesRefundMapper);
+	}
+
+	@Autowired(required = false)
+	public void setUnpaidSideEffectService(OrderCancelUnpaidSideEffectService unpaidSideEffectService) {
+		this.unpaidSideEffectService = unpaidSideEffectService;
 	}
 
 	@Autowired(required = false)
@@ -247,6 +253,17 @@ public class OrderCancelResourceReleaseService {
 			}
 		} catch (RuntimeException e) {
 			leftoverError = e;
+		}
+		if (unpaidSideEffectService != null) {
+			try {
+				unpaidSideEffectService.applyForLeftover(refreshCommittedOrder(order));
+			} catch (RuntimeException e) {
+				if (leftoverError == null) {
+					leftoverError = e;
+				} else {
+					leftoverError.addSuppressed(e);
+				}
+			}
 		}
 		try {
 			NormalOrders committed = refreshCommittedOrder(order);
@@ -501,6 +518,9 @@ public class OrderCancelResourceReleaseService {
 		if (shouldRestoreEmployeePurchaseNonStock(items) && employeeCancelRestoreUnfinished(order)) {
 			return;
 		}
+		if (unpaidSideEffectService != null && unpaidSideEffectService.hasUnfinished(order)) {
+			return;
+		}
 		normalOrdersMapper.update(
 				null,
 				new LambdaUpdateWrapper<NormalOrders>()
@@ -562,6 +582,9 @@ public class OrderCancelResourceReleaseService {
 				&& point > 0
 				&& orderPointResourcePort.hasUnreleasedPoint(
 						companyId, userId, orderId, point, alreadyConfirmed, explainedFrozen)) {
+			return true;
+		}
+		if (unpaidSideEffectService != null && unpaidSideEffectService.hasUnfinished(order)) {
 			return true;
 		}
 		return !leftoverRetry.leftoverQuotaLines(companyId, orderId, lines, items).isEmpty();

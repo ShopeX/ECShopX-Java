@@ -31,6 +31,7 @@ import cn.shopex.ecshopx.orders.mapper.OrderPromotionsMapper;
 import cn.shopex.ecshopx.orders.service.admin.NormalOrderCancelDiscountRestoreService;
 import cn.shopex.ecshopx.orders.service.invoice.OrderInvoiceCancelOnOrderCancelService;
 import cn.shopex.ecshopx.orders.service.resource.OrderCancelResourceReleaseService;
+import cn.shopex.ecshopx.orders.service.resource.OrderCancelUnpaidSideEffectService;
 import cn.shopex.ecshopx.point.service.PointMemberMinusOrderUppointsService;
 import cn.shopex.ecshopx.supplier.domain.SupplierOrder;
 import cn.shopex.ecshopx.supplier.mapper.SupplierOrderMapper;
@@ -79,10 +80,16 @@ public class NormalOrderCronService {
 	private boolean oemShuyun;
 
 	private PlatformTransactionManager transactionManager;
+	private OrderCancelUnpaidSideEffectService unpaidSideEffectService;
 
 	@Autowired(required = false)
 	void setTransactionManager(PlatformTransactionManager transactionManager) {
 		this.transactionManager = transactionManager;
+	}
+
+	@Autowired(required = false)
+	void setUnpaidSideEffectService(OrderCancelUnpaidSideEffectService unpaidSideEffectService) {
+		this.unpaidSideEffectService = unpaidSideEffectService;
 	}
 
 	/**
@@ -298,15 +305,16 @@ public class NormalOrderCronService {
 						.set(SupplierOrder::getOrderStatus, "CANCEL"));
 		List<OrderPromotions> promotions = orderPromotionsMapper.selectList(
 				new LambdaQueryWrapper<OrderPromotions>().eq(OrderPromotions::getMoid, orderId));
+		java.util.ArrayList<Long> activityIds = new java.util.ArrayList<>();
 		for (OrderPromotions promotion : promotions) {
 			if (("marketing_activity".equals(promotion.getActivityType())
 					|| "register_promotion".equals(promotion.getActivityType()))
 					&& promotion.getUserId() != null
 					&& promotion.getActivityId() != null) {
-				orderCancelMarketingJoinCountPort.lessJoinCount(
-						companyId, promotion.getUserId(), promotion.getActivityId());
+				activityIds.add(promotion.getActivityId());
 			}
 		}
+		scheduleUnpaidJoinCount(order, activityIds);
 		try {
 			orderCancelResourceReleaseService.cancelRemainingAndRelease(committedCanceledOrder(order));
 		} catch (RuntimeException e) {
@@ -352,15 +360,7 @@ public class NormalOrderCronService {
 		Map<Long, Long> orderMarketingMap =
 				marketingActivityMap.getOrDefault(order.getUserId(), Map.of());
 		Long activityId = orderMarketingMap.get(orderId);
-		if (activityId != null) {
-			orderCancelMarketingJoinCountPort.lessJoinCount(companyId, order.getUserId(), activityId);
-		}
-
-		if (order.getUppointUse() != null && order.getUppointUse() > 0) {
-			Map<String, Object> upointData = buildOrderDataMap(order);
-			upointData.put("uppoint_use", order.getUppointUse());
-			pointMemberMinusOrderUppointsService.minusOrderUppoints(upointData);
-		}
+		scheduleUnpaidSideEffects(order, activityId == null ? List.of() : List.of(activityId));
 
 		orderProcessLogPublishPort.publish(buildScheduleCancelNormalOrderProcessLogEntities(order));
 		publishNormalOrderCancelMarketingDispatch(orderId, companyId);
@@ -374,6 +374,58 @@ public class NormalOrderCronService {
 					orderId,
 					e);
 		}
+	}
+
+	private void scheduleUnpaidSideEffects(NormalOrders order, List<Long> activityIds) {
+		if (unpaidSideEffectService != null) {
+			unpaidSideEffectService.schedule(order, activityIds);
+			return;
+		}
+		Runnable action =
+				() -> {
+					applyJoinCountNow(order, activityIds);
+					if (order.getUppointUse() != null && order.getUppointUse() > 0) {
+						Map<String, Object> upointData = buildOrderDataMap(order);
+						upointData.put("uppoint_use", order.getUppointUse());
+						pointMemberMinusOrderUppointsService.minusOrderUppoints(upointData);
+					}
+				};
+		runAfterCancelCommit(action);
+	}
+
+	private void scheduleUnpaidJoinCount(NormalOrders order, List<Long> activityIds) {
+		if (unpaidSideEffectService != null) {
+			unpaidSideEffectService.scheduleJoinCount(order, activityIds);
+			return;
+		}
+		runAfterCancelCommit(() -> applyJoinCountNow(order, activityIds));
+	}
+
+	private void applyJoinCountNow(NormalOrders order, List<Long> activityIds) {
+		if (activityIds == null) {
+			return;
+		}
+		for (Long id : activityIds) {
+			if (id != null && order.getUserId() != null) {
+				orderCancelMarketingJoinCountPort.lessJoinCount(
+						order.getCompanyId(), order.getUserId(), id);
+			}
+		}
+	}
+
+	private void runAfterCancelCommit(Runnable action) {
+		if (TransactionSynchronizationManager.isSynchronizationActive()
+				&& TransactionSynchronizationManager.isActualTransactionActive()) {
+			TransactionSynchronizationManager.registerSynchronization(
+					new TransactionSynchronization() {
+						@Override
+						public void afterCommit() {
+							action.run();
+						}
+					});
+			return;
+		}
+		action.run();
 	}
 
 	private void runPerOrderCancelTransaction(Runnable action) {

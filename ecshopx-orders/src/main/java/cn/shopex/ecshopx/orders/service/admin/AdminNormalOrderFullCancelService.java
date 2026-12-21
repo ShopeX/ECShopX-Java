@@ -39,6 +39,8 @@ import cn.shopex.ecshopx.orders.mapper.OrderAssociationsMapper;
 import cn.shopex.ecshopx.orders.service.invoice.OrderInvoiceCancelOnOrderCancelService;
 import cn.shopex.ecshopx.orders.service.offline.OfflinePaymentMarkCanceledOnOrderCancelService;
 import cn.shopex.ecshopx.orders.service.presale.OrderPresaleCancelRefundService;
+import cn.shopex.ecshopx.orders.service.resource.OrderCancelUnpaidSideEffectService;
+import org.springframework.beans.factory.annotation.Autowired;
 import cn.shopex.ecshopx.point.service.PointMemberCancelOrderReturnPointsService;
 import cn.shopex.ecshopx.point.service.PointMemberMinusOrderUppointsService;
 import cn.shopex.ecshopx.supplier.domain.SupplierOrder;
@@ -92,6 +94,12 @@ public class AdminNormalOrderFullCancelService {
 	private final NormalOrderCancelDiscountRestoreService normalOrderCancelDiscountRestoreService;
 	private final OrderPresaleCancelRefundService orderPresaleCancelRefundService;
 	private final OfflinePaymentMarkCanceledOnOrderCancelService offlinePaymentMarkCanceledOnOrderCancelService;
+	private OrderCancelUnpaidSideEffectService unpaidSideEffectService;
+
+	@Autowired(required = false)
+	public void setUnpaidSideEffectService(OrderCancelUnpaidSideEffectService unpaidSideEffectService) {
+		this.unpaidSideEffectService = unpaidSideEffectService;
+	}
 
 	public AdminNormalOrderFullCancelService(
 			NormalOrdersMapper normalOrdersMapper,
@@ -309,13 +317,8 @@ public class AdminNormalOrderFullCancelService {
 							reasonText,
 							cancelFromNorm);
 			closeNotPayOrder(companyId, orderId, supplierMode, supplierId, normalOrder);
-			if (!supplierMode
-					&& normalOrder != null
-					&& normalOrder.getUppointUse() != null
-					&& normalOrder.getUppointUse() > 0) {
-				Map<String, Object> upData = orderDataForPoints(supplierMode, normalOrder, supplierOrder, orderId);
-				upData.put("uppoint_use", normalOrder.getUppointUse());
-				pointMemberMinusOrderUppointsService.minusOrderUppoints(upData);
+			if (!supplierMode && normalOrder != null) {
+				scheduleUnpaidUppoints(normalOrder, supplierMode, supplierOrder, orderId);
 			}
 			dadaExtra.put("dada_cancel_from", "12");
 		} else {
@@ -465,6 +468,39 @@ public class AdminNormalOrderFullCancelService {
 		if (latest.getAftersalesBn() != null) {
 			tradeRefundPayload.put("aftersales_bn", latest.getAftersalesBn());
 		}
+	}
+
+	private void scheduleUnpaidUppoints(
+			NormalOrders normalOrder,
+			boolean supplierMode,
+			SupplierOrder supplierOrder,
+			long orderId) {
+		if (normalOrder.getUppointUse() == null || normalOrder.getUppointUse() <= 0) {
+			return;
+		}
+		if (unpaidSideEffectService != null) {
+			unpaidSideEffectService.schedule(normalOrder, List.of());
+			return;
+		}
+		Runnable action =
+				() -> {
+					Map<String, Object> upData =
+							orderDataForPoints(supplierMode, normalOrder, supplierOrder, orderId);
+					upData.put("uppoint_use", normalOrder.getUppointUse());
+					pointMemberMinusOrderUppointsService.minusOrderUppoints(upData);
+				};
+		if (TransactionSynchronizationManager.isSynchronizationActive()
+				&& TransactionSynchronizationManager.isActualTransactionActive()) {
+			TransactionSynchronizationManager.registerSynchronization(
+					new TransactionSynchronization() {
+						@Override
+						public void afterCommit() {
+							action.run();
+						}
+					});
+			return;
+		}
+		action.run();
 	}
 
 	private void scheduleTradeRefundDispatchAfterCommit(Map<String, Object> payload) {

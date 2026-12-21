@@ -23,6 +23,9 @@ import cn.shopex.ecshopx.orders.mapper.NormalOrdersMapper;
 import cn.shopex.ecshopx.orders.mapper.OrderAssociationsMapper;
 import cn.shopex.ecshopx.orders.service.orderlog.GroupsNormalScheduleCancelOrderProcessLogEntities;
 import cn.shopex.ecshopx.orders.service.resource.OrderCancelResourceReleaseService;
+import cn.shopex.ecshopx.orders.service.resource.OrderCancelUnpaidSideEffectService;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import cn.shopex.ecshopx.point.service.PointMemberMinusOrderUppointsService;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
@@ -52,10 +55,16 @@ public class GroupsOrderService {
 	private final OrderProcessLogPublishPort orderProcessLogPublishPort;
 
 	private PlatformTransactionManager transactionManager;
+	private OrderCancelUnpaidSideEffectService unpaidSideEffectService;
 
 	@Autowired(required = false)
 	void setTransactionManager(PlatformTransactionManager transactionManager) {
 		this.transactionManager = transactionManager;
+	}
+
+	@Autowired(required = false)
+	void setUnpaidSideEffectService(OrderCancelUnpaidSideEffectService unpaidSideEffectService) {
+		this.unpaidSideEffectService = unpaidSideEffectService;
 	}
 
 	/**
@@ -138,14 +147,38 @@ public class GroupsOrderService {
 			log.warn("[groupsScheduleCancel] release failed, cancel kept, orderId={}", order.getOrderId(), e);
 		}
 
-		if (order.getUppointUse() != null && order.getUppointUse() > 0) {
-			Map<String, Object> upointData = buildOrderDataMap(order);
-			upointData.put("uppoint_use", order.getUppointUse());
-			pointMemberMinusOrderUppointsService.minusOrderUppoints(upointData);
-		}
+		scheduleUnpaidSideEffects(order);
 
 		orderProcessLogPublishPort.publish(
 				GroupsNormalScheduleCancelOrderProcessLogEntities.buildForScheduleCancel(order));
+	}
+
+	private void scheduleUnpaidSideEffects(NormalOrders order) {
+		if (unpaidSideEffectService != null) {
+			unpaidSideEffectService.schedule(order, List.of());
+			return;
+		}
+		if (order.getUppointUse() == null || order.getUppointUse() <= 0) {
+			return;
+		}
+		Runnable action =
+				() -> {
+					Map<String, Object> upointData = buildOrderDataMap(order);
+					upointData.put("uppoint_use", order.getUppointUse());
+					pointMemberMinusOrderUppointsService.minusOrderUppoints(upointData);
+				};
+		if (TransactionSynchronizationManager.isSynchronizationActive()
+				&& TransactionSynchronizationManager.isActualTransactionActive()) {
+			TransactionSynchronizationManager.registerSynchronization(
+					new TransactionSynchronization() {
+						@Override
+						public void afterCommit() {
+							action.run();
+						}
+					});
+			return;
+		}
+		action.run();
 	}
 
 	private void runPerOrderCancelTransaction(Runnable action) {
