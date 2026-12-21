@@ -77,6 +77,17 @@ class WxappNormalOrderCreateTransactionalRunnerResourceTest {
 		verify(quotaPort).confirmQuota(1L, 100L);
 	}
 
+	@Test
+	void employeePurchaseSkipsRunnerFreezeAndStillReservesQuota() {
+		NormalOrderCreateParams p = params(100);
+		p.getParams().put("order_type", "normal_employee_purchase");
+		p.getOrderData().put("order_class", "employee_purchase");
+		runner.runInTransaction(p, null);
+		verify(orderCreateEmployeePurchaseExtendPort).applyAfterOrderInsert(p);
+		verify(stockPort, never()).freezeStock(eq(1L), eq(100L), anyList());
+		verify(quotaPort).reserveQuota(eq(1L), eq(9L), eq(100L), anyList());
+	}
+
 	private static NormalOrderCreateParams params(int totalFee) {
 		NormalOrderCreateParams p = new NormalOrderCreateParams();
 		p.getParams().put("company_id", 1L);

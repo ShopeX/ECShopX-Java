@@ -17,6 +17,7 @@
 package cn.shopex.ecshopx.orders.service.resource;
 
 import cn.shopex.ecshopx.common.order.normal.NormalOrderCreateParams;
+import cn.shopex.ecshopx.common.order.normal.OnlineInventoryRuleConsumerPort;
 import cn.shopex.ecshopx.common.resource.OrderResourceLine;
 import cn.shopex.ecshopx.orders.domain.NormalOrdersItems;
 import cn.shopex.ecshopx.orders.mapper.NormalOrdersItemsMapper;
@@ -38,9 +39,13 @@ import org.springframework.stereotype.Service;
 public class OrderResourceLineFactory {
 
 	private final NormalOrdersItemsMapper normalOrdersItemsMapper;
+	private final OnlineInventoryRuleConsumerPort onlineInventoryRuleConsumerPort;
 
-	public OrderResourceLineFactory(NormalOrdersItemsMapper normalOrdersItemsMapper) {
+	public OrderResourceLineFactory(
+			NormalOrdersItemsMapper normalOrdersItemsMapper,
+			OnlineInventoryRuleConsumerPort onlineInventoryRuleConsumerPort) {
 		this.normalOrdersItemsMapper = normalOrdersItemsMapper;
+		this.onlineInventoryRuleConsumerPort = onlineInventoryRuleConsumerPort;
 	}
 
 	public List<OrderResourceLine> fromCreateParams(NormalOrderCreateParams p) {
@@ -67,6 +72,8 @@ public class OrderResourceLineFactory {
 		long groupsActId = firstLong(od.get("act_id"), pr.get("bargain_id"), od.get("activity_id"));
 		long orderDistributorId = firstLong(od.get("distributor_id"), pr.get("distributor_id"));
 		boolean usePlatformItemStock = truthy(od.get("uses_platform_item_stock"));
+		boolean ruleConsumer = onlineInventoryRuleConsumerPort != null
+				&& onlineInventoryRuleConsumerPort.isOnlineInventoryRuleConsumerEnabled(companyId);
 
 		List<OrderResourceLine> lines = new ArrayList<>();
 		Object itemsRaw = od.get("items");
@@ -86,7 +93,7 @@ public class OrderResourceLineFactory {
 						|| truthy(line.get("is_gift"))
 						|| truthy(line.get("gift"));
 				boolean presale = presaleOrder || truthy(line.get("is_presale"));
-				long distributorId = longVal(line.get("distributor_id"), orderDistributorId);
+				long distributorId = longVal(line.get("distributor_id"), 0L);
 				long supplierId = longVal(line.get("supplier_id"), 0L);
 				String poolType = resolvePoolType(
 						orderClass,
@@ -97,6 +104,7 @@ public class OrderResourceLineFactory {
 						usePlatformItemStock,
 						employee,
 						employeeShareStore,
+						ruleConsumer,
 						line,
 						supplierId,
 						distributorId);
@@ -231,6 +239,7 @@ public class OrderResourceLineFactory {
 			boolean usePlatformItemStock,
 			boolean employee,
 			boolean employeeShareStore,
+			boolean ruleConsumer,
 			Map<String, Object> line,
 			long supplierId,
 			long distributorId) {
@@ -249,26 +258,23 @@ public class OrderResourceLineFactory {
 		if (employee && !employeeShareStore) {
 			return "PLATFORM";
 		}
+		if (!ruleConsumer && "logistics".equalsIgnoreCase(receiptType) && supplierId > 0L) {
+			return "SUPPLIER";
+		}
+		if (!ruleConsumer) {
+			boolean totalStore = usePlatformItemStock || !Boolean.FALSE.equals(line.get("is_total_store"));
+			if (!totalStore && distributorId > 0L) {
+				return "DISTRIBUTOR";
+			}
+			return "PLATFORM";
+		}
 		if (shopadmin) {
 			return shopadminFastBuy || usePlatformItemStock ? "PLATFORM" : "DISTRIBUTOR";
 		}
 		if ("ziti".equalsIgnoreCase(receiptType) || "merchant".equalsIgnoreCase(receiptType)) {
 			return "DISTRIBUTOR";
 		}
-		boolean totalStore = usePlatformItemStock || !Boolean.FALSE.equals(line.get("is_total_store"));
-		if (!totalStore && distributorId > 0L) {
-			return "DISTRIBUTOR";
-		}
-		if ("logistics".equalsIgnoreCase(receiptType) && supplierId > 0L && distributorId <= 0L) {
-			return "SUPPLIER";
-		}
-		if ("logistics".equalsIgnoreCase(receiptType) && distributorId > 0L) {
-			return "DUAL";
-		}
-		if (supplierId > 0L && "logistics".equalsIgnoreCase(receiptType)) {
-			return "SUPPLIER";
-		}
-		return "PLATFORM";
+		return "DUAL";
 	}
 
 	@SuppressWarnings("unchecked")
