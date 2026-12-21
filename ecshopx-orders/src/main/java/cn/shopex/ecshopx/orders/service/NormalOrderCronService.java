@@ -416,6 +416,7 @@ public class NormalOrderCronService {
 	private static LambdaQueryWrapper<NormalOrders> canceledNormalRetryQuery() {
 		return new LambdaQueryWrapper<NormalOrders>()
 				.eq(NormalOrders::getOrderStatus, "CANCEL")
+				.eq(NormalOrders::getCancelResourcePending, 1)
 				.in(NormalOrders::getOrderClass, List.of("normal", "shopguide", "employee_purchase", "shopadmin"))
 				.notIn(NormalOrders::getPayType, List.of("offline_pay"));
 	}
@@ -423,6 +424,7 @@ public class NormalOrderCronService {
 	private static LambdaQueryWrapper<NormalOrders> canceledOfflinePayRetryQuery() {
 		return new LambdaQueryWrapper<NormalOrders>()
 				.eq(NormalOrders::getOrderStatus, "CANCEL")
+				.eq(NormalOrders::getCancelResourcePending, 1)
 				.eq(NormalOrders::getPayType, "offline_pay");
 	}
 

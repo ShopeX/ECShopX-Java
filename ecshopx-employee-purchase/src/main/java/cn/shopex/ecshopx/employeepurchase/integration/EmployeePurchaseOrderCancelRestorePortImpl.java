@@ -97,23 +97,20 @@ public class EmployeePurchaseOrderCancelRestorePortImpl implements EmployeePurch
 		if (rel == null || !companyIdMatches(rel, companyId)) {
 			return;
 		}
+		if (Boolean.TRUE.equals(rel.getCancelRestoreDone())) {
+			markRestoredInCurrentTx(orderId);
+			return;
+		}
 		List<Map<String, Object>> items = orderNormalOrderItemsReadPort.listItems(companyId, orderId);
 		if (items == null || items.isEmpty()) {
 			return;
 		}
 
 		if (PurchaseModeSupport.isPrepaidPoint(rel.getPurchaseMode())) {
-			int payable = rel.getPrepaidPayableFee() == null ? 0 : rel.getPrepaidPayableFee();
-			int restored = rel.getRestoredPrepaidFee() == null ? 0 : rel.getRestoredPrepaidFee();
-			// 跨请求幂等：点数已还满则整单取消还原已完成（含 SKU 限购）
-			if (payable > 0 && restored >= payable) {
-				markRestoredInCurrentTx(orderId);
-				return;
-			}
-			// 预充点：还剩余未还点数；库存/SKU 限购仍按整单行还（与现网取消一致）
 			employeePurchasePrepaidRestoreService.restoreRemainingOrPartial(rel, 0);
 			employeePurchaseOrderRestoreItemStoreService.restoreItemStoreAndAggregate(
 					companyId, rel, 0, items);
+			markCancelRestoreDone(rel);
 			markRestoredInCurrentTx(orderId);
 			return;
 		}
@@ -121,7 +118,13 @@ public class EmployeePurchaseOrderCancelRestorePortImpl implements EmployeePurch
 		int itemFee = resolveItemFee(header, items);
 		employeePurchaseOrderRestoreItemStoreService.restoreItemStoreAndAggregate(
 				companyId, rel, itemFee, items);
+		markCancelRestoreDone(rel);
 		markRestoredInCurrentTx(orderId);
+	}
+
+	private void markCancelRestoreDone(OrdersRelActivity rel) {
+		rel.setCancelRestoreDone(true);
+		ordersRelActivityMapper.updateById(rel);
 	}
 
 	@SuppressWarnings("unchecked")

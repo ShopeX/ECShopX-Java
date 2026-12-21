@@ -85,6 +85,21 @@ class PointsmallNormalOrderServiceTest {
 	}
 
 	@Test
+	@SuppressWarnings("unchecked")
+	void leftoverRetryQueryIsBoundedWithoutAgingOut() {
+		when(normalOrdersMapper.selectCount(any())).thenReturn(0L);
+		service.scheduleCancelOrders();
+		ArgumentCaptor<LambdaQueryWrapper<NormalOrders>> cap = ArgumentCaptor.forClass(LambdaQueryWrapper.class);
+		verify(normalOrdersMapper, org.mockito.Mockito.atLeastOnce()).selectCount(cap.capture());
+		String leftoverSql =
+				String.valueOf(cap.getAllValues().get(cap.getAllValues().size() - 1).getSqlSegment())
+						+ String.valueOf(
+								cap.getAllValues().get(cap.getAllValues().size() - 1).getParamNameValuePairs());
+		assertThat(leftoverSql).contains("cancel_resource_pending");
+		assertThat(leftoverSql).doesNotContain("update_time");
+	}
+
+	@Test
 	@DisplayName("plan§5 §3 3 早退出")
 	void scheduleCancelOrders_totalZero_returnsZero() {
 		when(normalOrdersMapper.selectCount(any())).thenReturn(0L);

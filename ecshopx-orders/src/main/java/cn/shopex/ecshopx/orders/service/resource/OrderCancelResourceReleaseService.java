@@ -186,21 +186,41 @@ public class OrderCancelResourceReleaseService {
 	}
 
 	private void retryLeftoverRelease(NormalOrders order, List<NormalOrdersItems> items) {
-		if ("CANCEL".equalsIgnoreCase(safe(order.getOrderStatus())) && hasRemainingFreeze(items) && !hasCanceledQty(items)) {
-			cancelRemainingAndRelease(order, 0L, false, true);
-			return;
-		}
-		Map<Long, Integer> cancelQtyByItemId = new LinkedHashMap<>();
-		for (NormalOrdersItems item : items) {
-			int cancelQty = nz(item.getCancelItemNum());
-			if (cancelQty > 0 && item.getId() != null) {
-				cancelQtyByItemId.put(item.getId(), cancelQty);
+		RuntimeException leftoverError = null;
+		try {
+			if ("CANCEL".equalsIgnoreCase(safe(order.getOrderStatus()))
+					&& hasRemainingFreeze(items)
+					&& !hasCanceledQty(items)) {
+				cancelRemainingAndRelease(order, 0L, false, true);
+			} else {
+				Map<Long, Integer> cancelQtyByItemId = new LinkedHashMap<>();
+				for (NormalOrdersItems item : items) {
+					int cancelQty = nz(item.getCancelItemNum());
+					if (cancelQty > 0 && item.getId() != null) {
+						cancelQtyByItemId.put(item.getId(), cancelQty);
+					}
+				}
+				if (!cancelQtyByItemId.isEmpty()) {
+					releaseLeftoverLines(order, items, cancelQtyByItemId, !hasRemainingFreeze(items));
+				}
 			}
+		} catch (RuntimeException e) {
+			leftoverError = e;
 		}
-		if (cancelQtyByItemId.isEmpty()) {
-			return;
+		try {
+			if ("CANCEL".equalsIgnoreCase(safe(order.getOrderStatus()))) {
+				restoreEmployeePurchaseNonStock(order);
+				markCancelResourcesReleasedIfDone(order);
+			}
+		} catch (RuntimeException e) {
+			if (leftoverError == null) {
+				throw e;
+			}
+			leftoverError.addSuppressed(e);
 		}
-		releaseLeftoverLines(order, items, cancelQtyByItemId, !hasRemainingFreeze(items));
+		if (leftoverError != null) {
+			throw leftoverError;
+		}
 	}
 
 	private boolean cancelRemainingAndRelease(
@@ -265,7 +285,97 @@ public class OrderCancelResourceReleaseService {
 		} finally {
 			restoreEmployeePurchaseNonStock(order);
 		}
+		if ("CANCEL".equalsIgnoreCase(safe(order.getOrderStatus()))) {
+			markCancelResourcesReleasedIfDone(order);
+		}
 		return true;
+	}
+
+	private void markCancelResourcesReleasedIfDone(NormalOrders order) {
+		if (order == null || order.getCompanyId() == null || order.getOrderId() == null) {
+			return;
+		}
+		if (!"CANCEL".equalsIgnoreCase(safe(order.getOrderStatus()))) {
+			return;
+		}
+		List<NormalOrdersItems> items = loadItems(order.getCompanyId(), order.getOrderId(), 0L, false);
+		if (hasRemainingFreeze(items) && !hasCanceledQty(items)) {
+			return;
+		}
+		Map<Long, Integer> cancelQtyByItemId = new LinkedHashMap<>();
+		for (NormalOrdersItems item : items) {
+			int cancelQty = nz(item.getCancelItemNum());
+			if (cancelQty > 0 && item.getId() != null) {
+				cancelQtyByItemId.put(item.getId(), cancelQty);
+			}
+		}
+		if (!cancelQtyByItemId.isEmpty()
+				&& leftoverResourcesRemain(order, items, cancelQtyByItemId, !hasRemainingFreeze(items))) {
+			return;
+		}
+		normalOrdersMapper.update(
+				null,
+				new LambdaUpdateWrapper<NormalOrders>()
+						.eq(NormalOrders::getCompanyId, order.getCompanyId())
+						.eq(NormalOrders::getOrderId, order.getOrderId())
+						.set(NormalOrders::getCancelResourcePending, 0));
+		order.setCancelResourcePending(0);
+	}
+
+	private boolean leftoverResourcesRemain(
+			NormalOrders order,
+			List<NormalOrdersItems> items,
+			Map<Long, Integer> qtyByItemId,
+			boolean releaseAssets) {
+		long companyId = order.getCompanyId();
+		long orderId = order.getOrderId();
+		long userId = order.getUserId() == null ? 0L : order.getUserId();
+		boolean alreadyConfirmed = leftoverRetry.assetsAlreadyConfirmed(order);
+		boolean skipPointRelease = shouldSkipPointReleaseForPresaleRefund(order);
+		int point = pointOf(order);
+		List<OrderPromotions> promotions =
+				orderPromotionsMapper.selectList(
+						new LambdaQueryWrapper<OrderPromotions>().eq(OrderPromotions::getMoid, orderId));
+		boolean shareStore =
+				"employee_purchase".equalsIgnoreCase(safe(order.getOrderClass()))
+						&& employeePurchaseOrderCancelRestorePort != null
+						&& employeePurchaseOrderCancelRestorePort.isShareStore(companyId, orderId);
+		List<NormalOrdersItems> scoped = new ArrayList<>();
+		for (NormalOrdersItems item : items) {
+			if (item.getId() != null && qtyByItemId.containsKey(item.getId())) {
+				scoped.add(item);
+			}
+		}
+		List<OrderResourceLine> lines =
+				withCumulativeSeckillQuota(
+						orderResourceLineFactory.fromPersistedOrder(
+								order,
+								scoped,
+								promotions == null ? List.of() : promotions,
+								shareStore,
+								item -> qtyByItemId.getOrDefault(item.getId(), 0),
+								false,
+								true),
+						items);
+		List<OrderResourceLine> stockLines =
+				leftoverRetry.leftoverStockLines(companyId, OrderCancelLeftoverRetry.stockLinesOf(lines));
+		if (!stockLines.isEmpty()) {
+			return true;
+		}
+		if (releaseAssets
+				&& orderCouponResourcePort.hasUnreleasedCoupon(
+						companyId, userId, orderId, alreadyConfirmed)) {
+			return true;
+		}
+		int explainedFrozen = alreadyConfirmed ? 0 : leftoverRetry.explainedFrozenByOtherOpenOrders(order);
+		if (releaseAssets
+				&& !skipPointRelease
+				&& point > 0
+				&& orderPointResourcePort.hasUnreleasedPoint(
+						companyId, userId, orderId, point, alreadyConfirmed, explainedFrozen)) {
+			return true;
+		}
+		return !leftoverRetry.leftoverQuotaLines(companyId, orderId, lines, items).isEmpty();
 	}
 
 	private void restoreEmployeePurchaseNonStock(NormalOrders order) {
@@ -283,11 +393,12 @@ public class OrderCancelResourceReleaseService {
 		try {
 			employeePurchaseOrderCancelRestorePort.restoreOnOrderCancel(order.getOrderId(), order.getCompanyId());
 		} catch (RuntimeException e) {
-			log.warn(
+			log.error(
 					"[cancelResourceRelease] employee purchase prepaid/quota restore failed companyId={} orderId={}",
 					order.getCompanyId(),
 					order.getOrderId(),
 					e);
+			throw e;
 		}
 	}
 
@@ -699,8 +810,8 @@ public class OrderCancelResourceReleaseService {
 		}
 	}
 
-	private static int pointOf(NormalOrders order) {
-		if (order == null || "point".equalsIgnoreCase(safe(order.getPayType()))) {
+	static int pointOf(NormalOrders order) {
+		if (order == null) {
 			return 0;
 		}
 		if ("pointsmall".equalsIgnoreCase(safe(order.getOrderClass()))

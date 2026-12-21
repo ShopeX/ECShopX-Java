@@ -98,6 +98,21 @@ class SeckillNormalOrderServiceTest {
 		verify(normalOrdersMapper, never()).update(any(), any());
 	}
 
+	@Test
+	@SuppressWarnings("unchecked")
+	void leftoverRetryQueryIsBoundedWithoutAgingOut() {
+		when(normalOrdersMapper.selectCount(any())).thenReturn(0L);
+		service.scheduleCancelOrders();
+		ArgumentCaptor<LambdaQueryWrapper<NormalOrders>> cap = ArgumentCaptor.forClass(LambdaQueryWrapper.class);
+		verify(normalOrdersMapper, org.mockito.Mockito.atLeastOnce()).selectCount(cap.capture());
+		String leftoverSql =
+				String.valueOf(cap.getAllValues().get(cap.getAllValues().size() - 1).getSqlSegment())
+						+ String.valueOf(
+								cap.getAllValues().get(cap.getAllValues().size() - 1).getParamNameValuePairs());
+		assertThat(leftoverSql).contains("cancel_resource_pending");
+		assertThat(leftoverSql).doesNotContain("update_time");
+	}
+
 	// §3 步骤 4、4-1、4-2、5：分页 LIMIT 20
 	@Test
 	void scheduleCancelOrders_pagination_usesLimit20() {

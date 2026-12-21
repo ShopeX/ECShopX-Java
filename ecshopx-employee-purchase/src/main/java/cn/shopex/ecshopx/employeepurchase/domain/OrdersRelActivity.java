@@ -71,4 +71,8 @@ public class OrdersRelActivity {
     /** 预充点本单已还点数累计（分） */
     @MpField(value = "restored_prepaid_fee", columnType = "integer", comment = "预充点本单已还点数累计（分）", defaultValue = "0")
     private Integer restoredPrepaidFee = 0;
+
+    /** 取消还原是否已完成，跨请求重试时跳过 */
+    @MpField(value = "cancel_restore_done", columnType = "boolean", comment = "取消还原是否已完成，跨请求重试时跳过", defaultValue = "False")
+    private Boolean cancelRestoreDone = false;
 }

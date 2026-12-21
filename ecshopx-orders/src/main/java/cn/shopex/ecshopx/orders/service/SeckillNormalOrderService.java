@@ -121,6 +121,7 @@ public class SeckillNormalOrderService {
 		LambdaQueryWrapper<NormalOrders> query =
 				new LambdaQueryWrapper<NormalOrders>()
 						.eq(NormalOrders::getOrderStatus, "CANCEL")
+						.eq(NormalOrders::getCancelResourcePending, 1)
 						.eq(NormalOrders::getOrderClass, "seckill")
 						.eq(NormalOrders::getOrderType, "normal");
 		long totalCount = normalOrdersMapper.selectCount(query);
