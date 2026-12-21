@@ -184,6 +184,20 @@ class OrderQuotaResourcePortImplTest {
 		verify(hashOperations).increment("seckill_buy_data:1", "user_buy_price:501:9:16", -500L);
 	}
 
+	@Test
+	void seckillReleaseIsIdempotentForSameOrder() {
+		when(companysRedisTemplate.opsForHash()).thenReturn(hashOperations);
+		when(hashOperations.get("seckill_buy_data:1", "order_quota_released:100:501:16")).thenReturn(null, "1");
+
+		OrderResourceLine seckillQuota =
+				new OrderResourceLine(2L, 16L, 1, "SECKILL_QUOTA", 0L, 501L, 500, "logistics", "seckill", false, false);
+		port.releaseQuota(1L, 9L, 100L, List.of(seckillQuota));
+		port.releaseQuota(1L, 9L, 100L, List.of(seckillQuota));
+
+		verify(hashOperations, org.mockito.Mockito.times(1))
+				.increment("seckill_buy_data:1", "user_buy_store:501:9:16", -1L);
+	}
+
 	private static OrderResourceLine limitLine() {
 		return new OrderResourceLine(1L, 16L, 2, "LIMIT", 0L, 10L, 0, "logistics", "normal", false, false);
 	}

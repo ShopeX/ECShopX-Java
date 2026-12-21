@@ -6,6 +6,7 @@ import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -40,6 +41,8 @@ import cn.shopex.ecshopx.point.service.PointMemberMinusOrderUppointsService;
 import cn.shopex.ecshopx.supplier.domain.SupplierOrder;
 import cn.shopex.ecshopx.supplier.mapper.SupplierOrderMapper;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import java.util.List;
 import java.util.Map;
@@ -48,6 +51,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -122,6 +126,7 @@ class NormalOrderCancelResourceReleaseTest {
 						consumptionOrderJobDispatchPublisher,
 						finishOrderJobDispatchPublisher);
 		ReflectionTestUtils.setField(cronService, "oemShuyun", false);
+		lenient().when(normalOrdersItemsMapper.update(eq(null), any())).thenReturn(1);
 	}
 
 	@Test
@@ -210,7 +215,15 @@ class NormalOrderCancelResourceReleaseTest {
 		NormalOrdersItems item = unpaidItem(3, 0, 2);
 		when(normalOrdersMapper.selectOne(any())).thenReturn(order);
 		when(normalOrdersItemsMapper.selectList(any())).thenReturn(List.of(item));
-		when(orderPromotionsMapper.selectList(any())).thenReturn(List.of());
+		OrderPromotions limit = new OrderPromotions();
+		limit.setMoid(100L);
+		limit.setItemId(200L);
+		limit.setActivityId(88L);
+		limit.setActivityType("limited_buy");
+		when(orderPromotionsMapper.selectList(any())).thenReturn(List.of(limit));
+		when(quotaPort.hasUnreleasedQuota(1L, 100L)).thenReturn(true);
+		when(stockPort.leftoverReleaseQty(eq(1L), any(), anyInt()))
+				.thenAnswer(invocation -> ((cn.shopex.ecshopx.common.resource.OrderResourceLine) invocation.getArgument(1)).getQty());
 
 		releaseService.releaseAlreadyCanceledQty(1L, 100L, Map.of(11L, 1));
 
@@ -306,7 +319,7 @@ class NormalOrderCancelResourceReleaseTest {
 	}
 
 	@Test
-	void leftoverQuotaRetrySkipsSeckillUserBuyCounters() {
+	void leftoverQuotaRetryFinishesSeckillQuota() {
 		NormalOrders order = unpaidOrder();
 		order.setOrderStatus("CANCEL");
 		order.setOrderClass("seckill");
@@ -319,7 +332,7 @@ class NormalOrderCancelResourceReleaseTest {
 
 		cronService.scheduleCancelOrders();
 
-		verify(quotaPort, never())
+		verify(quotaPort)
 				.releaseQuota(
 						eq(1L),
 						eq(9L),
@@ -331,6 +344,102 @@ class NormalOrderCancelResourceReleaseTest {
 														line ->
 																"SECKILL_QUOTA"
 																		.equalsIgnoreCase(line.getPoolType()))));
+	}
+
+	@Test
+	void staleCancelItemNumUpdateDoesNotReleaseStock() {
+		stubUnpaidCancel(unpaidOrder(), unpaidItem(2, 0, 0));
+		when(normalOrdersItemsMapper.update(eq(null), any())).thenReturn(0);
+
+		cronService.scheduleCancelOrders();
+
+		verify(stockPort, never()).releaseStock(eq(1L), eq(100L), anyList());
+		@SuppressWarnings("unchecked")
+		ArgumentCaptor<LambdaUpdateWrapper<NormalOrdersItems>> cap =
+				ArgumentCaptor.forClass(LambdaUpdateWrapper.class);
+		verify(normalOrdersItemsMapper).update(eq(null), cap.capture());
+		String sql = String.valueOf(cap.getValue().getSqlSegment()) + cap.getValue().getSqlSet();
+		org.junit.jupiter.api.Assertions.assertTrue(
+				sql.contains("cancel_item_num") || cap.getValue().getSqlSet().contains("cancel_item_num"));
+	}
+
+	@Test
+	void shopadminCanceledLeftoverIsRetried() {
+		NormalOrders order = unpaidOrder();
+		order.setOrderClass("shopadmin");
+		order.setOrderStatus("CANCEL");
+		NormalOrdersItems item = unpaidItem(2, 0, 2);
+		when(normalOrdersMapper.selectCount(any())).thenReturn(0L, 1L);
+		when(normalOrdersMapper.selectList(any())).thenReturn(List.of(order));
+		when(normalOrdersItemsMapper.selectList(any())).thenReturn(List.of(item));
+		when(orderPromotionsMapper.selectList(any())).thenReturn(List.of());
+		when(couponPort.hasUnreleasedCoupon(1L, 9L, 100L, false)).thenReturn(true);
+
+		cronService.scheduleCancelOrders();
+
+		@SuppressWarnings("unchecked")
+		ArgumentCaptor<LambdaQueryWrapper<NormalOrders>> cap =
+				ArgumentCaptor.forClass(LambdaQueryWrapper.class);
+		verify(normalOrdersMapper, times(2)).selectCount(cap.capture());
+		String leftoverSql =
+				String.valueOf(cap.getAllValues().get(1).getSqlSegment())
+						+ String.valueOf(cap.getAllValues().get(1).getParamNameValuePairs());
+		org.junit.jupiter.api.Assertions.assertTrue(leftoverSql.contains("shopadmin"));
+		verify(couponPort).releaseCoupon(1L, 9L, 100L, false);
+	}
+
+	@Test
+	void partialCancelReleaseFailureRetriesWithoutSecondStockRelease() {
+		NormalOrders order = unpaidOrder();
+		order.setPayStatus("PAYED");
+		order.setOrderStatus("PAYED");
+		NormalOrdersItems item = unpaidItem(3, 0, 2);
+		when(normalOrdersMapper.selectOne(any())).thenReturn(order);
+		when(normalOrdersItemsMapper.selectList(any())).thenReturn(List.of(item));
+		OrderPromotions limit = new OrderPromotions();
+		limit.setMoid(100L);
+		limit.setItemId(200L);
+		limit.setActivityId(88L);
+		limit.setActivityType("limited_buy");
+		when(orderPromotionsMapper.selectList(any())).thenReturn(List.of(limit));
+		when(quotaPort.hasUnreleasedQuota(1L, 100L)).thenReturn(true);
+		when(stockPort.leftoverReleaseQty(eq(1L), any(), anyInt()))
+				.thenAnswer(invocation -> ((cn.shopex.ecshopx.common.resource.OrderResourceLine) invocation.getArgument(1)).getQty());
+		doThrow(new RuntimeException("quota failed")).when(quotaPort).releaseQuota(eq(1L), eq(9L), eq(100L), anyList());
+
+		try {
+			releaseService.releaseAlreadyCanceledQty(1L, 100L, Map.of(11L, 1));
+		} catch (RuntimeException ignored) {
+			// first approve keeps cancel qty
+		}
+
+		verify(stockPort, times(1)).releaseStock(eq(1L), eq(100L), anyList());
+		when(stockPort.leftoverReleaseQty(eq(1L), any(), anyInt())).thenReturn(0);
+		when(quotaPort.hasUnreleasedQuota(1L, 100L)).thenReturn(true);
+		org.mockito.Mockito.doNothing().when(quotaPort).releaseQuota(eq(1L), eq(9L), eq(100L), anyList());
+
+		releaseService.releaseAlreadyCanceledQty(1L, 100L, Map.of(11L, 1));
+
+		verify(stockPort, times(1)).releaseStock(eq(1L), eq(100L), anyList());
+		verify(quotaPort, times(2)).releaseQuota(eq(1L), eq(9L), eq(100L), anyList());
+	}
+
+	@Test
+	void canceledOrderWithZeroCancelQtyStillWritesCancelAndReleases() {
+		NormalOrders order = unpaidOrder();
+		order.setOrderStatus("CANCEL");
+		NormalOrdersItems item = unpaidItem(2, 0, 0);
+		when(normalOrdersMapper.selectCount(any())).thenReturn(0L, 1L);
+		when(normalOrdersMapper.selectList(any())).thenReturn(List.of(order));
+		when(normalOrdersItemsMapper.selectList(any())).thenReturn(List.of(item));
+		when(orderPromotionsMapper.selectList(any())).thenReturn(List.of());
+		when(normalOrdersMapper.selectOne(any())).thenReturn(order);
+
+		cronService.scheduleCancelOrders();
+
+		verify(normalOrdersItemsMapper).update(eq(null), any());
+		verify(stockPort).releaseStock(eq(1L), eq(100L), anyList());
+		verify(couponPort).releaseCoupon(1L, 9L, 100L, false);
 	}
 
 	@Test

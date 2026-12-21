@@ -127,7 +127,7 @@ public class OrderCancelResourceReleaseService {
 		if (cancelQtyByItemId.isEmpty()) {
 			return;
 		}
-		releaseLines(order, items, cancelQtyByItemId, fullyCanceledRemaining, true);
+		releaseLeftoverLines(order, items, cancelQtyByItemId, fullyCanceledRemaining);
 	}
 
 	/** 仅重试释放：按当前取消数量释放仍未释放的资源，不再增加 {@code cancel_item_num}。 */
@@ -147,6 +147,10 @@ public class OrderCancelResourceReleaseService {
 	}
 
 	private void retryLeftoverRelease(NormalOrders order, List<NormalOrdersItems> items) {
+		if ("CANCEL".equalsIgnoreCase(safe(order.getOrderStatus())) && hasRemainingFreeze(items) && !hasCanceledQty(items)) {
+			cancelRemainingAndRelease(order, 0L, false, true);
+			return;
+		}
 		Map<Long, Integer> cancelQtyByItemId = new LinkedHashMap<>();
 		for (NormalOrdersItems item : items) {
 			int cancelQty = nz(item.getCancelItemNum());
@@ -157,7 +161,7 @@ public class OrderCancelResourceReleaseService {
 		if (cancelQtyByItemId.isEmpty()) {
 			return;
 		}
-		releaseLeftoverLines(order, items, cancelQtyByItemId);
+		releaseLeftoverLines(order, items, cancelQtyByItemId, !hasRemainingFreeze(items));
 	}
 
 	private boolean cancelRemainingAndRelease(
@@ -183,21 +187,37 @@ public class OrderCancelResourceReleaseService {
 			}
 			return false;
 		}
+		Map<Long, Integer> claimedByItemId = new LinkedHashMap<>();
 		for (NormalOrdersItems item : items) {
 			Integer pending = item.getId() == null ? null : pendingByItemId.get(item.getId());
 			if (pending == null || pending <= 0) {
 				continue;
 			}
-			int cancelled = nz(item.getCancelItemNum()) + pending;
-			normalOrdersItemsMapper.update(
-					null,
-					new LambdaUpdateWrapper<NormalOrdersItems>()
-							.eq(NormalOrdersItems::getId, item.getId())
-							.set(NormalOrdersItems::getCancelItemNum, cancelled));
+			int currentCancel = nz(item.getCancelItemNum());
+			int currentDelivery = nz(item.getDeliveryItemNum());
+			int cancelled = currentCancel + pending;
+			int rows =
+					normalOrdersItemsMapper.update(
+							null,
+							new LambdaUpdateWrapper<NormalOrdersItems>()
+									.eq(NormalOrdersItems::getId, item.getId())
+									.eq(NormalOrdersItems::getCancelItemNum, currentCancel)
+									.eq(NormalOrdersItems::getDeliveryItemNum, currentDelivery)
+									.apply(
+											"IFNULL(num,0) - IFNULL(delivery_item_num,0) - IFNULL(cancel_item_num,0) >= {0}",
+											pending)
+									.set(NormalOrdersItems::getCancelItemNum, cancelled));
+			if (rows <= 0) {
+				continue;
+			}
 			item.setCancelItemNum(cancelled);
+			claimedByItemId.put(item.getId(), pending);
+		}
+		if (claimedByItemId.isEmpty()) {
+			return false;
 		}
 		try {
-			releaseLines(order, items, pendingByItemId, releaseAssets, true);
+			releaseLines(order, items, claimedByItemId, releaseAssets, true);
 		} finally {
 			restoreEmployeePurchaseNonStock(order);
 		}
@@ -293,6 +313,14 @@ public class OrderCancelResourceReleaseService {
 
 	private void releaseLeftoverLines(
 			NormalOrders order, List<NormalOrdersItems> items, Map<Long, Integer> qtyByItemId) {
+		releaseLeftoverLines(order, items, qtyByItemId, true);
+	}
+
+	private void releaseLeftoverLines(
+			NormalOrders order,
+			List<NormalOrdersItems> items,
+			Map<Long, Integer> qtyByItemId,
+			boolean releaseAssets) {
 		long companyId = order.getCompanyId();
 		long orderId = order.getOrderId();
 		long userId = order.getUserId() == null ? 0L : order.getUserId();
@@ -318,15 +346,17 @@ public class OrderCancelResourceReleaseService {
 		List<OrderResourceLine> stockLines = leftoverStockLines(companyId, orderId, stockLinesOf(lines));
 		boolean stockLeft = !stockLines.isEmpty();
 		boolean couponLeft =
-				orderCouponResourcePort.hasUnreleasedCoupon(companyId, userId, orderId, alreadyConfirmed);
+				releaseAssets
+						&& orderCouponResourcePort.hasUnreleasedCoupon(
+								companyId, userId, orderId, alreadyConfirmed);
 		int explainedFrozen = alreadyConfirmed ? 0 : explainedFrozenByOtherOpenOrders(order);
 		boolean pointLeft =
-				point > 0
+				releaseAssets
+						&& point > 0
 						&& orderPointResourcePort.hasUnreleasedPoint(
 								companyId, userId, orderId, point, alreadyConfirmed, explainedFrozen);
-		List<OrderResourceLine> quotaLines = limitQuotaLines(lines);
-		boolean quotaLeft =
-				!quotaLines.isEmpty() && orderQuotaResourcePort.hasUnreleasedQuota(companyId, orderId);
+		List<OrderResourceLine> quotaLines = leftoverQuotaLines(companyId, orderId, items, lines);
+		boolean quotaLeft = !quotaLines.isEmpty();
 		if (!stockLeft && !couponLeft && !pointLeft && !quotaLeft) {
 			return;
 		}
@@ -351,6 +381,18 @@ public class OrderCancelResourceReleaseService {
 					e);
 			throw e;
 		}
+	}
+
+	private static boolean hasRemainingFreeze(List<NormalOrdersItems> items) {
+		if (items == null) {
+			return false;
+		}
+		for (NormalOrdersItems item : items) {
+			if (remainingFreezeQty(item) > 0) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	private static boolean hasCanceledQty(List<NormalOrdersItems> items) {
@@ -565,21 +607,77 @@ public class OrderCancelResourceReleaseService {
 		return explained;
 	}
 
-	private static List<OrderResourceLine> limitQuotaLines(List<OrderResourceLine> lines) {
-		List<OrderResourceLine> limit = new ArrayList<>();
+	private List<OrderResourceLine> leftoverQuotaLines(
+			long companyId, long orderId, List<NormalOrdersItems> items, List<OrderResourceLine> lines) {
+		List<OrderResourceLine> quota = new ArrayList<>();
 		if (lines == null) {
-			return limit;
+			return quota;
 		}
+		Map<Long, Integer> remainingFreezeByItemId = new LinkedHashMap<>();
+		if (items != null) {
+			for (NormalOrdersItems item : items) {
+				if (item == null || item.getItemId() == null) {
+					continue;
+				}
+				remainingFreezeByItemId.merge(item.getItemId(), remainingFreezeQty(item), Integer::sum);
+			}
+		}
+		boolean limitLeft = orderQuotaResourcePort.hasUnreleasedQuota(companyId, orderId);
 		for (OrderResourceLine line : lines) {
 			if (line == null) {
 				continue;
 			}
 			String pool = line.getPoolType() == null ? "" : line.getPoolType().trim();
-			if ("LIMIT".equalsIgnoreCase(pool)) {
-				limit.add(line);
+			if ("LIMIT".equalsIgnoreCase(pool) && limitLeft) {
+				int remain =
+						orderQuotaResourcePort.unreleasedLimitQty(
+								companyId,
+								orderId,
+								line.getSupplierId(),
+								line.getItemId(),
+								line.getDistributorId());
+				int freeze = remainingFreezeByItemId.getOrDefault(line.getItemId(), 0);
+				int leftoverQty =
+						remain <= 0 ? line.getQty() : Math.min(line.getQty(), Math.max(0, remain - freeze));
+				if (leftoverQty > 0) {
+					quota.add(copyLineWithQty(line, leftoverQty));
+				}
+			} else if ("SECKILL_QUOTA".equalsIgnoreCase(pool)) {
+				quota.add(line);
 			}
 		}
-		return limit;
+		return quota;
+	}
+
+	/** 部分取消失败后，PAYED 且已写入取消数量的订单继续 leftover 释放。 */
+	public void retryPayedPartialCancelLeftovers() {
+		List<NormalOrdersItems> items =
+				normalOrdersItemsMapper.selectList(
+						new LambdaQueryWrapper<NormalOrdersItems>().gt(NormalOrdersItems::getCancelItemNum, 0));
+		if (items == null || items.isEmpty()) {
+			return;
+		}
+		Map<String, NormalOrdersItems> seen = new LinkedHashMap<>();
+		for (NormalOrdersItems item : items) {
+			if (item == null || item.getCompanyId() == null || item.getOrderId() == null) {
+				continue;
+			}
+			seen.putIfAbsent(item.getCompanyId() + ":" + item.getOrderId(), item);
+		}
+		for (NormalOrdersItems item : seen.values()) {
+			NormalOrders order = loadOrder(item.getCompanyId(), item.getOrderId());
+			if (order == null || !"PAYED".equalsIgnoreCase(safe(order.getOrderStatus()))) {
+				continue;
+			}
+			try {
+				retryReleaseFromCancelQty(order);
+			} catch (RuntimeException e) {
+				log.warn(
+						"[cancelResourceRelease] partial leftover retry failed, orderId={}",
+						order.getOrderId(),
+						e);
+			}
+		}
 	}
 
 	private static OrderResourceLine copyLineWithQty(OrderResourceLine source, int qty) {

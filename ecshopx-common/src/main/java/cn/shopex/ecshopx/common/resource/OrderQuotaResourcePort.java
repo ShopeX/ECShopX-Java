@@ -36,4 +36,10 @@ public interface OrderQuotaResourcePort {
 	default boolean hasUnreleasedQuota(long companyId, long orderId) {
 		return false;
 	}
+
+	/** 该订单该限购行仍占用的数量；0 表示已释放或不存在。 */
+	default int unreleasedLimitQty(
+			long companyId, long orderId, long limitId, long itemId, long distributorId) {
+		return 0;
+	}
 }

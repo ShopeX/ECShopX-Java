@@ -120,6 +120,15 @@ class OrderStockResourcePortImplTest {
 	}
 
 	@Test
+	void dualReleaseWithMissingSplitDoesNotDumpQtyOntoWarehouse() {
+		OrderResourceLine dual =
+				new OrderResourceLine(1L, 16L, 3, "DUAL", 5L, 0L, 0, "logistics", "normal", false, false);
+		assertThrows(ResourceException.class, () -> port.releaseStock(1L, 100L, List.of(dual)));
+		verify(itemsMapper, never()).update(any(), any());
+		verify(distributorItemsMapper, never()).update(any(), any());
+	}
+
+	@Test
 	void distributorPoolFreezeUsesDistributorItems() {
 		when(distributorItemsMapper.selectOne(any())).thenReturn(distributorItem(16L, 7, 1));
 		when(distributorItemsMapper.update(any(), any())).thenReturn(1);

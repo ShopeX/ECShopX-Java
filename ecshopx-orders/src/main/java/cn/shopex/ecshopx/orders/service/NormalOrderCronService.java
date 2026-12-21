@@ -115,6 +115,7 @@ public class NormalOrderCronService {
 		int cancelledCount = 0;
 		if (totalCount == 0) {
 			retryCanceledLeftoverReleases(canceledNormalRetryQuery());
+			orderCancelResourceReleaseService.retryPayedPartialCancelLeftovers();
 			return 0;
 		}
 
@@ -215,6 +216,7 @@ public class NormalOrderCronService {
 		}
 
 		retryCanceledLeftoverReleases(canceledNormalRetryQuery());
+		orderCancelResourceReleaseService.retryPayedPartialCancelLeftovers();
 		return cancelledCount;
 	}
 
@@ -396,7 +398,7 @@ public class NormalOrderCronService {
 	private static LambdaQueryWrapper<NormalOrders> canceledNormalRetryQuery() {
 		return new LambdaQueryWrapper<NormalOrders>()
 				.eq(NormalOrders::getOrderStatus, "CANCEL")
-				.in(NormalOrders::getOrderClass, List.of("normal", "shopguide", "employee_purchase"))
+				.in(NormalOrders::getOrderClass, List.of("normal", "shopguide", "employee_purchase", "shopadmin"))
 				.notIn(NormalOrders::getPayType, List.of("offline_pay", "point"));
 	}
 

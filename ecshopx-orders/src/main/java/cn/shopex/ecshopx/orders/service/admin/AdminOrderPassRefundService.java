@@ -474,7 +474,12 @@ public class AdminOrderPassRefundService {
 			normalOrderFullCancelItemStoreRestoreService.restoreOnCancelSuccess(
 					companyId, orderId, supplierScope);
 		} catch (RuntimeException e) {
-			// 释放失败保留取消结果，按取消数量重试释放
+			org.slf4j.LoggerFactory.getLogger(AdminOrderPassRefundService.class)
+					.error(
+							"[adminPassRefund] release failed, cancel kept companyId={} orderId={}",
+							companyId,
+							orderId,
+							e);
 		}
 		if (mainUpdated) {
 			NormalOrders orderForDiscount =

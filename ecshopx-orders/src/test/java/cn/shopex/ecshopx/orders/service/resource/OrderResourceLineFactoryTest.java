@@ -2,6 +2,7 @@ package cn.shopex.ecshopx.orders.service.resource;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.when;
 
 import cn.shopex.ecshopx.common.order.normal.NormalOrderCreateParams;
@@ -30,7 +31,7 @@ class OrderResourceLineFactoryTest {
 	@BeforeEach
 	void setUp() {
 		factory = new OrderResourceLineFactory(normalOrdersItemsMapper, onlineInventoryRuleConsumerPort);
-		when(normalOrdersItemsMapper.selectList(any())).thenReturn(List.of());
+		lenient().when(normalOrdersItemsMapper.selectList(any())).thenReturn(List.of());
 	}
 
 	@Test
@@ -119,6 +120,34 @@ class OrderResourceLineFactoryTest {
 		OrderResourceLine line = stockLine(lines);
 		assertThat(line.getOrderClass()).isEqualTo("employee_purchase");
 		assertThat(line.getSupplierId()).isEqualTo(77L);
+	}
+
+	@Test
+	void dualPersistedLineWithMissingSplitIsNotMarkedPersisted() {
+		when(onlineInventoryRuleConsumerPort.isOnlineInventoryRuleConsumerEnabled(COMPANY)).thenReturn(true);
+		cn.shopex.ecshopx.orders.domain.NormalOrders order = new cn.shopex.ecshopx.orders.domain.NormalOrders();
+		order.setCompanyId(COMPANY);
+		order.setOrderId(100L);
+		order.setOrderClass("normal");
+		order.setReceiptType("logistics");
+		order.setDistributorId(10004L);
+		cn.shopex.ecshopx.orders.domain.NormalOrdersItems item =
+				new cn.shopex.ecshopx.orders.domain.NormalOrdersItems();
+		item.setId(11L);
+		item.setItemId(100L);
+		item.setNum(2);
+		item.setDistributorId(10004L);
+		item.setSupplierId(0);
+		item.setIsTotalStore(true);
+		item.setStorePoolNum(null);
+		item.setOrderItemType("normal");
+
+		List<OrderResourceLine> lines =
+				factory.fromPersistedOrder(order, List.of(item), List.of(), false, row -> 2);
+
+		OrderResourceLine dual = stockLine(lines);
+		assertThat(dual.getPoolType()).isEqualTo("DUAL");
+		assertThat(dual.isStorePoolSplitPersisted()).isFalse();
 	}
 
 	@Test

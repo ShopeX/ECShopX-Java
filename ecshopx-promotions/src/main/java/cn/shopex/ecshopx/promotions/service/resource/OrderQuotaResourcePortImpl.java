@@ -112,6 +112,13 @@ public class OrderQuotaResourcePortImpl implements OrderQuotaResourcePort {
 	}
 
 	@Override
+	public int unreleasedLimitQty(
+			long companyId, long orderId, long limitId, long itemId, long distributorId) {
+		return limitPersonBuyService.unreleasedNumberForOrder(
+				companyId, orderId, limitId, itemId, distributorId);
+	}
+
+	@Override
 	@Transactional(rollbackFor = Exception.class)
 	public void releaseQuota(long companyId, long userId, long orderId, List<OrderResourceLine> lines) {
 		if (orderId <= 0L || CollectionUtils.isEmpty(lines)) {
@@ -136,7 +143,13 @@ public class OrderQuotaResourcePortImpl implements OrderQuotaResourcePort {
 				requireSeckillLineIds(line);
 				long priceFen = Math.max(0, line.getStorePoolNum());
 				seckillUserBuysStoreService.releaseUserBuys(
-						line.getSupplierId(), companyId, userId, line.getItemId(), line.getQty(), priceFen);
+						line.getSupplierId(),
+						companyId,
+						userId,
+						orderId,
+						line.getItemId(),
+						line.getQty(),
+						priceFen);
 			}
 		}
 	}

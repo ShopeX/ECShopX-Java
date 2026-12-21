@@ -54,14 +54,45 @@ public class SeckillUserBuysStoreService {
 	}
 
 	/** 取消释放：按数量与金额回退（传正数，内部取负增量）。 */
-	public void releaseUserBuys(
-			long seckillId, long companyId, long userId, long itemId, int cancelStore, long cancelPriceFen) {
-		validateSeckillIds(seckillId, companyId, userId, itemId);
-		if (cancelStore == 0 && cancelPriceFen == 0L) {
-			return;
+		public void releaseUserBuys(
+				long seckillId, long companyId, long userId, long itemId, int cancelStore, long cancelPriceFen) {
+			releaseUserBuys(seckillId, companyId, userId, 0L, itemId, cancelStore, cancelPriceFen);
 		}
-		applyUserBuysDelta(seckillId, companyId, userId, itemId, -cancelStore, -cancelPriceFen);
-	}
+
+		/** 按订单幂等释放：同一订单同一行已释放数量不再扣减用户活动汇总。 */
+		public void releaseUserBuys(
+				long seckillId,
+				long companyId,
+				long userId,
+				long orderId,
+				long itemId,
+				int cancelStore,
+				long cancelPriceFen) {
+			validateSeckillIds(seckillId, companyId, userId, itemId);
+			if (cancelStore == 0 && cancelPriceFen == 0L) {
+				return;
+			}
+			if (orderId > 0L && companysRedisTemplate != null) {
+				String hashKey = "seckill_buy_data:" + companyId;
+				String releasedKey = "order_quota_released:" + orderId + ":" + seckillId + ":" + itemId;
+				var hash = companysRedisTemplate.opsForHash();
+				if (hash != null) {
+					int already = (int) Math.min(redisLongValue(hash.get(hashKey, releasedKey)), Integer.MAX_VALUE);
+					int remainQty = Math.max(0, cancelStore - already);
+					if (remainQty <= 0) {
+						return;
+					}
+					long remainPrice =
+							cancelStore <= 0
+									? 0L
+									: Math.max(0L, cancelPriceFen * (long) remainQty / (long) cancelStore);
+					applyUserBuysDelta(seckillId, companyId, userId, itemId, -remainQty, -remainPrice);
+					hash.put(hashKey, releasedKey, String.valueOf(already + remainQty));
+					return;
+				}
+			}
+			applyUserBuysDelta(seckillId, companyId, userId, itemId, -cancelStore, -cancelPriceFen);
+		}
 
 	public void setUserBuysStore(long seckillId, long companyId, long userId, long itemId, int store, long price) {
 		if (store == 0 && price == 0L) {
@@ -116,6 +147,20 @@ public class SeckillUserBuysStoreService {
 		data.put("userBuyTotalStore", userBuyTotalStore);
 		data.put("userBuyTotalPrcie", userBuyTotalPrice);
 		return data;
+	}
+
+	private static long redisLongValue(Object v) {
+		if (v == null) {
+			return 0L;
+		}
+		if (v instanceof Number n) {
+			return n.longValue();
+		}
+		try {
+			return Long.parseLong(v.toString().trim());
+		} catch (NumberFormatException e) {
+			return 0L;
+		}
 	}
 
 	private static long redisLong(List<Object> result, int index) {

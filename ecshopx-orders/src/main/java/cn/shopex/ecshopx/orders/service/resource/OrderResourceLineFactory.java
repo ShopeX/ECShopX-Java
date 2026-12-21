@@ -236,7 +236,8 @@ public class OrderResourceLineFactory {
 					presale,
 					gift,
 					orderItemType);
-			resourceLine.setStorePoolSplitPersisted(true);
+			boolean dualPool = "DUAL".equalsIgnoreCase(poolType) || "MERGED".equalsIgnoreCase(poolType);
+			resourceLine.setStorePoolSplitPersisted(!dualPool || item.getStorePoolNum() != null);
 			lines.add(resourceLine);
 			qtyByItem.merge(item.getItemId(), qty, Integer::sum);
 			distributorByItem.putIfAbsent(item.getItemId(), distributorId);

@@ -186,6 +186,31 @@ public class LimitPersonBuyService {
 		}
 	}
 
+	/** 该订单该限购行仍占用的数量。 */
+	public int unreleasedNumberForOrder(
+			long companyId, long orderId, long limitId, long itemId, long distributorId) {
+		if (companyId <= 0L || orderId <= 0L || limitId <= 0L || itemId <= 0L) {
+			return 0;
+		}
+		LimitPersonPromotions row =
+				limitPersonPromotionsMapper.selectOne(
+						new LambdaQueryWrapper<LimitPersonPromotions>()
+								.eq(LimitPersonPromotions::getCompanyId, companyId)
+								.eq(LimitPersonPromotions::getOrderId, orderId)
+								.eq(LimitPersonPromotions::getLimitId, limitId)
+								.eq(LimitPersonPromotions::getItemId, itemId)
+								.eq(LimitPersonPromotions::getDistributorId, distributorId)
+								.in(
+										LimitPersonPromotions::getReserveStatus,
+										RESERVE_RESERVED,
+										RESERVE_CONFIRMED)
+								.last("LIMIT 1"));
+		if (row == null || row.getNumber() == null) {
+			return 0;
+		}
+		return (int) Math.max(0L, Math.min(row.getNumber(), Integer.MAX_VALUE));
+	}
+
 	/** 该订单是否仍有 RESERVED/CONFIRMED 且剩余数量的占坑。 */
 	public boolean hasUnreleasedForOrder(long companyId, long orderId) {
 		if (companyId <= 0L || orderId <= 0L) {

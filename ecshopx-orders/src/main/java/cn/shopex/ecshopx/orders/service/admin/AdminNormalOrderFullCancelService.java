@@ -581,7 +581,12 @@ public class AdminNormalOrderFullCancelService {
 			normalOrderFullCancelItemStoreRestoreService.restoreOnCancelSuccess(
 					companyId, orderId, supplierScope);
 		} catch (RuntimeException e) {
-			// 释放失败保留取消结果，按取消数量重试释放
+			org.slf4j.LoggerFactory.getLogger(AdminNormalOrderFullCancelService.class)
+					.error(
+							"[adminFullCancel] release failed, cancel kept companyId={} orderId={}",
+							companyId,
+							orderId,
+							e);
 		}
 		if (mainUpdated) {
 			NormalOrders orderForDiscount = normalOrder;
