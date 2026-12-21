@@ -27,6 +27,7 @@ import cn.shopex.ecshopx.distribution.domain.DistributorItems;
 import cn.shopex.ecshopx.distribution.mapper.DistributorItemsMapper;
 import cn.shopex.ecshopx.goods.domain.Items;
 import cn.shopex.ecshopx.goods.mapper.ItemsMapper;
+import cn.shopex.ecshopx.goods.service.items.OnlineRuleInventoryService;
 import cn.shopex.ecshopx.supplier.domain.SupplierItems;
 import cn.shopex.ecshopx.supplier.mapper.SupplierItemsMapper;
 import java.util.List;
@@ -47,6 +48,9 @@ class OrderStockResourcePortImplTest {
 
 	@Mock
 	private SupplierItemsMapper supplierItemsMapper;
+
+	@Mock
+	private OnlineRuleInventoryService onlineRuleInventoryService;
 
 	@InjectMocks
 	private OrderStockResourcePortImpl port;
@@ -82,6 +86,22 @@ class OrderStockResourcePortImplTest {
 	void freezeFailsWhenAvailableInsufficient() {
 		when(itemsMapper.selectOne(any())).thenReturn(item(16L, 10, 8));
 		assertThrows(ResourceException.class, () -> port.freezeStock(1L, 100L, List.of(line(16L, 3))));
+	}
+
+	@Test
+	void failedFreezeCanBeRetried() {
+		when(itemsMapper.selectOne(any())).thenReturn(item(16L, 10, 0));
+		when(itemsMapper.update(any(), any())).thenReturn(0, 1);
+		assertThrows(ResourceException.class, () -> port.freezeStock(1L, 100L, List.of(line(16L, 3))));
+		port.freezeStock(1L, 100L, List.of(line(16L, 3)));
+		assertEquals(3, port.lastFrozen());
+	}
+
+	@Test
+	void dualFulfillFailsWhenStorePoolSplitNotPersisted() {
+		OrderResourceLine dual =
+				new OrderResourceLine(1L, 16L, 3, "DUAL", 5L, 0L, 0, "logistics", "normal", false, false);
+		assertThrows(ResourceException.class, () -> port.fulfillStock(1L, 100L, List.of(dual)));
 	}
 
 	@Test

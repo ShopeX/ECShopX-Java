@@ -39,8 +39,6 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import java.util.List;
 import java.util.Locale;
-import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -68,8 +66,6 @@ public class OrderStockResourcePortImpl implements OrderStockResourcePort {
 	private final SupplierItemStoreService supplierItemStoreService;
 	private final OnlineRuleInventoryService onlineRuleInventoryService;
 	private final StringRedisTemplate companysRedisTemplate;
-
-	private final Set<String> idempotentKeys = ConcurrentHashMap.newKeySet();
 
 	private int lastBook;
 	private int lastFrozen;
@@ -141,9 +137,6 @@ public class OrderStockResourcePortImpl implements OrderStockResourcePort {
 			if (line == null || line.getQty() <= 0 || line.getItemId() <= 0L) {
 				continue;
 			}
-			if (skipIdempotent(orderId, line, action)) {
-				continue;
-			}
 			if (line.isPresale()) {
 				applyPresale(companyId, line, action);
 				continue;
@@ -184,11 +177,6 @@ public class OrderStockResourcePortImpl implements OrderStockResourcePort {
 			}
 			applyPlatformPool(companyId, line, action);
 		}
-	}
-
-	private boolean skipIdempotent(long orderId, OrderResourceLine line, StockAction action) {
-		String key = orderId + ":" + line.getOrderItemId() + ":" + line.getQty() + ":" + action.name();
-		return !idempotentKeys.add(key);
 	}
 
 	private void applyPlatformPool(long companyId, OrderResourceLine line, StockAction action) {
@@ -349,6 +337,9 @@ public class OrderStockResourcePortImpl implements OrderStockResourcePort {
 		}
 		long distributorId = line.getDistributorId();
 		int need = line.getQty();
+		if (action != StockAction.FREEZE && need > 0 && !line.isStorePoolSplitPersisted()) {
+			throw new ResourceException("双来源库存分摊未回写");
+		}
 		EffectiveSource src = onlineRuleInventoryService.effectiveSource(companyId, distributorId, line.getItemId());
 		int storeAvail =
 				src.storeEnabled() && distributorId > 0L ? availableDistributor(companyId, distributorId, line.getItemId()) : 0;
@@ -367,6 +358,7 @@ public class OrderStockResourcePortImpl implements OrderStockResourcePort {
 		}
 		if (action == StockAction.FREEZE) {
 			line.setStorePoolNum(storePart);
+			line.setStorePoolSplitPersisted(true);
 		}
 		int storeQty =
 				action == StockAction.FREEZE ? storePart : Math.min(need, Math.max(0, line.getStorePoolNum()));

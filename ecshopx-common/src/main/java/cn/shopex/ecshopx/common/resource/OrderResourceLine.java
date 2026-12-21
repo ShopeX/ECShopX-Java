@@ -40,6 +40,10 @@ public class OrderResourceLine {
 	private final long distributorId;
 	private final long supplierId;
 	private int storePoolNum;
+
+	/** 双来源冻结后是否已回写分摊（含 store_pool_num=0 的全仓情形）。 */
+	private boolean storePoolSplitPersisted;
+
 	private final String receiptType;
 	private final String orderClass;
 	private final boolean presale;
@@ -100,6 +104,14 @@ public class OrderResourceLine {
 
 	public void setStorePoolNum(int storePoolNum) {
 		this.storePoolNum = storePoolNum;
+	}
+
+	public boolean isStorePoolSplitPersisted() {
+		return storePoolSplitPersisted;
+	}
+
+	public void setStorePoolSplitPersisted(boolean storePoolSplitPersisted) {
+		this.storePoolSplitPersisted = storePoolSplitPersisted;
 	}
 
 	public String getReceiptType() {
