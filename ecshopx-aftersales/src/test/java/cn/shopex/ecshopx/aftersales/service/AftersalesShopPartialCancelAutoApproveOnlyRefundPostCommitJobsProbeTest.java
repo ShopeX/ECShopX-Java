@@ -187,7 +187,8 @@ class AftersalesShopPartialCancelAutoApproveOnlyRefundPostCommitJobsProbeTest {
 						wdtErpTradeAfterSaleBusPayloadBuilder,
 						tradeRefundDispatchPublisher,
 						tradeRefundPayloadMapper,
-						mock(AftersalesAgreedCouponRestorePort.class));
+						mock(AftersalesAgreedCouponRestorePort.class),
+						mock(cn.shopex.ecshopx.common.port.order.NormalOrderPartialCancelRestorePort.class));
 
 		TransactionTemplate transactionTemplate = new TransactionTemplate(txMgr);
 		transactionTemplate.executeWithoutResult(
@@ -365,7 +366,8 @@ class AftersalesShopPartialCancelAutoApproveOnlyRefundPostCommitJobsProbeTest {
 						wdtErpTradeAfterSaleBusPayloadBuilder,
 						tradeRefundDispatchPublisherForCreate,
 						tradeRefundPayloadMapperForCreate,
-						mock(AftersalesAgreedCouponRestorePort.class));
+						mock(AftersalesAgreedCouponRestorePort.class),
+						mock(cn.shopex.ecshopx.common.port.order.NormalOrderPartialCancelRestorePort.class));
 
 		TransactionTemplate requiresNew = new TransactionTemplate(txMgr);
 		requiresNew.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
@@ -440,7 +442,8 @@ class AftersalesShopPartialCancelAutoApproveOnlyRefundPostCommitJobsProbeTest {
 						wdtErpTradeAfterSaleBusPayloadBuilder,
 						tradeRefundDispatchPublisherReject,
 						tradeRefundPayloadMapperReject,
-						mock(AftersalesAgreedCouponRestorePort.class));
+						mock(AftersalesAgreedCouponRestorePort.class),
+						mock(cn.shopex.ecshopx.common.port.order.NormalOrderPartialCancelRestorePort.class));
 
 		assertThatThrownBy(
 						() ->

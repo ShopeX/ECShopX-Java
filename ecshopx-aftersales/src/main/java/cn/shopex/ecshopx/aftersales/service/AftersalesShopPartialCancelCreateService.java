@@ -31,6 +31,7 @@ import cn.shopex.ecshopx.common.dispatch.TradeRefundDispatchPublisher;
 import cn.shopex.ecshopx.common.dispatch.WdtErpTradeAfterSaleDispatchPublisher;
 import cn.shopex.ecshopx.common.exception.ResourceException;
 import cn.shopex.ecshopx.common.port.aftersales.AftersalesAgreedCouponRestorePort;
+import cn.shopex.ecshopx.common.port.order.NormalOrderPartialCancelRestorePort;
 import cn.shopex.ecshopx.common.port.order.OrderNormalOrderHeaderReadPort;
 import cn.shopex.ecshopx.common.port.order.OrderNormalOrderItemsReadPort;
 import cn.shopex.ecshopx.common.port.order.OrderProcessLogPublishPort;
@@ -76,6 +77,7 @@ public class AftersalesShopPartialCancelCreateService {
 	private final TradeRefundDispatchPublisher tradeRefundDispatchPublisher;
 	private final AftersalesRefundEntityTradeRefundPayloadMapper tradeRefundPayloadMapper;
 	private final AftersalesAgreedCouponRestorePort aftersalesAgreedCouponRestorePort;
+	private final NormalOrderPartialCancelRestorePort normalOrderPartialCancelRestorePort;
 
 	public AftersalesShopPartialCancelCreateService(
 			AftersalesMapper aftersalesMapper,
@@ -93,7 +95,8 @@ public class AftersalesShopPartialCancelCreateService {
 			WdtErpTradeAfterSaleBusPayloadBuilder wdtErpTradeAfterSaleBusPayloadBuilder,
 			@Qualifier("tradeRefundAsyncFanOut") TradeRefundDispatchPublisher tradeRefundDispatchPublisher,
 			AftersalesRefundEntityTradeRefundPayloadMapper tradeRefundPayloadMapper,
-			AftersalesAgreedCouponRestorePort aftersalesAgreedCouponRestorePort) {
+			AftersalesAgreedCouponRestorePort aftersalesAgreedCouponRestorePort,
+			NormalOrderPartialCancelRestorePort normalOrderPartialCancelRestorePort) {
 		this.aftersalesMapper = aftersalesMapper;
 		this.aftersalesDetailMapper = aftersalesDetailMapper;
 		this.aftersalesRefundMapper = aftersalesRefundMapper;
@@ -110,6 +113,7 @@ public class AftersalesShopPartialCancelCreateService {
 		this.tradeRefundDispatchPublisher = tradeRefundDispatchPublisher;
 		this.tradeRefundPayloadMapper = tradeRefundPayloadMapper;
 		this.aftersalesAgreedCouponRestorePort = aftersalesAgreedCouponRestorePort;
+		this.normalOrderPartialCancelRestorePort = normalOrderPartialCancelRestorePort;
 	}
 
 	@Transactional(propagation = Propagation.REQUIRES_NEW, rollbackFor = Exception.class)
@@ -476,15 +480,22 @@ public class AftersalesShopPartialCancelCreateService {
 				.set(AftersalesDetail::getUpdateTime, now);
 		aftersalesDetailMapper.update(null, du);
 
-		try {
-			long oid = a.getOrderId() == null ? 0L : a.getOrderId();
-			aftersalesAgreedCouponRestorePort.restoreOnRefundAgreed(companyId, oid);
-		} catch (RuntimeException ex) {
-			log.debug(
-					"[autoApproveOnlyRefund] coupon restore failed companyId={} aftersalesBn={}",
-					companyId,
-					aftersalesBn,
-					ex);
+		long oidForRestore = a.getOrderId() == null ? 0L : a.getOrderId();
+		if (Boolean.TRUE.equals(a.getIsPartialCancel())) {
+			if (normalOrderPartialCancelRestorePort != null && oidForRestore > 0L) {
+				normalOrderPartialCancelRestorePort.partialCancelRestore(
+						companyId, oidForRestore, true, aftersalesBn);
+			}
+		} else {
+			try {
+				aftersalesAgreedCouponRestorePort.restoreOnRefundAgreed(companyId, oidForRestore);
+			} catch (RuntimeException ex) {
+				log.debug(
+						"[autoApproveOnlyRefund] coupon restore failed companyId={} aftersalesBn={}",
+						companyId,
+						aftersalesBn,
+						ex);
+			}
 		}
 
 		Map<String, Object> log = new LinkedHashMap<>();

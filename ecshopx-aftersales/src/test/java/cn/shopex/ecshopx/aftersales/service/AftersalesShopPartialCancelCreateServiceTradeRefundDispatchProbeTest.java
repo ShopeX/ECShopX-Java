@@ -216,7 +216,8 @@ class AftersalesShopPartialCancelCreateServiceTradeRefundDispatchProbeTest {
 						wdtErpTradeAfterSaleBusPayloadBuilder,
 						tradeRefundDispatchPublisher,
 						tradeRefundPayloadMapper,
-						mock(AftersalesAgreedCouponRestorePort.class));
+						mock(AftersalesAgreedCouponRestorePort.class),
+						mock(cn.shopex.ecshopx.common.port.order.NormalOrderPartialCancelRestorePort.class));
 
 		TransactionTemplate requiresNew = new TransactionTemplate(txMgr);
 		requiresNew.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
@@ -379,7 +380,8 @@ class AftersalesShopPartialCancelCreateServiceTradeRefundDispatchProbeTest {
 						new WdtErpTradeAfterSaleBusPayloadBuilder(),
 						tradeRefundDispatchPublisher,
 						tradeRefundPayloadMapper,
-						mock(AftersalesAgreedCouponRestorePort.class));
+						mock(AftersalesAgreedCouponRestorePort.class),
+						mock(cn.shopex.ecshopx.common.port.order.NormalOrderPartialCancelRestorePort.class));
 
 		TransactionTemplate requiresNew = new TransactionTemplate(txMgr);
 		requiresNew.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);

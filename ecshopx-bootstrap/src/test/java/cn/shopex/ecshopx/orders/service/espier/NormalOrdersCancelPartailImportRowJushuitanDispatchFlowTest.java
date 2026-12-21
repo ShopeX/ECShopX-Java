@@ -222,7 +222,8 @@ class NormalOrdersCancelPartailImportRowJushuitanDispatchFlowTest {
 						new WdtErpTradeAfterSaleBusPayloadBuilder(),
 						tradeRefundDispatchPublisher,
 						tradeRefundPayloadMapper,
-						mock(AftersalesAgreedCouponRestorePort.class));
+						mock(AftersalesAgreedCouponRestorePort.class),
+						mock(cn.shopex.ecshopx.common.port.order.NormalOrderPartialCancelRestorePort.class));
 
 		OrderValiditySettingRedisReadService validity = mock(OrderValiditySettingRedisReadService.class);
 		when(validity.readPlatformSetting(anyLong()))
@@ -394,7 +395,8 @@ class NormalOrdersCancelPartailImportRowJushuitanDispatchFlowTest {
 						new WdtErpTradeAfterSaleBusPayloadBuilder(),
 						tradeRefundDispatchPublisher,
 						tradeRefundPayloadMapper,
-						mock(AftersalesAgreedCouponRestorePort.class));
+						mock(AftersalesAgreedCouponRestorePort.class),
+						mock(cn.shopex.ecshopx.common.port.order.NormalOrderPartialCancelRestorePort.class));
 
 		OrderValiditySettingRedisReadService validity = mock(OrderValiditySettingRedisReadService.class);
 		when(validity.readPlatformSetting(anyLong()))
@@ -544,7 +546,8 @@ class NormalOrdersCancelPartailImportRowJushuitanDispatchFlowTest {
 						new WdtErpTradeAfterSaleBusPayloadBuilder(),
 						tradeRefundDispatchPublisher,
 						tradeRefundPayloadMapper,
-						mock(AftersalesAgreedCouponRestorePort.class));
+						mock(AftersalesAgreedCouponRestorePort.class),
+						mock(cn.shopex.ecshopx.common.port.order.NormalOrderPartialCancelRestorePort.class));
 
 		OrderValiditySettingRedisReadService validity = mock(OrderValiditySettingRedisReadService.class);
 		when(validity.readPlatformSetting(anyLong()))

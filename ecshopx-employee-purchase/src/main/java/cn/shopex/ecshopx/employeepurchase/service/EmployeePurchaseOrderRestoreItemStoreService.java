@@ -27,17 +27,14 @@ import org.springframework.stereotype.Service;
 public class EmployeePurchaseOrderRestoreItemStoreService {
 
 	private final EmployeePurchasePassphraseOrderService employeePurchasePassphraseOrderService;
-	private final ActivityItemStoreService activityItemStoreService;
 	private final MemberActivityAggregateService memberActivityAggregateService;
 	private final MemberActivityItemsAggregateService memberActivityItemsAggregateService;
 
 	public EmployeePurchaseOrderRestoreItemStoreService(
 			EmployeePurchasePassphraseOrderService employeePurchasePassphraseOrderService,
-			ActivityItemStoreService activityItemStoreService,
 			MemberActivityAggregateService memberActivityAggregateService,
 			MemberActivityItemsAggregateService memberActivityItemsAggregateService) {
 		this.employeePurchasePassphraseOrderService = employeePurchasePassphraseOrderService;
-		this.activityItemStoreService = activityItemStoreService;
 		this.memberActivityAggregateService = memberActivityAggregateService;
 		this.memberActivityItemsAggregateService = memberActivityItemsAggregateService;
 	}
@@ -58,17 +55,6 @@ public class EmployeePurchaseOrderRestoreItemStoreService {
 		}
 
 		employeePurchasePassphraseOrderService.releaseQuotaOnCancel(rel);
-
-		if (!Boolean.TRUE.equals(rel.getIfShareStore())) {
-			for (Map<String, Object> line : items) {
-				long itemId = longVal(line.get("item_id"));
-				int num = intVal(line.get("num"));
-				if (itemId <= 0L || num <= 0) {
-					continue;
-				}
-				activityItemStoreService.addActivityItemStore(companyId, activityId, itemId, num);
-			}
-		}
 
 		if (itemFee > 0) {
 			memberActivityAggregateService.minusAggregateFee(

@@ -17,6 +17,7 @@ import cn.shopex.ecshopx.aftersales.mapper.AftersalesMapper;
 import cn.shopex.ecshopx.aftersales.port.AftersalesRefundAsyncPort;
 import cn.shopex.ecshopx.aftersales.wdterp.WdtErpTradeAfterSaleBusPayloadBuilder;
 import cn.shopex.ecshopx.common.auth.OperatorJwtRequestAttributes;
+import cn.shopex.ecshopx.common.auth.PosJwtRequestAttributes;
 import cn.shopex.ecshopx.common.config.LangueProperties;
 import cn.shopex.ecshopx.common.dispatch.JushuitanTradeAftersalesDispatchPublisher;
 import cn.shopex.ecshopx.common.dispatch.ThirdPartyTradeAftersalesCancelSaasErpDispatchPublisher;
@@ -102,7 +103,8 @@ class AftersalesReviewOnlyRefundCouponRestoreTest {
 		AftersalesRefund refund = new AftersalesRefund();
 		refund.setPayType("wxpay");
 		when(aftersalesRefundService.findRefundByAftersalesBn(companyId, aftersalesBn)).thenReturn(refund);
-		when(aftersalesRefundService.updateRefundByAftersalesKeys(anyLong(), anyLong(), any()))
+		AftersalesPresaleRefundAmountApplier amountApplier = mock(AftersalesPresaleRefundAmountApplier.class);
+		when(amountApplier.applyAgreedAmounts(anyLong(), anyLong(), anyLong(), any(Integer.class), any(Integer.class), any(Integer.class), any()))
 				.thenReturn(1);
 
 		AftersalesRefundAsyncPort aftersalesRefundAsyncPort = mock(AftersalesRefundAsyncPort.class);
@@ -171,7 +173,7 @@ class AftersalesReviewOnlyRefundCouponRestoreTest {
 						thirdPartyTradeAftersalesUpdateSaasErpDispatchPublisher,
 						tradeAftersalesDispatchPublisher,
 						aftersalesAgreedCouponRestorePort,
-						mock(AftersalesRefuseWxaNotifyService.class), mock(AftersalesPresaleRefundAmountApplier.class));
+						mock(AftersalesRefuseWxaNotifyService.class), amountApplier);
 
 		Map<String, Object> param = new LinkedHashMap<>();
 		param.put("company_id", companyId);
@@ -188,6 +190,7 @@ class AftersalesReviewOnlyRefundCouponRestoreTest {
 		jwt.put("company_id", companyId);
 		jwt.put("operator_type", "admin");
 		jwt.put("operator_id", 1L);
+		when(request.getAttribute(PosJwtRequestAttributes.POS_JWT_USER_DATA)).thenReturn(null);
 		when(request.getAttribute(OperatorJwtRequestAttributes.OPERATOR_JWT_USER_DATA)).thenReturn(jwt);
 
 		service.aftersalesReview(new LinkedHashMap<>(param), request);
@@ -309,10 +312,145 @@ class AftersalesReviewOnlyRefundCouponRestoreTest {
 		jwt.put("company_id", companyId);
 		jwt.put("operator_type", "admin");
 		jwt.put("operator_id", 1L);
+		when(request.getAttribute(PosJwtRequestAttributes.POS_JWT_USER_DATA)).thenReturn(null);
 		when(request.getAttribute(OperatorJwtRequestAttributes.OPERATOR_JWT_USER_DATA)).thenReturn(jwt);
 
 		service.aftersalesReview(new LinkedHashMap<>(param), request);
 
+		verify(aftersalesAgreedCouponRestorePort, never()).restoreOnRefundAgreed(anyLong(), anyLong());
+	}
+
+	@Test
+	@DisplayName("部分取消审核同意：走释放端口且不直接回券")
+	void partialCancelApprove_releasesResourcesWithoutCouponCallback() {
+		long companyId = 10L;
+		long aftersalesBn = 202601011234580L;
+		long orderId = 100L;
+
+		AftersalesAgreedCouponRestorePort aftersalesAgreedCouponRestorePort =
+				mock(AftersalesAgreedCouponRestorePort.class);
+		ThirdPartyTradeAftersalesUpdateSaasErpDispatchPublisher thirdPartyTradeAftersalesUpdateSaasErpDispatchPublisher =
+				mock(ThirdPartyTradeAftersalesUpdateSaasErpDispatchPublisher.class);
+		TradeAftersalesDispatchPublisher tradeAftersalesDispatchPublisher =
+				mock(TradeAftersalesDispatchPublisher.class);
+
+		AftersalesMapper aftersalesMapper = mock(AftersalesMapper.class);
+		AtomicInteger selectPass = new AtomicInteger();
+		Aftersales loaded = pendingOnlyRefundRow(companyId, aftersalesBn, orderId);
+		loaded.setIsPartialCancel(true);
+		Aftersales reloaded = committedOnlyRefundRow(companyId, aftersalesBn, orderId);
+		reloaded.setIsPartialCancel(true);
+		when(aftersalesMapper.selectOne(any()))
+				.thenAnswer(
+						inv -> {
+							int n = selectPass.getAndIncrement();
+							return n == 0 ? loaded : reloaded;
+						});
+		when(aftersalesMapper.updateById(any(Aftersales.class))).thenReturn(1);
+
+		AftersalesDetailMapper aftersalesDetailMapper = mock(AftersalesDetailMapper.class);
+		when(aftersalesDetailMapper.selectList(any())).thenReturn(List.of());
+		when(aftersalesDetailMapper.selectCount(any())).thenReturn(0L);
+
+		AftersalesRefundService aftersalesRefundService = mock(AftersalesRefundService.class);
+		AftersalesRefund refund = new AftersalesRefund();
+		refund.setPayType("wxpay");
+		when(aftersalesRefundService.findRefundByAftersalesBn(companyId, aftersalesBn)).thenReturn(refund);
+
+		AftersalesRefundAsyncPort aftersalesRefundAsyncPort = mock(AftersalesRefundAsyncPort.class);
+		AftersalesBrokeragePort aftersalesBrokeragePort = mock(AftersalesBrokeragePort.class);
+		OrderProcessLogPublishPort orderProcessLogPublishPort = mock(OrderProcessLogPublishPort.class);
+		NormalOrderLeftAftersalesWritePort normalOrderLeftAftersalesWritePort =
+				mock(NormalOrderLeftAftersalesWritePort.class);
+		NormalOrderPartialCancelRestorePort normalOrderPartialCancelRestorePort =
+				mock(NormalOrderPartialCancelRestorePort.class);
+		OrderValidityPlatformSettingReadPort orderValidityPlatformSettingReadPort =
+				mock(OrderValidityPlatformSettingReadPort.class);
+		DistributorAftersalesAddressDetailReadPort distributorAftersalesAddressDetailReadPort =
+				mock(DistributorAftersalesAddressDetailReadPort.class);
+		LangueProperties langueProperties = mock(LangueProperties.class);
+
+		ApplicationEventPublisher applicationEventPublisher = mock(ApplicationEventPublisher.class);
+		JushuitanTradeAftersalesDispatchPublisher jushuitanPublisher =
+				mock(JushuitanTradeAftersalesDispatchPublisher.class);
+		WdtErpTradeAfterSaleDispatchPublisher wdtErpTradeAfterSaleDispatchPublisher =
+				mock(WdtErpTradeAfterSaleDispatchPublisher.class);
+		ThirdPartyTradeAftersalesCancelSaasErpDispatchPublisher thirdPartyTradeAftersalesCancelSaasErpDispatchPublisher =
+				mock(ThirdPartyTradeAftersalesCancelSaasErpDispatchPublisher.class);
+
+		PlatformTransactionManager txMgr = mock(PlatformTransactionManager.class);
+		when(txMgr.getTransaction(any()))
+				.thenAnswer(inv -> {
+					if (!TransactionSynchronizationManager.isSynchronizationActive()) {
+						TransactionSynchronizationManager.initSynchronization();
+					}
+					return new SimpleTransactionStatus(true);
+				});
+		doAnswer(inv -> {
+					if (TransactionSynchronizationManager.isSynchronizationActive()) {
+						for (TransactionSynchronization synchronization :
+								TransactionSynchronizationManager.getSynchronizations()) {
+							synchronization.afterCommit();
+						}
+						TransactionSynchronizationManager.clear();
+					}
+					return null;
+				})
+				.when(txMgr)
+				.commit(any());
+
+		AftersalesPresaleRefundAmountApplier amountApplier = mock(AftersalesPresaleRefundAmountApplier.class);
+		when(amountApplier.applyAgreedAmounts(anyLong(), anyLong(), anyLong(), any(Integer.class), any(Integer.class), any(Integer.class), any()))
+				.thenReturn(1);
+
+		AftersalesReviewService service =
+				new AftersalesReviewService(
+						aftersalesMapper,
+						aftersalesDetailMapper,
+						aftersalesRefundService,
+						aftersalesRefundAsyncPort,
+						aftersalesBrokeragePort,
+						orderProcessLogPublishPort,
+						normalOrderLeftAftersalesWritePort,
+						normalOrderPartialCancelRestorePort,
+						orderValidityPlatformSettingReadPort,
+						distributorAftersalesAddressDetailReadPort,
+						applicationEventPublisher,
+						new ObjectMapper(),
+						txMgr,
+						langueProperties,
+						jushuitanPublisher,
+						new JushuitanTradeAftersalesBusPayloadBuilder(),
+						wdtErpTradeAfterSaleDispatchPublisher,
+						new WdtErpTradeAfterSaleBusPayloadBuilder(),
+						thirdPartyTradeAftersalesCancelSaasErpDispatchPublisher,
+						thirdPartyTradeAftersalesUpdateSaasErpDispatchPublisher,
+						tradeAftersalesDispatchPublisher,
+						aftersalesAgreedCouponRestorePort,
+						mock(AftersalesRefuseWxaNotifyService.class),
+						amountApplier);
+
+		Map<String, Object> param = new LinkedHashMap<>();
+		param.put("company_id", companyId);
+		param.put("aftersales_bn", aftersalesBn);
+		param.put("is_approved", true);
+		param.put("refund_fee", 50);
+		param.put("refund_point", 0);
+		param.put("freight", 0);
+		param.put("operator_type", "admin");
+		param.put("operator_id", 1L);
+
+		HttpServletRequest request = mock(HttpServletRequest.class);
+		Map<String, Object> jwt = new LinkedHashMap<>();
+		jwt.put("company_id", companyId);
+		jwt.put("operator_type", "admin");
+		jwt.put("operator_id", 1L);
+		when(request.getAttribute(PosJwtRequestAttributes.POS_JWT_USER_DATA)).thenReturn(null);
+		when(request.getAttribute(OperatorJwtRequestAttributes.OPERATOR_JWT_USER_DATA)).thenReturn(jwt);
+
+		service.aftersalesReview(new LinkedHashMap<>(param), request);
+
+		verify(normalOrderPartialCancelRestorePort).partialCancelRestore(companyId, orderId, true, aftersalesBn);
 		verify(aftersalesAgreedCouponRestorePort, never()).restoreOnRefundAgreed(anyLong(), anyLong());
 	}
 

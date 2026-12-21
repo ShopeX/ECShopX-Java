@@ -120,7 +120,8 @@ class AftersalesShopPartialCancelAutoApproveCouponRestoreTest {
 						wdtErpTradeAfterSaleBusPayloadBuilder,
 						tradeRefundDispatchPublisher,
 						tradeRefundPayloadMapper,
-						aftersalesAgreedCouponRestorePort);
+						aftersalesAgreedCouponRestorePort,
+						mock(cn.shopex.ecshopx.common.port.order.NormalOrderPartialCancelRestorePort.class));
 
 		service.autoApproveOnlyRefund(
 				COMPANY_ID, AFTERSALES_BN, 100, 0, 0, "admin", 700L, 3001L);
@@ -181,7 +182,8 @@ class AftersalesShopPartialCancelAutoApproveCouponRestoreTest {
 						wdtErpTradeAfterSaleBusPayloadBuilder,
 						tradeRefundDispatchPublisher,
 						tradeRefundPayloadMapper,
-						aftersalesAgreedCouponRestorePort);
+						aftersalesAgreedCouponRestorePort,
+						mock(cn.shopex.ecshopx.common.port.order.NormalOrderPartialCancelRestorePort.class));
 
 		assertThatThrownBy(
 						() ->
@@ -190,6 +192,73 @@ class AftersalesShopPartialCancelAutoApproveCouponRestoreTest {
 				.isInstanceOf(ResourceException.class)
 				.hasMessageContaining("售后类型不支持自动审核");
 
+		verify(aftersalesAgreedCouponRestorePort, never()).restoreOnRefundAgreed(COMPANY_ID, ORDER_ID);
+	}
+
+	@Test
+	void autoApproveOnlyRefund_partialCancel_releasesThisApprovalAndSkipsCouponCallback() {
+		AftersalesMapper aftersalesMapper = mock(AftersalesMapper.class);
+		AftersalesDetailMapper aftersalesDetailMapper = mock(AftersalesDetailMapper.class);
+		AftersalesRefundMapper aftersalesRefundMapper = mock(AftersalesRefundMapper.class);
+		OrderSuccessTradeReadPort orderSuccessTradeReadPort = mock(OrderSuccessTradeReadPort.class);
+		OrderNormalOrderItemsReadPort orderNormalOrderItemsReadPort = mock(OrderNormalOrderItemsReadPort.class);
+		OrderNormalOrderHeaderReadPort orderNormalOrderHeaderReadPort = mock(OrderNormalOrderHeaderReadPort.class);
+		OrderProcessLogPublishPort orderProcessLogPublishPort = mock(OrderProcessLogPublishPort.class);
+		AftersalesRefundAsyncPort aftersalesRefundAsyncPort = mock(AftersalesRefundAsyncPort.class);
+		StringRedisTemplate sharedStringRedisTemplate = mock(StringRedisTemplate.class);
+		JushuitanTradeAftersalesDispatchPublisher jushuitanTradeAftersalesDispatchPublisher =
+				mock(JushuitanTradeAftersalesDispatchPublisher.class);
+		WdtErpTradeAfterSaleDispatchPublisher wdtErpTradeAfterSaleDispatchPublisher =
+				mock(WdtErpTradeAfterSaleDispatchPublisher.class);
+		TradeRefundDispatchPublisher tradeRefundDispatchPublisher = mock(TradeRefundDispatchPublisher.class);
+		AftersalesRefundEntityTradeRefundPayloadMapper tradeRefundPayloadMapper =
+				new AftersalesRefundEntityTradeRefundPayloadMapper();
+		AftersalesAgreedCouponRestorePort aftersalesAgreedCouponRestorePort =
+				mock(AftersalesAgreedCouponRestorePort.class);
+		cn.shopex.ecshopx.common.port.order.NormalOrderPartialCancelRestorePort restorePort =
+				mock(cn.shopex.ecshopx.common.port.order.NormalOrderPartialCancelRestorePort.class);
+
+		Aftersales row = new Aftersales();
+		row.setCompanyId(COMPANY_ID);
+		row.setAftersalesBn(AFTERSALES_BN);
+		row.setOrderId(ORDER_ID);
+		row.setAftersalesType("ONLY_REFUND");
+		row.setAftersalesStatus(0);
+		row.setProgress(0);
+		row.setRefundFee(100);
+		row.setRefundPoint(0);
+		row.setFreight(0);
+		row.setIsPartialCancel(true);
+
+		when(aftersalesMapper.selectOne(any())).thenReturn(row);
+		when(aftersalesRefundMapper.update(any(), any())).thenReturn(1);
+		when(aftersalesMapper.update(any(), any())).thenReturn(1);
+		when(aftersalesDetailMapper.update(any(), any())).thenReturn(1);
+
+		AftersalesShopPartialCancelCreateService service =
+				new AftersalesShopPartialCancelCreateService(
+						aftersalesMapper,
+						aftersalesDetailMapper,
+						aftersalesRefundMapper,
+						orderSuccessTradeReadPort,
+						orderNormalOrderItemsReadPort,
+						orderNormalOrderHeaderReadPort,
+						orderProcessLogPublishPort,
+						aftersalesRefundAsyncPort,
+						sharedStringRedisTemplate,
+						jushuitanTradeAftersalesDispatchPublisher,
+						new JushuitanTradeAftersalesBusPayloadBuilder(),
+						wdtErpTradeAfterSaleDispatchPublisher,
+						new WdtErpTradeAfterSaleBusPayloadBuilder(),
+						tradeRefundDispatchPublisher,
+						tradeRefundPayloadMapper,
+						aftersalesAgreedCouponRestorePort,
+						restorePort);
+
+		service.autoApproveOnlyRefund(
+				COMPANY_ID, AFTERSALES_BN, 100, 0, 0, "admin", 700L, 3001L);
+
+		verify(restorePort).partialCancelRestore(COMPANY_ID, ORDER_ID, true, AFTERSALES_BN);
 		verify(aftersalesAgreedCouponRestorePort, never()).restoreOnRefundAgreed(COMPANY_ID, ORDER_ID);
 	}
 }

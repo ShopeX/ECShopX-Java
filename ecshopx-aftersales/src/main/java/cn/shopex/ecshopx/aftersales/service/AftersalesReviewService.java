@@ -333,19 +333,22 @@ public class AftersalesReviewService {
 				aftersalesBrokeragePort.brokerageByAftersales(bp);
 			}
 			if (Boolean.TRUE.equals(a.getIsPartialCancel())) {
-				// 部分取消按 cancel_item_num 释放未履约冻结与限购；退货退款不回补账面库存。
-				normalOrderPartialCancelRestorePort.partialCancelRestore(companyId, orderId, true);
+				// 部分取消按本次售后明细数量释放未履约冻结与限购；券走 releaseCoupon。
+				normalOrderPartialCancelRestorePort.partialCancelRestore(
+						companyId, orderId, true, aftersalesBn);
 			}
 			persistMainAndDetailsAndErp(companyId, aftersalesBn, a, approved, now, param, null);
 			registerOnlyRefundApprovePostCommit(companyId, orderId, aftersalesToSnakeMap(a));
-			try {
-				aftersalesAgreedCouponRestorePort.restoreOnRefundAgreed(companyId, orderId);
-			} catch (RuntimeException ex) {
-				log.debug(
-						"[aftersalesReview] coupon restore failed companyId={} orderId={}",
-						companyId,
-						orderId,
-						ex);
+			if (!Boolean.TRUE.equals(a.getIsPartialCancel())) {
+				try {
+					aftersalesAgreedCouponRestorePort.restoreOnRefundAgreed(companyId, orderId);
+				} catch (RuntimeException ex) {
+					log.debug(
+							"[aftersalesReview] coupon restore failed companyId={} orderId={}",
+							companyId,
+							orderId,
+							ex);
+				}
 			}
 			return;
 		}

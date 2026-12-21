@@ -96,10 +96,11 @@ public class OrderCancelResourceReleaseService {
 	}
 
 	/**
-	 * 部分取消审核通过：{@code cancel_item_num} 已写入，按取消数量释放未履约冻结与限购。
+	 * 部分取消审核通过：{@code cancel_item_num} 已写入，按本次审批新增取消数量释放未履约冻结与限购。
 	 * 券/积分仅在整单剩余未履约已全部取消时释放。
 	 */
-	public void releaseAlreadyCanceledQty(long companyId, long orderId) {
+	public void releaseAlreadyCanceledQty(
+			long companyId, long orderId, Map<Long, Integer> thisApprovalQtyByItemId) {
 		NormalOrders order = loadOrder(companyId, orderId);
 		if (order == null) {
 			return;
@@ -107,10 +108,17 @@ public class OrderCancelResourceReleaseService {
 		List<NormalOrdersItems> items = loadItems(companyId, orderId, 0L, false);
 		Map<Long, Integer> cancelQtyByItemId = new LinkedHashMap<>();
 		boolean fullyCanceledRemaining = true;
+		Map<Long, Integer> approvalQty =
+				thisApprovalQtyByItemId == null ? Map.of() : thisApprovalQtyByItemId;
 		for (NormalOrdersItems item : items) {
 			int cancelQty = nz(item.getCancelItemNum());
-			if (cancelQty > 0 && item.getId() != null) {
-				cancelQtyByItemId.put(item.getId(), cancelQty);
+			int releaseQty =
+					item.getId() == null ? 0 : Math.max(0, approvalQty.getOrDefault(item.getId(), 0));
+			if (cancelQty > 0) {
+				releaseQty = Math.min(releaseQty, cancelQty);
+			}
+			if (releaseQty > 0 && item.getId() != null) {
+				cancelQtyByItemId.put(item.getId(), releaseQty);
 			}
 			if (remainingFreezeQty(item) > 0) {
 				fullyCanceledRemaining = false;
@@ -119,7 +127,7 @@ public class OrderCancelResourceReleaseService {
 		if (cancelQtyByItemId.isEmpty()) {
 			return;
 		}
-		releaseLines(order, items, cancelQtyByItemId, fullyCanceledRemaining, false);
+		releaseLines(order, items, cancelQtyByItemId, fullyCanceledRemaining, true);
 	}
 
 	/** 仅重试释放：按当前取消数量释放，不再增加 {@code cancel_item_num}。 */
@@ -139,7 +147,7 @@ public class OrderCancelResourceReleaseService {
 		if (cancelQtyByItemId.isEmpty()) {
 			return;
 		}
-		releaseLines(order, items, cancelQtyByItemId, true, false);
+		releaseLines(order, items, cancelQtyByItemId, true, true);
 	}
 
 	private boolean cancelRemainingAndRelease(
@@ -175,8 +183,35 @@ public class OrderCancelResourceReleaseService {
 							.set(NormalOrdersItems::getCancelItemNum, cancelled));
 			item.setCancelItemNum(cancelled);
 		}
-		releaseLines(order, items, pendingByItemId, releaseAssets, true);
+		try {
+			releaseLines(order, items, pendingByItemId, releaseAssets, true);
+		} finally {
+			restoreEmployeePurchaseNonStock(order);
+		}
 		return true;
+	}
+
+	private void restoreEmployeePurchaseNonStock(NormalOrders order) {
+		if (order == null || employeePurchaseOrderCancelRestorePort == null) {
+			return;
+		}
+		String orderClass = safe(order.getOrderClass());
+		if (!"employee_purchase".equalsIgnoreCase(orderClass)
+				&& !"normal_employee_purchase".equalsIgnoreCase(orderClass)) {
+			return;
+		}
+		if (order.getOrderId() == null || order.getCompanyId() == null) {
+			return;
+		}
+		try {
+			employeePurchaseOrderCancelRestorePort.restoreOnOrderCancel(order.getOrderId(), order.getCompanyId());
+		} catch (RuntimeException e) {
+			log.warn(
+					"[cancelResourceRelease] employee purchase prepaid/quota restore failed companyId={} orderId={}",
+					order.getCompanyId(),
+					order.getOrderId(),
+					e);
+		}
 	}
 
 	private void releaseLines(
@@ -208,19 +243,30 @@ public class OrderCancelResourceReleaseService {
 				shareStore,
 				item -> qtyByItemId.getOrDefault(item.getId(), 0));
 		List<OrderResourceLine> stockLines = stockLinesOf(lines);
+		ReleaseProgress progress = new ReleaseProgress();
 		try {
-			doRelease(companyId, userId, orderId, point, alreadyConfirmed, stockLines, lines, releaseAssets);
+			doRelease(
+					companyId, userId, orderId, point, alreadyConfirmed, stockLines, lines, releaseAssets, progress);
 		} catch (RuntimeException first) {
 			if (!retryOnFailure) {
 				throw first;
 			}
 			log.warn(
-					"[cancelResourceRelease] release failed, retry from cancel qty companyId={} orderId={}",
+					"[cancelResourceRelease] release failed, retry remaining resources companyId={} orderId={}",
 					companyId,
 					orderId,
 					first);
 			try {
-				doRelease(companyId, userId, orderId, point, alreadyConfirmed, stockLines, lines, releaseAssets);
+				doRelease(
+						companyId,
+						userId,
+						orderId,
+						point,
+						alreadyConfirmed,
+						stockLines,
+						lines,
+						releaseAssets,
+						progress);
 			} catch (RuntimeException retry) {
 				log.error(
 						"[cancelResourceRelease] retry release failed, cancel kept companyId={} orderId={}",
@@ -240,19 +286,42 @@ public class OrderCancelResourceReleaseService {
 			boolean alreadyConfirmed,
 			List<OrderResourceLine> stockLines,
 			List<OrderResourceLine> quotaLines,
-			boolean releaseAssets) {
-		if (!stockLines.isEmpty()) {
-			orderStockResourcePort.releaseStock(companyId, orderId, stockLines);
+			boolean releaseAssets,
+			ReleaseProgress progress) {
+		if (!progress.stockDone) {
+			if (!stockLines.isEmpty()) {
+				orderStockResourcePort.releaseStock(companyId, orderId, stockLines);
+			}
+			progress.stockDone = true;
 		}
 		if (releaseAssets) {
-			orderCouponResourcePort.releaseCoupon(companyId, userId, orderId, alreadyConfirmed);
-			if (point > 0) {
-				orderPointResourcePort.releasePoint(companyId, userId, orderId, point, alreadyConfirmed);
+			if (!progress.couponDone) {
+				orderCouponResourcePort.releaseCoupon(companyId, userId, orderId, alreadyConfirmed);
+				progress.couponDone = true;
 			}
+			if (!progress.pointDone) {
+				if (point > 0) {
+					orderPointResourcePort.releasePoint(companyId, userId, orderId, point, alreadyConfirmed);
+				}
+				progress.pointDone = true;
+			}
+		} else {
+			progress.couponDone = true;
+			progress.pointDone = true;
 		}
-		if (!quotaLines.isEmpty()) {
-			orderQuotaResourcePort.releaseQuota(companyId, userId, orderId, quotaLines);
+		if (!progress.quotaDone) {
+			if (!quotaLines.isEmpty()) {
+				orderQuotaResourcePort.releaseQuota(companyId, userId, orderId, quotaLines);
+			}
+			progress.quotaDone = true;
 		}
+	}
+
+	private static final class ReleaseProgress {
+		private boolean stockDone;
+		private boolean couponDone;
+		private boolean pointDone;
+		private boolean quotaDone;
 	}
 
 	static int remainingFreezeQty(NormalOrdersItems item) {

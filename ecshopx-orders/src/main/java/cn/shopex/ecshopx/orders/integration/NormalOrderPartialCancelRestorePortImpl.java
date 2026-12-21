@@ -16,6 +16,8 @@
 
 package cn.shopex.ecshopx.orders.integration;
 
+import cn.shopex.ecshopx.aftersales.domain.AftersalesDetail;
+import cn.shopex.ecshopx.aftersales.mapper.AftersalesDetailMapper;
 import cn.shopex.ecshopx.common.exception.ResourceException;
 import cn.shopex.ecshopx.common.port.order.NormalOrderPartialCancelRestorePort;
 import cn.shopex.ecshopx.orders.domain.NormalOrders;
@@ -25,6 +27,9 @@ import cn.shopex.ecshopx.orders.mapper.NormalOrdersMapper;
 import cn.shopex.ecshopx.orders.service.resource.OrderCancelResourceReleaseService;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 import org.springframework.stereotype.Service;
 
 @Service
@@ -33,18 +38,26 @@ public class NormalOrderPartialCancelRestorePortImpl implements NormalOrderParti
 	private final NormalOrdersMapper normalOrdersMapper;
 	private final NormalOrdersItemsMapper normalOrdersItemsMapper;
 	private final OrderCancelResourceReleaseService orderCancelResourceReleaseService;
+	private final AftersalesDetailMapper aftersalesDetailMapper;
 
 	public NormalOrderPartialCancelRestorePortImpl(
 			NormalOrdersMapper normalOrdersMapper,
 			NormalOrdersItemsMapper normalOrdersItemsMapper,
-			OrderCancelResourceReleaseService orderCancelResourceReleaseService) {
+			OrderCancelResourceReleaseService orderCancelResourceReleaseService,
+			AftersalesDetailMapper aftersalesDetailMapper) {
 		this.normalOrdersMapper = normalOrdersMapper;
 		this.normalOrdersItemsMapper = normalOrdersItemsMapper;
 		this.orderCancelResourceReleaseService = orderCancelResourceReleaseService;
+		this.aftersalesDetailMapper = aftersalesDetailMapper;
 	}
 
 	@Override
 	public void partialCancelRestore(long companyId, long orderId, boolean onApprove) {
+		partialCancelRestore(companyId, orderId, onApprove, 0L);
+	}
+
+	@Override
+	public void partialCancelRestore(long companyId, long orderId, boolean onApprove, long aftersalesBn) {
 		NormalOrders order =
 				normalOrdersMapper.selectOne(
 						new LambdaQueryWrapper<NormalOrders>()
@@ -67,6 +80,33 @@ public class NormalOrderPartialCancelRestorePortImpl implements NormalOrderParti
 							.set(NormalOrdersItems::getCancelItemNum, 0));
 			return;
 		}
-		orderCancelResourceReleaseService.releaseAlreadyCanceledQty(companyId, orderId);
+		orderCancelResourceReleaseService.releaseAlreadyCanceledQty(
+				companyId, orderId, thisApprovalQty(companyId, aftersalesBn));
+	}
+
+	private Map<Long, Integer> thisApprovalQty(long companyId, long aftersalesBn) {
+		Map<Long, Integer> qtyByItemId = new LinkedHashMap<>();
+		if (aftersalesBn <= 0L || aftersalesDetailMapper == null) {
+			return qtyByItemId;
+		}
+		List<AftersalesDetail> details =
+				aftersalesDetailMapper.selectList(
+						new LambdaQueryWrapper<AftersalesDetail>()
+								.eq(AftersalesDetail::getCompanyId, companyId)
+								.eq(AftersalesDetail::getAftersalesBn, aftersalesBn));
+		if (details == null) {
+			return qtyByItemId;
+		}
+		for (AftersalesDetail detail : details) {
+			if (detail == null || detail.getSubOrderId() == null || detail.getSubOrderId() <= 0L) {
+				continue;
+			}
+			int num = detail.getNum() == null ? 0 : detail.getNum();
+			if (num <= 0) {
+				continue;
+			}
+			qtyByItemId.merge(detail.getSubOrderId(), num, Integer::sum);
+		}
+		return qtyByItemId;
 	}
 }

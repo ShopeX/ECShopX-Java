@@ -7,14 +7,12 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import cn.shopex.ecshopx.common.port.order.OrderProcessLogPublishPort;
-import cn.shopex.ecshopx.common.port.order.PointsmallPartialCancelItemStorePort;
 import cn.shopex.ecshopx.orders.domain.NormalOrders;
 import cn.shopex.ecshopx.orders.domain.NormalOrdersItems;
 import cn.shopex.ecshopx.orders.domain.OrderAssociations;
-import cn.shopex.ecshopx.orders.mapper.NormalOrdersItemsMapper;
 import cn.shopex.ecshopx.orders.mapper.NormalOrdersMapper;
 import cn.shopex.ecshopx.orders.mapper.OrderAssociationsMapper;
-import cn.shopex.ecshopx.point.service.PointMemberAddPointService;
+import cn.shopex.ecshopx.orders.service.resource.OrderCancelResourceReleaseService;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import java.util.List;
@@ -46,11 +44,7 @@ class PointsmallNormalOrderServiceScheduleCancelOplDispatchPublishProbeTest {
 	@Mock
 	OrderAssociationsMapper orderAssociationsMapper;
 	@Mock
-	NormalOrdersItemsMapper normalOrdersItemsMapper;
-	@Mock
-	PointsmallPartialCancelItemStorePort pointsmallPartialCancelItemStorePort;
-	@Mock
-	PointMemberAddPointService pointMemberAddPointService;
+	OrderCancelResourceReleaseService orderCancelResourceReleaseService;
 	@Mock
 	OrderProcessLogPublishPort orderProcessLogPublishPort;
 
@@ -72,7 +66,6 @@ class PointsmallNormalOrderServiceScheduleCancelOplDispatchPublishProbeTest {
 
 		when(normalOrdersMapper.selectCount(any())).thenReturn(1L);
 		when(normalOrdersMapper.selectList(any())).thenReturn(List.of(order));
-		when(normalOrdersItemsMapper.selectList(any())).thenReturn(List.of());
 
 		service.scheduleCancelOrders();
 

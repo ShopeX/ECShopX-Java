@@ -17,15 +17,12 @@
 package cn.shopex.ecshopx.orders.service;
 
 import cn.shopex.ecshopx.common.port.order.OrderProcessLogPublishPort;
-import cn.shopex.ecshopx.common.port.order.PointsmallPartialCancelItemStorePort;
 import cn.shopex.ecshopx.orders.domain.NormalOrders;
-import cn.shopex.ecshopx.orders.domain.NormalOrdersItems;
 import cn.shopex.ecshopx.orders.domain.OrderAssociations;
-import cn.shopex.ecshopx.orders.mapper.NormalOrdersItemsMapper;
 import cn.shopex.ecshopx.orders.mapper.NormalOrdersMapper;
 import cn.shopex.ecshopx.orders.mapper.OrderAssociationsMapper;
 import cn.shopex.ecshopx.orders.service.orderlog.PointsmallScheduleCancelOrderProcessLogEntities;
-import cn.shopex.ecshopx.point.service.PointMemberAddPointService;
+import cn.shopex.ecshopx.orders.service.resource.OrderCancelResourceReleaseService;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import lombok.RequiredArgsConstructor;
@@ -44,9 +41,7 @@ public class PointsmallNormalOrderService {
 
 	private final NormalOrdersMapper normalOrdersMapper;
 	private final OrderAssociationsMapper orderAssociationsMapper;
-	private final NormalOrdersItemsMapper normalOrdersItemsMapper;
-	private final PointsmallPartialCancelItemStorePort pointsmallPartialCancelItemStorePort;
-	private final PointMemberAddPointService pointMemberAddPointService;
+	private final OrderCancelResourceReleaseService orderCancelResourceReleaseService;
 	private final OrderProcessLogPublishPort orderProcessLogPublishPort;
 
 	/**
@@ -87,31 +82,17 @@ public class PointsmallNormalOrderService {
 							.in(OrderAssociations::getOrderId, orderIds)
 							.set(OrderAssociations::getOrderStatus, "CANCEL"));
 
-			List<NormalOrdersItems> orderItems = normalOrdersItemsMapper.selectList(
-					new LambdaQueryWrapper<NormalOrdersItems>()
-							.in(NormalOrdersItems::getOrderId, orderIds));
-
 			for (NormalOrders order : result) {
-				long userId = order.getUserId() != null ? order.getUserId() : 0L;
-				long companyId = order.getCompanyId() != null ? order.getCompanyId() : 0L;
-				int points = order.getPoint() != null ? order.getPoint() : 0;
-				pointMemberAddPointService.addPointForOrderCancelReturn(userId, companyId, points, order.getOrderId());
+				try {
+					orderCancelResourceReleaseService.cancelRemainingAndRelease(order);
+				} catch (RuntimeException e) {
+					log.warn(
+							"[scheduleCancelOrders-pointsmall] release failed, cancel kept, orderId={}",
+							order.getOrderId(),
+							e);
+				}
 				orderProcessLogPublishPort.publish(
 						PointsmallScheduleCancelOrderProcessLogEntities.buildForScheduleCancel(order));
-			}
-
-			for (NormalOrdersItems row : orderItems) {
-				Long itemId = row.getItemId();
-				if (itemId == null || itemId <= 0L) {
-					continue;
-				}
-				int num = row.getNum() != null ? row.getNum() : 0;
-				long companyId = row.getCompanyId() != null ? row.getCompanyId() : 0L;
-				boolean ok = pointsmallPartialCancelItemStorePort.minusItemStore(companyId, itemId, -num, true);
-				if (!ok) {
-					log.warn("[scheduleCancelOrders-pointsmall] minusItemStore failed, orderId={}, itemId={}",
-							row.getOrderId(), itemId);
-				}
 			}
 
 			cancelledCount += result.size();

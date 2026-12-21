@@ -22,4 +22,11 @@ package cn.shopex.ecshopx.common.port.order;
 public interface NormalOrderPartialCancelRestorePort {
 
 	void partialCancelRestore(long companyId, long orderId, boolean onApprove);
+
+	/**
+	 * 审核通过时按本次售后单明细数量释放；{@code aftersalesBn} 用于读取本次审批数量。
+	 */
+	default void partialCancelRestore(long companyId, long orderId, boolean onApprove, long aftersalesBn) {
+		partialCancelRestore(companyId, orderId, onApprove);
+	}
 }

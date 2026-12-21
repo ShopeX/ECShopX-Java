@@ -10,6 +10,7 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+
 import cn.shopex.ecshopx.common.dispatch.ConsumptionOrderJobDispatchPublisher;
 import cn.shopex.ecshopx.common.dispatch.FinishOrderJobDispatchPublisher;
 import cn.shopex.ecshopx.common.dispatch.NormalOrderCancelDispatchPublisher;
@@ -40,6 +41,7 @@ import cn.shopex.ecshopx.supplier.mapper.SupplierOrderMapper;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import java.util.List;
+import java.util.Map;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -84,14 +86,14 @@ class NormalOrderCancelResourceReleaseTest {
 	@Mock private FinishOrderJobDispatchPublisher finishOrderJobDispatchPublisher;
 	@Mock private OnlineInventoryRuleConsumerPort onlineInventoryRuleConsumerPort;
 	@Mock private EmployeePurchaseOrderCancelRestorePort employeePurchaseOrderCancelRestorePort;
-
 	private NormalOrderCronService cronService;
+	private OrderCancelResourceReleaseService releaseService;
 
 	@BeforeEach
 	void setUp() {
 		OrderResourceLineFactory factory =
 				new OrderResourceLineFactory(normalOrdersItemsMapper, onlineInventoryRuleConsumerPort);
-		OrderCancelResourceReleaseService releaseService =
+		releaseService =
 				new OrderCancelResourceReleaseService(
 						normalOrdersMapper,
 						normalOrdersItemsMapper,
@@ -197,6 +199,50 @@ class NormalOrderCancelResourceReleaseTest {
 
 		verify(couponPort).releaseCoupon(1L, 9L, 100L, true);
 		verify(pointPort).releasePoint(1L, 9L, 100L, 20, true);
+	}
+
+	@Test
+	void secondPartialCancelReleasesOnlyNewQty() {
+		NormalOrders order = unpaidOrder();
+		order.setPayStatus("PAYED");
+		order.setOrderStatus("PAYED");
+		NormalOrdersItems item = unpaidItem(3, 0, 2);
+		when(normalOrdersMapper.selectOne(any())).thenReturn(order);
+		when(normalOrdersItemsMapper.selectList(any())).thenReturn(List.of(item));
+		when(orderPromotionsMapper.selectList(any())).thenReturn(List.of());
+
+		releaseService.releaseAlreadyCanceledQty(1L, 100L, Map.of(11L, 1));
+
+		verify(stockPort).releaseStock(eq(1L), eq(100L), argThat(lines -> lines.get(0).getQty() == 1));
+		verify(quotaPort).releaseQuota(eq(1L), eq(9L), eq(100L), argThat(lines -> !lines.isEmpty() && lines.get(0).getQty() == 1));
+	}
+
+	@Test
+	void retryAfterCouponFailureDoesNotRereleaseStock() {
+		stubUnpaidCancel(unpaidOrder(), unpaidItem(2, 0, 0));
+		doThrow(new RuntimeException("coupon failed")).doNothing()
+				.when(couponPort)
+				.releaseCoupon(1L, 9L, 100L, false);
+
+		cronService.scheduleCancelOrders();
+
+		verify(stockPort, times(1)).releaseStock(eq(1L), eq(100L), anyList());
+		verify(couponPort, times(2)).releaseCoupon(1L, 9L, 100L, false);
+		verify(pointPort).releasePoint(1L, 9L, 100L, 20, false);
+		verify(quotaPort).releaseQuota(eq(1L), eq(9L), eq(100L), anyList());
+	}
+
+	@Test
+	void employeePurchaseCancelReleasesFrozenStock() {
+		NormalOrders order = unpaidOrder();
+		order.setOrderClass("employee_purchase");
+		stubUnpaidCancel(order, unpaidItem(2, 0, 0));
+		when(employeePurchaseOrderCancelRestorePort.isShareStore(1L, 100L)).thenReturn(false);
+
+		cronService.scheduleCancelOrders();
+
+		verify(stockPort).releaseStock(eq(1L), eq(100L), anyList());
+		verify(employeePurchaseOrderCancelRestorePort).restoreOnOrderCancel(100L, 1L);
 	}
 
 	private void stubUnpaidCancel(NormalOrders order, NormalOrdersItems item) {

@@ -118,7 +118,8 @@ class AftersalesShopPartialCancelCreateServicePresaleCapTest {
 				new WdtErpTradeAfterSaleBusPayloadBuilder(),
 				mock(TradeRefundDispatchPublisher.class),
 				new AftersalesRefundEntityTradeRefundPayloadMapper(),
-				mock(AftersalesAgreedCouponRestorePort.class));
+				mock(AftersalesAgreedCouponRestorePort.class),
+						mock(cn.shopex.ecshopx.common.port.order.NormalOrderPartialCancelRestorePort.class));
 
 		PlatformTransactionManager txMgr = mock(PlatformTransactionManager.class);
 		when(txMgr.getTransaction(any())).thenReturn(new SimpleTransactionStatus(true));
