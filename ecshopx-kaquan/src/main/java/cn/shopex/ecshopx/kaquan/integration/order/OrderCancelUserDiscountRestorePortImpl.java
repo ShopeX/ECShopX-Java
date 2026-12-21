@@ -63,7 +63,8 @@ public class OrderCancelUserDiscountRestorePortImpl implements OrderCancelUserDi
 				null,
 				new LambdaUpdateWrapper<UserDiscount>()
 						.eq(UserDiscount::getId, discount.getId())
-						.set(UserDiscount::getStatus, 1));
+						.set(UserDiscount::getStatus, 1)
+						.set(UserDiscount::getLockOrderId, 0L));
 		UserDiscountLogs log = new UserDiscountLogs();
 		log.setUserId(discount.getUserId());
 		log.setCompanyId(discount.getCompanyId());

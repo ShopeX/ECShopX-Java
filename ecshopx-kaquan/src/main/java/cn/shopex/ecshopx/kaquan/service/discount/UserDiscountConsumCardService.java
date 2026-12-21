@@ -353,6 +353,7 @@ public class UserDiscountConsumCardService {
 		if (postdata.containsKey("original_fee")) {
 			uw.set(UserDiscount::getOriginalFee, nullToNull(stringVal(postdata.get("original_fee"))));
 		}
+		uw.set(UserDiscount::getLockOrderId, 0L);
 
 		// ECX-10899：更新未命中时不得记成功。
 		int updated = userDiscountMapper.update(null, uw);
