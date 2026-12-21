@@ -20,6 +20,7 @@ import cn.shopex.ecshopx.common.exception.ResourceException;
 import cn.shopex.ecshopx.supplier.domain.SupplierItems;
 import cn.shopex.ecshopx.supplier.mapper.SupplierItemsMapper;
 import cn.shopex.ecshopx.supplier.repository.SupplierItemsRepository;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import java.util.List;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -132,5 +133,52 @@ public class SupplierItemStoreService {
 
 	private static String redisKey(long supplierItemId) {
 		return "supplier_item_store:" + supplierItemId;
+	}
+
+	/** 调整 Redis 可售缓存；{@code delta} 为负表示可售减少。 */
+	public void adjustAvailableCache(long supplierItemId, int delta) {
+		if (supplierItemId <= 0L || delta == 0) {
+			return;
+		}
+		String key = redisKey(supplierItemId);
+		Long newVal = redisTemplate.opsForValue().increment(key, delta);
+		if (newVal != null && newVal < 0L) {
+			redisTemplate.opsForValue().increment(key, -delta);
+			throw new ResourceException("供应商商品库存不足");
+		}
+	}
+
+	public void syncAvailableCache(long supplierItemId, int book, int frozen) {
+		if (supplierItemId <= 0L) {
+			return;
+		}
+		int available = Math.max(0, book - frozen);
+		redisTemplate.opsForValue().set(redisKey(supplierItemId), String.valueOf(available));
+	}
+
+	/** 商家改供应商仓账面，Redis 写成可用库存。 */
+	public void adjustBookStock(long companyId, long supplierItemId, int bookStore) {
+		if (companyId <= 0L || supplierItemId <= 0L) {
+			return;
+		}
+		SupplierItems row = supplierItemsRepository.getByItemIdAndCompany(supplierItemId, companyId);
+		if (row == null) {
+			throw new ResourceException("供应商商品库存记录不存在");
+		}
+		int frozen = row.getStoreFrozen() == null ? 0 : row.getStoreFrozen();
+		if (bookStore < frozen) {
+			throw new ResourceException("账面库存不能小于冻结数量");
+		}
+		int rows = supplierItemsMapper.update(
+				null,
+				new LambdaUpdateWrapper<SupplierItems>()
+						.eq(SupplierItems::getCompanyId, companyId)
+						.eq(SupplierItems::getItemId, supplierItemId)
+						.set(SupplierItems::getStore, bookStore));
+		if (rows < 1) {
+			throw new ResourceException("供应商商品库存记录不存在");
+		}
+		syncAvailableCache(supplierItemId, bookStore, frozen);
+		supplierStoreSearchIndexFanout.scheduleForSupplierItemIds(companyId, List.of(supplierItemId));
 	}
 }

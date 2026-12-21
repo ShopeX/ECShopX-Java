@@ -1,0 +1,901 @@
+/**
+ * Copyright 2019-2026 ShopeX
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package cn.shopex.ecshopx.goods.service.resource;
+
+import cn.shopex.ecshopx.common.exception.ResourceException;
+import cn.shopex.ecshopx.common.resource.OrderResourceLine;
+import cn.shopex.ecshopx.common.resource.OrderStockResourcePort;
+import cn.shopex.ecshopx.distribution.domain.DistributorItems;
+import cn.shopex.ecshopx.distribution.mapper.DistributorItemsMapper;
+import cn.shopex.ecshopx.goods.domain.Items;
+import cn.shopex.ecshopx.goods.mapper.ItemsMapper;
+import cn.shopex.ecshopx.goods.service.items.ItemStoreService;
+import cn.shopex.ecshopx.goods.service.items.OnlineRuleInventoryService;
+import cn.shopex.ecshopx.goods.service.items.SupplierItemStoreService;
+import cn.shopex.ecshopx.goods.service.inventoryrule.EffectiveSource;
+import cn.shopex.ecshopx.pointsmall.domain.PointsmallItems;
+import cn.shopex.ecshopx.pointsmall.mapper.PointsmallItemsMapper;
+import cn.shopex.ecshopx.promotions.domain.PromotionGroupsRelGoods;
+import cn.shopex.ecshopx.promotions.domain.SeckillRelGoods;
+import cn.shopex.ecshopx.promotions.mapper.PromotionGroupsRelGoodsMapper;
+import cn.shopex.ecshopx.promotions.mapper.SeckillRelGoodsMapper;
+import cn.shopex.ecshopx.supplier.domain.SupplierItems;
+import cn.shopex.ecshopx.supplier.mapper.SupplierItemsMapper;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.dao.EmptyResultDataAccessException;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+@Service
+public class OrderStockResourcePortImpl implements OrderStockResourcePort {
+
+	private enum StockAction {
+		FREEZE,
+		FULFILL,
+		RELEASE
+	}
+
+	private final ItemsMapper itemsMapper;
+	private final DistributorItemsMapper distributorItemsMapper;
+	private final SupplierItemsMapper supplierItemsMapper;
+	private final PointsmallItemsMapper pointsmallItemsMapper;
+	private final SeckillRelGoodsMapper seckillRelGoodsMapper;
+	private final PromotionGroupsRelGoodsMapper promotionGroupsRelGoodsMapper;
+	private final JdbcTemplate jdbcTemplate;
+	private final ItemStoreService itemStoreService;
+	private final SupplierItemStoreService supplierItemStoreService;
+	private final OnlineRuleInventoryService onlineRuleInventoryService;
+	private final StringRedisTemplate companysRedisTemplate;
+
+	private final Set<String> idempotentKeys = ConcurrentHashMap.newKeySet();
+
+	private int lastBook;
+	private int lastFrozen;
+
+	public OrderStockResourcePortImpl(
+			ItemsMapper itemsMapper,
+			DistributorItemsMapper distributorItemsMapper,
+			SupplierItemsMapper supplierItemsMapper,
+			PointsmallItemsMapper pointsmallItemsMapper,
+			SeckillRelGoodsMapper seckillRelGoodsMapper,
+			PromotionGroupsRelGoodsMapper promotionGroupsRelGoodsMapper,
+			JdbcTemplate jdbcTemplate,
+			ItemStoreService itemStoreService,
+			SupplierItemStoreService supplierItemStoreService,
+			OnlineRuleInventoryService onlineRuleInventoryService,
+			@Qualifier("companysRedisTemplate") StringRedisTemplate companysRedisTemplate) {
+		this.itemsMapper = itemsMapper;
+		this.distributorItemsMapper = distributorItemsMapper;
+		this.supplierItemsMapper = supplierItemsMapper;
+		this.pointsmallItemsMapper = pointsmallItemsMapper;
+		this.seckillRelGoodsMapper = seckillRelGoodsMapper;
+		this.promotionGroupsRelGoodsMapper = promotionGroupsRelGoodsMapper;
+		this.jdbcTemplate = jdbcTemplate;
+		this.itemStoreService = itemStoreService;
+		this.supplierItemStoreService = supplierItemStoreService;
+		this.onlineRuleInventoryService = onlineRuleInventoryService;
+		this.companysRedisTemplate = companysRedisTemplate;
+	}
+
+	int lastBook() {
+		return lastBook;
+	}
+
+	int lastFrozen() {
+		return lastFrozen;
+	}
+
+	@Override
+	@Transactional
+	public void freezeStock(long companyId, long orderId, List<OrderResourceLine> lines) {
+		applyLines(companyId, orderId, lines, StockAction.FREEZE);
+	}
+
+	@Override
+	@Transactional
+	public void fulfillStock(long companyId, long orderId, List<OrderResourceLine> lines) {
+		applyLines(companyId, orderId, lines, StockAction.FULFILL);
+	}
+
+	@Override
+	@Transactional
+	public void releaseStock(long companyId, long orderId, List<OrderResourceLine> lines) {
+		applyLines(companyId, orderId, lines, StockAction.RELEASE);
+	}
+
+	@Override
+	@Transactional
+	public void adjustBookStock(long companyId, long itemId, long distributorId, int bookStore) {
+		if (itemStoreService != null) {
+			itemStoreService.adjustBookStock(companyId, itemId, bookStore, distributorId);
+		}
+	}
+
+	private void applyLines(long companyId, long orderId, List<OrderResourceLine> lines, StockAction action) {
+		if (lines == null || lines.isEmpty()) {
+			return;
+		}
+		for (OrderResourceLine line : lines) {
+			if (line == null || line.getQty() <= 0 || line.getItemId() <= 0L) {
+				continue;
+			}
+			if (skipIdempotent(orderId, line, action)) {
+				continue;
+			}
+			if (line.isPresale()) {
+				applyPresale(companyId, line, action);
+				continue;
+			}
+			String orderClass = line.getOrderClass().toLowerCase(Locale.ROOT);
+			if ("pointsmall".equals(orderClass)) {
+				applyPointsmall(companyId, line, action);
+				continue;
+			}
+			if ("seckill".equals(orderClass)) {
+				applySeckill(companyId, line, action);
+				continue;
+			}
+			if ("groups".equals(orderClass)) {
+				applyGroup(companyId, line, action);
+				continue;
+			}
+			if ("employee_purchase".equals(orderClass) || "normal_employee_purchase".equals(orderClass)) {
+				applyEmployeeActivity(companyId, line, action);
+				continue;
+			}
+			String pool = line.getPoolType().toUpperCase(Locale.ROOT);
+			if ("DUAL".equals(pool) || "MERGED".equals(pool)) {
+				applyDualSource(companyId, line, action);
+				continue;
+			}
+			if ("DISTRIBUTOR".equals(pool) || "SHOP".equals(pool)) {
+				applyDistributorPool(companyId, line, action);
+				continue;
+			}
+			if ("SUPPLIER".equals(pool)) {
+				applySupplierPool(companyId, line, action);
+				continue;
+			}
+			if ("POINTSMALL".equals(pool)) {
+				applyPointsmall(companyId, line, action);
+				continue;
+			}
+			applyPlatformPool(companyId, line, action);
+		}
+	}
+
+	private boolean skipIdempotent(long orderId, OrderResourceLine line, StockAction action) {
+		String key = orderId + ":" + line.getOrderItemId() + ":" + line.getQty() + ":" + action.name();
+		return !idempotentKeys.add(key);
+	}
+
+	private void applyPlatformPool(long companyId, OrderResourceLine line, StockAction action) {
+		Items row = loadItems(companyId, line.getItemId());
+		int book = intVal(row.getStore());
+		int frozen = intVal(row.getStoreFrozen());
+		int qty = line.getQty();
+		switch (action) {
+			case FREEZE -> {
+				ensureAvailable(book, frozen, qty);
+				assertUpdated(itemsMapper.update(
+						null,
+						new LambdaUpdateWrapper<Items>()
+								.eq(Items::getCompanyId, companyId)
+								.eq(Items::getItemId, line.getItemId())
+								.apply("store - store_frozen >= {0}", qty)
+								.setSql("store_frozen = store_frozen + " + qty)));
+				lastBook = book;
+				lastFrozen = frozen + qty;
+				adjustPlatformRedis(line.getItemId(), -qty, 0L);
+			}
+			case FULFILL -> {
+				ensureFrozen(frozen, qty);
+				assertUpdated(itemsMapper.update(
+						null,
+						new LambdaUpdateWrapper<Items>()
+								.eq(Items::getCompanyId, companyId)
+								.eq(Items::getItemId, line.getItemId())
+								.apply("store_frozen >= {0}", qty)
+								.setSql("store = store - " + qty + ", store_frozen = store_frozen - " + qty)));
+				lastBook = book - qty;
+				lastFrozen = frozen - qty;
+			}
+			case RELEASE -> {
+				ensureFrozen(frozen, qty);
+				assertUpdated(itemsMapper.update(
+						null,
+						new LambdaUpdateWrapper<Items>()
+								.eq(Items::getCompanyId, companyId)
+								.eq(Items::getItemId, line.getItemId())
+								.apply("store_frozen >= {0}", qty)
+								.setSql("store_frozen = store_frozen - " + qty)));
+				lastBook = book;
+				lastFrozen = frozen - qty;
+				adjustPlatformRedis(line.getItemId(), qty, 0L);
+			}
+			default -> throw new IllegalStateException("unexpected action");
+		}
+	}
+
+	private void applyDistributorPool(long companyId, OrderResourceLine line, StockAction action) {
+		long distributorId = line.getDistributorId();
+		if (distributorId <= 0L) {
+			throw new ResourceException("门店库存不足");
+		}
+		DistributorItems row = loadDistributorItems(companyId, distributorId, line.getItemId());
+		int book = intVal(row.getStore());
+		int frozen = intVal(row.getStoreFrozen());
+		int qty = line.getQty();
+		switch (action) {
+			case FREEZE -> {
+				ensureAvailable(book, frozen, qty);
+				assertUpdated(distributorItemsMapper.update(
+						null,
+						new LambdaUpdateWrapper<DistributorItems>()
+								.eq(DistributorItems::getCompanyId, companyId)
+								.eq(DistributorItems::getDistributorId, distributorId)
+								.eq(DistributorItems::getItemId, line.getItemId())
+								.apply("store - store_frozen >= {0}", qty)
+								.setSql("store_frozen = store_frozen + " + qty)));
+				lastBook = book;
+				lastFrozen = frozen + qty;
+				adjustPlatformRedis(line.getItemId(), -qty, distributorId);
+			}
+			case FULFILL -> {
+				ensureFrozen(frozen, qty);
+				assertUpdated(distributorItemsMapper.update(
+						null,
+						new LambdaUpdateWrapper<DistributorItems>()
+								.eq(DistributorItems::getCompanyId, companyId)
+								.eq(DistributorItems::getDistributorId, distributorId)
+								.eq(DistributorItems::getItemId, line.getItemId())
+								.apply("store_frozen >= {0}", qty)
+								.setSql("store = store - " + qty + ", store_frozen = store_frozen - " + qty)));
+				lastBook = book - qty;
+				lastFrozen = frozen - qty;
+			}
+			case RELEASE -> {
+				ensureFrozen(frozen, qty);
+				assertUpdated(distributorItemsMapper.update(
+						null,
+						new LambdaUpdateWrapper<DistributorItems>()
+								.eq(DistributorItems::getCompanyId, companyId)
+								.eq(DistributorItems::getDistributorId, distributorId)
+								.eq(DistributorItems::getItemId, line.getItemId())
+								.apply("store_frozen >= {0}", qty)
+								.setSql("store_frozen = store_frozen - " + qty)));
+				lastBook = book;
+				lastFrozen = frozen - qty;
+				adjustPlatformRedis(line.getItemId(), qty, distributorId);
+			}
+			default -> throw new IllegalStateException("unexpected action");
+		}
+	}
+
+	private void applySupplierPool(long companyId, OrderResourceLine line, StockAction action) {
+		long supplierItemId = resolveSupplierItemId(companyId, line);
+		SupplierItems row = loadSupplierItems(companyId, supplierItemId);
+		int book = intVal(row.getStore());
+		int frozen = intVal(row.getStoreFrozen());
+		int qty = line.getQty();
+		switch (action) {
+			case FREEZE -> {
+				ensureAvailable(book, frozen, qty);
+				assertUpdated(supplierItemsMapper.update(
+						null,
+						new LambdaUpdateWrapper<SupplierItems>()
+								.eq(SupplierItems::getCompanyId, companyId)
+								.eq(SupplierItems::getItemId, supplierItemId)
+								.apply("store - store_frozen >= {0}", qty)
+								.setSql("store_frozen = store_frozen + " + qty)));
+				lastBook = book;
+				lastFrozen = frozen + qty;
+				adjustSupplierRedis(supplierItemId, -qty);
+			}
+			case FULFILL -> {
+				ensureFrozen(frozen, qty);
+				assertUpdated(supplierItemsMapper.update(
+						null,
+						new LambdaUpdateWrapper<SupplierItems>()
+								.eq(SupplierItems::getCompanyId, companyId)
+								.eq(SupplierItems::getItemId, supplierItemId)
+								.apply("store_frozen >= {0}", qty)
+								.setSql("store = store - " + qty + ", store_frozen = store_frozen - " + qty)));
+				lastBook = book - qty;
+				lastFrozen = frozen - qty;
+			}
+			case RELEASE -> {
+				ensureFrozen(frozen, qty);
+				assertUpdated(supplierItemsMapper.update(
+						null,
+						new LambdaUpdateWrapper<SupplierItems>()
+								.eq(SupplierItems::getCompanyId, companyId)
+								.eq(SupplierItems::getItemId, supplierItemId)
+								.apply("store_frozen >= {0}", qty)
+								.setSql("store_frozen = store_frozen - " + qty)));
+				lastBook = book;
+				lastFrozen = frozen - qty;
+				adjustSupplierRedis(supplierItemId, qty);
+			}
+			default -> throw new IllegalStateException("unexpected action");
+		}
+	}
+
+	private void applyDualSource(long companyId, OrderResourceLine line, StockAction action) {
+		if (onlineRuleInventoryService == null) {
+			throw new ResourceException("商品库存不足");
+		}
+		long distributorId = line.getDistributorId();
+		int need = line.getQty();
+		EffectiveSource src = onlineRuleInventoryService.effectiveSource(companyId, distributorId, line.getItemId());
+		int storeAvail =
+				src.storeEnabled() && distributorId > 0L ? availableDistributor(companyId, distributorId, line.getItemId()) : 0;
+		int warehouseAvail = src.warehouseEnabled() ? availablePlatformOrSupplier(companyId, line.getItemId()) : 0;
+		if (storeAvail + warehouseAvail < need) {
+			throw new ResourceException("商品库存不足");
+		}
+		int storePart;
+		int warehousePart;
+		if (src.storeFirst()) {
+			storePart = Math.min(storeAvail, need);
+			warehousePart = need - storePart;
+		} else {
+			warehousePart = Math.min(warehouseAvail, need);
+			storePart = need - warehousePart;
+		}
+		if (action == StockAction.FREEZE) {
+			line.setStorePoolNum(storePart);
+		}
+		int storeQty =
+				action == StockAction.FREEZE ? storePart : Math.min(need, Math.max(0, line.getStorePoolNum()));
+		int warehouseQty = need - storeQty;
+		if (storeQty > 0) {
+			OrderResourceLine storeLine = copyLine(line, storeQty, "DISTRIBUTOR");
+			applyDistributorPool(companyId, storeLine, action);
+		}
+		if (warehouseQty > 0) {
+			long supplierItemId = supplierItemIdOfPlatform(companyId, line.getItemId());
+			String pool = supplierItemId > 0L ? "SUPPLIER" : "PLATFORM";
+			OrderResourceLine whLine = copyLine(line, warehouseQty, pool);
+			if ("SUPPLIER".equals(pool)) {
+				applySupplierPool(companyId, whLine, action);
+			} else {
+				applyPlatformPool(companyId, whLine, action);
+			}
+		}
+	}
+
+	private OrderResourceLine copyLine(OrderResourceLine source, int qty, String poolType) {
+		return new OrderResourceLine(
+				source.getOrderItemId(),
+				source.getItemId(),
+				qty,
+				poolType,
+				source.getDistributorId(),
+				source.getSupplierId(),
+				source.getStorePoolNum(),
+				source.getReceiptType(),
+				source.getOrderClass(),
+				source.isPresale(),
+				source.isGift());
+	}
+
+	private void applyPresale(long companyId, OrderResourceLine line, StockAction action) {
+		long supplierItemId = supplierItemIdOfPlatform(companyId, line.getItemId());
+		if (supplierItemId > 0L) {
+			applySupplierPresale(companyId, supplierItemId, line, action);
+			return;
+		}
+		Items row = loadItems(companyId, line.getItemId());
+		int book = intVal(row.getPresaleStock());
+		int frozen = intVal(row.getPresaleStockFrozen());
+		mutatePresaleItems(companyId, line.getItemId(), book, frozen, line.getQty(), action);
+	}
+
+	private void applySupplierPresale(long companyId, long supplierItemId, OrderResourceLine line, StockAction action) {
+		SupplierItems row = loadSupplierItems(companyId, supplierItemId);
+		int book = intVal(row.getPresaleStock());
+		int frozen = intVal(row.getPresaleStockFrozen());
+		int qty = line.getQty();
+		switch (action) {
+			case FREEZE -> {
+				ensureAvailable(book, frozen, qty);
+				assertUpdated(supplierItemsMapper.update(
+						null,
+						new LambdaUpdateWrapper<SupplierItems>()
+								.eq(SupplierItems::getCompanyId, companyId)
+								.eq(SupplierItems::getItemId, supplierItemId)
+								.apply("presale_stock - presale_stock_frozen >= {0}", qty)
+								.setSql("presale_stock_frozen = presale_stock_frozen + " + qty)));
+				lastBook = book;
+				lastFrozen = frozen + qty;
+			}
+			case FULFILL -> {
+				ensureFrozen(frozen, qty);
+				assertUpdated(supplierItemsMapper.update(
+						null,
+						new LambdaUpdateWrapper<SupplierItems>()
+								.eq(SupplierItems::getCompanyId, companyId)
+								.eq(SupplierItems::getItemId, supplierItemId)
+								.apply("presale_stock_frozen >= {0}", qty)
+								.setSql(
+										"presale_stock = presale_stock - " + qty + ", presale_stock_frozen = presale_stock_frozen - " + qty)));
+				lastBook = book - qty;
+				lastFrozen = frozen - qty;
+			}
+			case RELEASE -> {
+				ensureFrozen(frozen, qty);
+				assertUpdated(supplierItemsMapper.update(
+						null,
+						new LambdaUpdateWrapper<SupplierItems>()
+								.eq(SupplierItems::getCompanyId, companyId)
+								.eq(SupplierItems::getItemId, supplierItemId)
+								.apply("presale_stock_frozen >= {0}", qty)
+								.setSql("presale_stock_frozen = presale_stock_frozen - " + qty)));
+				lastBook = book;
+				lastFrozen = frozen - qty;
+			}
+			default -> throw new IllegalStateException("unexpected action");
+		}
+	}
+
+	private void mutatePresaleItems(long companyId, long itemId, int book, int frozen, int qty, StockAction action) {
+		switch (action) {
+			case FREEZE -> {
+				ensureAvailable(book, frozen, qty);
+				assertUpdated(itemsMapper.update(
+						null,
+						new LambdaUpdateWrapper<Items>()
+								.eq(Items::getCompanyId, companyId)
+								.eq(Items::getItemId, itemId)
+								.apply("presale_stock - presale_stock_frozen >= {0}", qty)
+								.setSql("presale_stock_frozen = presale_stock_frozen + " + qty)));
+				lastBook = book;
+				lastFrozen = frozen + qty;
+			}
+			case FULFILL -> {
+				ensureFrozen(frozen, qty);
+				assertUpdated(itemsMapper.update(
+						null,
+						new LambdaUpdateWrapper<Items>()
+								.eq(Items::getCompanyId, companyId)
+								.eq(Items::getItemId, itemId)
+								.apply("presale_stock_frozen >= {0}", qty)
+								.setSql(
+										"presale_stock = presale_stock - " + qty + ", presale_stock_frozen = presale_stock_frozen - " + qty)));
+				lastBook = book - qty;
+				lastFrozen = frozen - qty;
+			}
+			case RELEASE -> {
+				ensureFrozen(frozen, qty);
+				assertUpdated(itemsMapper.update(
+						null,
+						new LambdaUpdateWrapper<Items>()
+								.eq(Items::getCompanyId, companyId)
+								.eq(Items::getItemId, itemId)
+								.apply("presale_stock_frozen >= {0}", qty)
+								.setSql("presale_stock_frozen = presale_stock_frozen - " + qty)));
+				lastBook = book;
+				lastFrozen = frozen - qty;
+			}
+			default -> throw new IllegalStateException("unexpected action");
+		}
+	}
+
+	private void applyPointsmall(long companyId, OrderResourceLine line, StockAction action) {
+		PointsmallItems row = pointsmallItemsMapper.selectOne(new LambdaQueryWrapper<PointsmallItems>()
+				.eq(PointsmallItems::getCompanyId, companyId)
+				.eq(PointsmallItems::getItemId, line.getItemId())
+				.last("LIMIT 1"));
+		if (row == null) {
+			throw new ResourceException("商品库存不足");
+		}
+		int book = intVal(row.getStore());
+		int frozen = intVal(row.getStoreFrozen());
+		int qty = line.getQty();
+		switch (action) {
+			case FREEZE -> {
+				ensureAvailable(book, frozen, qty);
+				assertUpdated(pointsmallItemsMapper.update(
+						null,
+						new LambdaUpdateWrapper<PointsmallItems>()
+								.eq(PointsmallItems::getCompanyId, companyId)
+								.eq(PointsmallItems::getItemId, line.getItemId())
+								.apply("store - store_frozen >= {0}", qty)
+								.setSql("store_frozen = store_frozen + " + qty)));
+				lastBook = book;
+				lastFrozen = frozen + qty;
+				adjustRedisCounter("pointsmall_item_store:" + line.getItemId(), -qty);
+			}
+			case FULFILL -> {
+				ensureFrozen(frozen, qty);
+				assertUpdated(pointsmallItemsMapper.update(
+						null,
+						new LambdaUpdateWrapper<PointsmallItems>()
+								.eq(PointsmallItems::getCompanyId, companyId)
+								.eq(PointsmallItems::getItemId, line.getItemId())
+								.apply("store_frozen >= {0}", qty)
+								.setSql("store = store - " + qty + ", store_frozen = store_frozen - " + qty)));
+				lastBook = book - qty;
+				lastFrozen = frozen - qty;
+			}
+			case RELEASE -> {
+				ensureFrozen(frozen, qty);
+				assertUpdated(pointsmallItemsMapper.update(
+						null,
+						new LambdaUpdateWrapper<PointsmallItems>()
+								.eq(PointsmallItems::getCompanyId, companyId)
+								.eq(PointsmallItems::getItemId, line.getItemId())
+								.apply("store_frozen >= {0}", qty)
+								.setSql("store_frozen = store_frozen - " + qty)));
+				lastBook = book;
+				lastFrozen = frozen - qty;
+				adjustRedisCounter("pointsmall_item_store:" + line.getItemId(), qty);
+			}
+			default -> throw new IllegalStateException("unexpected action");
+		}
+	}
+
+	private void applySeckill(long companyId, OrderResourceLine line, StockAction action) {
+		long seckillId = line.getSupplierId();
+		if (seckillId <= 0L) {
+			throw new ResourceException("商品库存不足");
+		}
+		SeckillRelGoods row = seckillRelGoodsMapper.selectOne(new LambdaQueryWrapper<SeckillRelGoods>()
+				.eq(SeckillRelGoods::getCompanyId, companyId)
+				.eq(SeckillRelGoods::getSeckillId, seckillId)
+				.eq(SeckillRelGoods::getItemId, line.getItemId())
+				.last("LIMIT 1"));
+		if (row == null) {
+			throw new ResourceException("商品库存不足");
+		}
+		int book = intVal(row.getActivityStore());
+		int frozen = intVal(row.getActivityStoreFrozen());
+		int qty = line.getQty();
+		String redisKey = "seckillActivityItemStore:" + companyId + ":" + seckillId;
+		String field = "store_" + line.getItemId();
+		switch (action) {
+			case FREEZE -> {
+				ensureAvailable(book, frozen, qty);
+				assertUpdated(seckillRelGoodsMapper.update(
+						null,
+						new LambdaUpdateWrapper<SeckillRelGoods>()
+								.eq(SeckillRelGoods::getCompanyId, companyId)
+								.eq(SeckillRelGoods::getSeckillId, seckillId)
+								.eq(SeckillRelGoods::getItemId, line.getItemId())
+								.apply("activity_store - activity_store_frozen >= {0}", qty)
+								.setSql("activity_store_frozen = activity_store_frozen + " + qty)));
+				lastBook = book;
+				lastFrozen = frozen + qty;
+				adjustRedisHash(redisKey, field, -qty);
+			}
+			case FULFILL -> {
+				ensureFrozen(frozen, qty);
+				assertUpdated(seckillRelGoodsMapper.update(
+						null,
+						new LambdaUpdateWrapper<SeckillRelGoods>()
+								.eq(SeckillRelGoods::getCompanyId, companyId)
+								.eq(SeckillRelGoods::getSeckillId, seckillId)
+								.eq(SeckillRelGoods::getItemId, line.getItemId())
+								.apply("activity_store_frozen >= {0}", qty)
+								.setSql(
+										"activity_store = activity_store - " + qty + ", activity_store_frozen = activity_store_frozen - " + qty)));
+				lastBook = book - qty;
+				lastFrozen = frozen - qty;
+			}
+			case RELEASE -> {
+				ensureFrozen(frozen, qty);
+				assertUpdated(seckillRelGoodsMapper.update(
+						null,
+						new LambdaUpdateWrapper<SeckillRelGoods>()
+								.eq(SeckillRelGoods::getCompanyId, companyId)
+								.eq(SeckillRelGoods::getSeckillId, seckillId)
+								.eq(SeckillRelGoods::getItemId, line.getItemId())
+								.apply("activity_store_frozen >= {0}", qty)
+								.setSql("activity_store_frozen = activity_store_frozen - " + qty)));
+				lastBook = book;
+				lastFrozen = frozen - qty;
+				adjustRedisHash(redisKey, field, qty);
+			}
+			default -> throw new IllegalStateException("unexpected action");
+		}
+	}
+
+	private void applyGroup(long companyId, OrderResourceLine line, StockAction action) {
+		long actId = line.getSupplierId();
+		if (actId <= 0L) {
+			throw new ResourceException("商品库存不足");
+		}
+		PromotionGroupsRelGoods row = promotionGroupsRelGoodsMapper.selectOne(new LambdaQueryWrapper<PromotionGroupsRelGoods>()
+				.eq(PromotionGroupsRelGoods::getCompanyId, companyId)
+				.eq(PromotionGroupsRelGoods::getGroupsActivityId, actId)
+				.eq(PromotionGroupsRelGoods::getItemId, line.getItemId())
+				.last("LIMIT 1"));
+		if (row == null) {
+			throw new ResourceException("商品库存不足");
+		}
+		int book = intVal(row.getActivityStore());
+		int frozen = intVal(row.getActivityStoreFrozen());
+		int qty = line.getQty();
+		String redisKey = "group_item_store:" + actId + ":" + line.getItemId();
+		switch (action) {
+			case FREEZE -> {
+				ensureAvailable(book, frozen, qty);
+				assertUpdated(promotionGroupsRelGoodsMapper.update(
+						null,
+						new LambdaUpdateWrapper<PromotionGroupsRelGoods>()
+								.eq(PromotionGroupsRelGoods::getCompanyId, companyId)
+								.eq(PromotionGroupsRelGoods::getGroupsActivityId, actId)
+								.eq(PromotionGroupsRelGoods::getItemId, line.getItemId())
+								.apply("activity_store - activity_store_frozen >= {0}", qty)
+								.setSql("activity_store_frozen = activity_store_frozen + " + qty)));
+				lastBook = book;
+				lastFrozen = frozen + qty;
+				adjustRedisCounter(redisKey, -qty);
+			}
+			case FULFILL -> {
+				ensureFrozen(frozen, qty);
+				assertUpdated(promotionGroupsRelGoodsMapper.update(
+						null,
+						new LambdaUpdateWrapper<PromotionGroupsRelGoods>()
+								.eq(PromotionGroupsRelGoods::getCompanyId, companyId)
+								.eq(PromotionGroupsRelGoods::getGroupsActivityId, actId)
+								.eq(PromotionGroupsRelGoods::getItemId, line.getItemId())
+								.apply("activity_store_frozen >= {0}", qty)
+								.setSql(
+										"activity_store = activity_store - " + qty + ", activity_store_frozen = activity_store_frozen - " + qty)));
+				lastBook = book - qty;
+				lastFrozen = frozen - qty;
+			}
+			case RELEASE -> {
+				ensureFrozen(frozen, qty);
+				assertUpdated(promotionGroupsRelGoodsMapper.update(
+						null,
+						new LambdaUpdateWrapper<PromotionGroupsRelGoods>()
+								.eq(PromotionGroupsRelGoods::getCompanyId, companyId)
+								.eq(PromotionGroupsRelGoods::getGroupsActivityId, actId)
+								.eq(PromotionGroupsRelGoods::getItemId, line.getItemId())
+								.apply("activity_store_frozen >= {0}", qty)
+								.setSql("activity_store_frozen = activity_store_frozen - " + qty)));
+				lastBook = book;
+				lastFrozen = frozen - qty;
+				adjustRedisCounter(redisKey, qty);
+			}
+			default -> throw new IllegalStateException("unexpected action");
+		}
+	}
+
+	private void applyEmployeeActivity(long companyId, OrderResourceLine line, StockAction action) {
+		long activityId = line.getSupplierId();
+		if (activityId <= 0L) {
+			applyPlatformPool(companyId, line, action);
+			return;
+		}
+		if (jdbcTemplate == null) {
+			throw new ResourceException("商品库存不足");
+		}
+		int book;
+		int frozen;
+		try {
+			book = jdbcTemplate.queryForObject(
+					"SELECT activity_store FROM employee_purchase_activity_items "
+							+ "WHERE company_id = ? AND activity_id = ? AND item_id = ? LIMIT 1",
+					Integer.class,
+					companyId,
+					activityId,
+					line.getItemId());
+			frozen = jdbcTemplate.queryForObject(
+					"SELECT activity_store_frozen FROM employee_purchase_activity_items "
+							+ "WHERE company_id = ? AND activity_id = ? AND item_id = ? LIMIT 1",
+					Integer.class,
+					companyId,
+					activityId,
+					line.getItemId());
+		} catch (EmptyResultDataAccessException ex) {
+			throw new ResourceException("商品库存不足");
+		}
+		book = intVal(book);
+		frozen = intVal(frozen);
+		int qty = line.getQty();
+		int rows =
+				switch (action) {
+					case FREEZE -> {
+						ensureAvailable(book, frozen, qty);
+						yield jdbcTemplate.update(
+								"UPDATE employee_purchase_activity_items SET activity_store_frozen = activity_store_frozen + ? "
+										+ "WHERE company_id = ? AND activity_id = ? AND item_id = ? "
+										+ "AND activity_store - activity_store_frozen >= ?",
+								qty,
+								companyId,
+								activityId,
+								line.getItemId(),
+								qty);
+					}
+					case FULFILL -> {
+						ensureFrozen(frozen, qty);
+						yield jdbcTemplate.update(
+								"UPDATE employee_purchase_activity_items SET "
+										+ "activity_store = activity_store - ?, activity_store_frozen = activity_store_frozen - ? "
+										+ "WHERE company_id = ? AND activity_id = ? AND item_id = ? AND activity_store_frozen >= ?",
+								qty,
+								qty,
+								companyId,
+								activityId,
+								line.getItemId(),
+								qty);
+					}
+					case RELEASE -> {
+						ensureFrozen(frozen, qty);
+						yield jdbcTemplate.update(
+								"UPDATE employee_purchase_activity_items SET activity_store_frozen = activity_store_frozen - ? "
+										+ "WHERE company_id = ? AND activity_id = ? AND item_id = ? AND activity_store_frozen >= ?",
+								qty,
+								companyId,
+								activityId,
+								line.getItemId(),
+								qty);
+					}
+				};
+		assertUpdated(rows);
+		switch (action) {
+			case FREEZE -> {
+				lastBook = book;
+				lastFrozen = frozen + qty;
+			}
+			case FULFILL -> {
+				lastBook = book - qty;
+				lastFrozen = frozen - qty;
+			}
+			case RELEASE -> {
+				lastBook = book;
+				lastFrozen = frozen - qty;
+			}
+		}
+	}
+
+	private long resolveSupplierItemId(long companyId, OrderResourceLine line) {
+		long fromPlatform = supplierItemIdOfPlatform(companyId, line.getItemId());
+		return fromPlatform > 0L ? fromPlatform : line.getSupplierId();
+	}
+
+	private long supplierItemIdOfPlatform(long companyId, long itemId) {
+		Items item = loadItems(companyId, itemId);
+		if (item.getSupplierItemId() != null && item.getSupplierItemId() > 0) {
+			return item.getSupplierItemId().longValue();
+		}
+		return 0L;
+	}
+
+	private int availablePlatformOrSupplier(long companyId, long itemId) {
+		long supplierItemId = supplierItemIdOfPlatform(companyId, itemId);
+		if (supplierItemId > 0L) {
+			SupplierItems row = loadSupplierItems(companyId, supplierItemId);
+			return Math.max(0, intVal(row.getStore()) - intVal(row.getStoreFrozen()));
+		}
+		Items row = loadItems(companyId, itemId);
+		return Math.max(0, intVal(row.getStore()) - intVal(row.getStoreFrozen()));
+	}
+
+	private int availableDistributor(long companyId, long distributorId, long itemId) {
+		DistributorItems row = loadDistributorItems(companyId, distributorId, itemId);
+		return Math.max(0, intVal(row.getStore()) - intVal(row.getStoreFrozen()));
+	}
+
+	private Items loadItems(long companyId, long itemId) {
+		Items row = itemsMapper.selectOne(new LambdaQueryWrapper<Items>()
+				.eq(Items::getCompanyId, companyId)
+				.eq(Items::getItemId, itemId)
+				.last("LIMIT 1"));
+		if (row == null) {
+			throw new ResourceException("商品库存不足");
+		}
+		return row;
+	}
+
+	private DistributorItems loadDistributorItems(long companyId, long distributorId, long itemId) {
+		DistributorItems row = distributorItemsMapper.selectOne(new LambdaQueryWrapper<DistributorItems>()
+				.eq(DistributorItems::getCompanyId, companyId)
+				.eq(DistributorItems::getDistributorId, distributorId)
+				.eq(DistributorItems::getItemId, itemId)
+				.last("LIMIT 1"));
+		if (row == null) {
+			throw new ResourceException("商品库存不足");
+		}
+		return row;
+	}
+
+	private SupplierItems loadSupplierItems(long companyId, long supplierItemId) {
+		SupplierItems row = supplierItemsMapper.selectOne(new LambdaQueryWrapper<SupplierItems>()
+				.eq(SupplierItems::getCompanyId, companyId)
+				.eq(SupplierItems::getItemId, supplierItemId)
+				.last("LIMIT 1"));
+		if (row == null) {
+			throw new ResourceException("商品库存不足");
+		}
+		return row;
+	}
+
+	private static void ensureAvailable(int book, int frozen, int qty) {
+		if (book - frozen < qty) {
+			throw new ResourceException("商品库存不足");
+		}
+	}
+
+	private static void ensureFrozen(int frozen, int qty) {
+		if (frozen < qty) {
+			throw new ResourceException("商品库存不足");
+		}
+	}
+
+	private static void assertUpdated(int rows) {
+		if (rows < 1) {
+			throw new ResourceException("商品库存不足");
+		}
+	}
+
+	private static int intVal(Integer v) {
+		return v == null ? 0 : v;
+	}
+
+	private static int intVal(Long v) {
+		return v == null ? 0 : v.intValue();
+	}
+
+	private void adjustPlatformRedis(long itemId, int delta, long distributorId) {
+		if (itemStoreService == null || delta == 0) {
+			return;
+		}
+		itemStoreService.adjustAvailableCache(itemId, delta, distributorId);
+	}
+
+	private void adjustSupplierRedis(long supplierItemId, int delta) {
+		if (supplierItemStoreService == null || delta == 0) {
+			return;
+		}
+		supplierItemStoreService.adjustAvailableCache(supplierItemId, delta);
+	}
+
+	private void adjustRedisCounter(String key, int delta) {
+		if (companysRedisTemplate == null || delta == 0) {
+			return;
+		}
+		Long newVal = companysRedisTemplate.opsForValue().increment(key, delta);
+		if (newVal != null && newVal < 0L) {
+			companysRedisTemplate.opsForValue().increment(key, -delta);
+			throw new ResourceException("商品库存不足");
+		}
+	}
+
+	private void adjustRedisHash(String key, String field, int delta) {
+		if (companysRedisTemplate == null || delta == 0) {
+			return;
+		}
+		Long newVal = companysRedisTemplate.opsForHash().increment(key, field, delta);
+		if (newVal != null && newVal < 0L) {
+			companysRedisTemplate.opsForHash().increment(key, field, -delta);
+			throw new ResourceException("商品库存不足");
+		}
+	}
+}

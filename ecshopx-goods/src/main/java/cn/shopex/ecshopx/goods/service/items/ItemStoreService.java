@@ -16,11 +16,13 @@
 
 package cn.shopex.ecshopx.goods.service.items;
 
+import cn.shopex.ecshopx.common.exception.ResourceException;
 import cn.shopex.ecshopx.distribution.domain.DistributorItems;
 import cn.shopex.ecshopx.distribution.mapper.DistributorItemsMapper;
 import cn.shopex.ecshopx.goods.dispatch.ItemStoreUpdatedEventBusPublisher;
 import cn.shopex.ecshopx.goods.domain.Items;
 import cn.shopex.ecshopx.goods.mapper.ItemsMapper;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
@@ -201,5 +203,85 @@ public class ItemStoreService {
 		}
 		long seq = n != null ? n : 1L;
 		return prefix + today + String.format("%08d", seq);
+	}
+
+	/**
+	 * 调整 Redis 可售缓存（可用库存 = 账面 − 冻结）。{@code delta} 为负表示可售减少（冻结）。
+	 */
+	public void adjustAvailableCache(long itemId, int delta, long distributorId) {
+		if (delta == 0) {
+			return;
+		}
+		String fullKey = "item_store:" + redisKey(itemId, distributorId);
+		Long newVal = redisTemplate.opsForValue().increment(fullKey, delta);
+		if (newVal != null && newVal < 0L) {
+			redisTemplate.opsForValue().increment(fullKey, -delta);
+			throw new ResourceException("商品库存不足");
+		}
+	}
+
+	/** 将 Redis 可售缓存写成账面减冻结。 */
+	public void syncAvailableCache(long itemId, int book, int frozen, long distributorId) {
+		int available = Math.max(0, book - frozen);
+		String fullKey = "item_store:" + redisKey(itemId, distributorId);
+		redisTemplate.opsForValue().set(fullKey, String.valueOf(available));
+	}
+
+	/**
+	 * 商家改账面：只更新 {@code store}，Redis 写成 {@code bookStore - store_frozen}。
+	 * {@code distributorId > 0} 时改 {@code distributor_items}，否则改 {@code items}。
+	 */
+	public void adjustBookStock(long companyId, long itemId, int bookStore, long distributorId) {
+		if (companyId <= 0L || itemId <= 0L) {
+			return;
+		}
+		if (distributorId > 0L) {
+			DistributorItems rel = distributorItemsMapper.selectOne(new LambdaQueryWrapper<DistributorItems>()
+					.eq(DistributorItems::getCompanyId, companyId)
+					.eq(DistributorItems::getDistributorId, distributorId)
+					.eq(DistributorItems::getItemId, itemId)
+					.last("LIMIT 1"));
+			if (rel == null) {
+				throw new ResourceException("门店商品库存记录不存在");
+			}
+			int frozen = rel.getStoreFrozen() == null ? 0 : rel.getStoreFrozen().intValue();
+			if (bookStore < frozen) {
+				throw new ResourceException("账面库存不能小于冻结数量");
+			}
+			int rows = distributorItemsMapper.update(
+					null,
+					new LambdaUpdateWrapper<DistributorItems>()
+							.eq(DistributorItems::getCompanyId, companyId)
+							.eq(DistributorItems::getDistributorId, distributorId)
+							.eq(DistributorItems::getItemId, itemId)
+							.set(DistributorItems::getStore, (long) bookStore));
+			if (rows < 1) {
+				throw new ResourceException("门店商品库存记录不存在");
+			}
+			syncAvailableCache(itemId, bookStore, frozen, distributorId);
+			return;
+		}
+		Items item = itemsMapper.selectOne(new LambdaQueryWrapper<Items>()
+				.eq(Items::getCompanyId, companyId)
+				.eq(Items::getItemId, itemId)
+				.last("LIMIT 1"));
+		if (item == null) {
+			throw new ResourceException("商品库存记录不存在");
+		}
+		int frozen = item.getStoreFrozen() == null ? 0 : item.getStoreFrozen();
+		if (bookStore < frozen) {
+			throw new ResourceException("账面库存不能小于冻结数量");
+		}
+		int rows = itemsMapper.update(
+				null,
+				new LambdaUpdateWrapper<Items>()
+						.eq(Items::getCompanyId, companyId)
+						.eq(Items::getItemId, itemId)
+						.set(Items::getStore, bookStore));
+		if (rows < 1) {
+			throw new ResourceException("商品库存记录不存在");
+		}
+		syncAvailableCache(itemId, bookStore, frozen, 0L);
+		itemStoreUpdatedEventBusPublisher.publish(itemId, bookStore, 0L);
 	}
 }
