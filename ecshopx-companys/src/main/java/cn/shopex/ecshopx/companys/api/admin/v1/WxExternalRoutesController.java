@@ -22,17 +22,27 @@ import cn.shopex.ecshopx.common.annotation.DingoResponse;
 import cn.shopex.ecshopx.common.annotation.ShopLog;
 import cn.shopex.ecshopx.common.core.domain.ApiResult;
 import cn.shopex.ecshopx.common.exception.UnauthorizedException;
-import cn.shopex.ecshopx.companys.service.wxexternalroutes.WxExternalRoutesDeleteService;
+import cn.shopex.ecshopx.common.web.FlexibleBody;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailDingoEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailWrappedEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysParamTypeMismatchEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysWxExternalRoutesCreateActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysWxExternalRoutesCreateBodyDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysWxExternalRoutesCreateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysWxExternalRoutesDeleteActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysWxExternalRoutesDeleteSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysWxExternalRoutesListActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysWxExternalRoutesListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysWxExternalRoutesUpdateActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysWxExternalRoutesUpdateBodyDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysWxExternalRoutesUpdateSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.service.wxexternalroutes.WxExternalRoutesCreateService;
+import cn.shopex.ecshopx.companys.service.wxexternalroutes.WxExternalRoutesDeleteService;
+import cn.shopex.ecshopx.companys.service.wxexternalroutes.WxExternalRoutesListService;
+import cn.shopex.ecshopx.companys.service.wxexternalroutes.WxExternalRoutesUpdateService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.media.Content;
@@ -50,6 +60,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 @DingoResponse(
@@ -59,7 +70,7 @@ import org.springframework.web.bind.annotation.RestController;
 		notFound = true)
 @AdminAuth
 @ShopLog
-@Tag(name = "管理端-外部小程序路径", description = "外部小程序路径（wx_external_routes）删除（列表/创建/更新为占位空响应）")
+@Tag(name = "管理端-外部小程序路径", description = "外部小程序路径（wx_external_routes）增删改查")
 @RestController("companysAdminV1WxExternalRoutes")
 @RequestMapping("/api/v1/wxexternalroutes")
 public class WxExternalRoutesController {
@@ -67,64 +78,108 @@ public class WxExternalRoutesController {
 	private static final String OPERATOR_JWT_USER_DATA =
 			"cn.shopex.ecshopx.espier.security.OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA";
 
+	private final WxExternalRoutesListService wxExternalRoutesListService;
+	private final WxExternalRoutesCreateService wxExternalRoutesCreateService;
+	private final WxExternalRoutesUpdateService wxExternalRoutesUpdateService;
 	private final WxExternalRoutesDeleteService wxExternalRoutesDeleteService;
 
-	public WxExternalRoutesController(WxExternalRoutesDeleteService wxExternalRoutesDeleteService) {
+	public WxExternalRoutesController(
+			WxExternalRoutesListService wxExternalRoutesListService,
+			WxExternalRoutesCreateService wxExternalRoutesCreateService,
+			WxExternalRoutesUpdateService wxExternalRoutesUpdateService,
+			WxExternalRoutesDeleteService wxExternalRoutesDeleteService) {
+		this.wxExternalRoutesListService = wxExternalRoutesListService;
+		this.wxExternalRoutesCreateService = wxExternalRoutesCreateService;
+		this.wxExternalRoutesUpdateService = wxExternalRoutesUpdateService;
 		this.wxExternalRoutesDeleteService = wxExternalRoutesDeleteService;
 	}
 
 	@Operation(
 			summary = "获取外部小程序路径列表",
 			description =
-					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 → 真实 401 Dingo 信封）。"
-							+ "**占位实现**：方法无入参、无服务调用，成功恒 HTTP 200 **空响应体**"
-							+ "（ResponseEntity.ok().build()），不返回任何数据。无 422 业务分支。"
-							+ "真实路径列表见 GET /api/v1/wxexternalconfigroutes/list。"
-							+ "@Activated(wxexternalroutes.list) 失败 → HTTP 200 + data.status_code=500 + data.code"
-							+ "（200 唯一有体形态）。",
+					"鉴权面 admin：AdminAuth 拦截器 + 控制器 Operator JWT（缺失/company_id 异常经 unauthorized=true"
+							+ " 包装为 401001）。按 company_id + wx_external_config_id 过滤；"
+							+ "wx_external_config_id 缺失/空白/非正整数 → HTTP 200 + data.status_code=422「配置ID必填」；"
+							+ "route_name trim 非空时按精确等值匹配；created_at 倒序。"
+							+ "page/page_size 缺省 1/20，<1 归 1/20；非数值 → 真实 HTTP 400 参数类型错误。"
+							+ "成功 data 恒 2 键 total_count + list（行恒 8 键，时间为 yyyy-MM-dd HH:mm:ss 字符串，ID 为字符串）。",
 			operationId = "wxexternalroutes.list")
 	@ApiResponses({
 		@ApiResponse(
 				responseCode = "200",
 				description =
-						"HTTP 200。成功：**空响应体**（占位实现，无数据返回）。"
-								+ "@Activated 失败也走 HTTP 200：data.message + data.status_code=500 + data.code"
-								+ "（400500/400002/42014）——以下 schema 仅描述该失败形态。",
+						"HTTP 200。成功：ApiResult code=200、msg=success，data 恒 2 键 total_count + list（行 8 键）。"
+								+ "业务失败：data.message + data.status_code=422（配置ID必填）。"
+								+ "@Activated 失败：data.status_code=500 + data.code（400500/400002/42014）。",
 				content =
 						@Content(
 								mediaType = "application/json",
 								schema =
 										@Schema(
-												implementation =
-														CompanysWxExternalRoutesListActivatedFailEnvelopeDoc.class),
+												oneOf = {
+													CompanysWxExternalRoutesListSuccessEnvelopeDoc.class,
+													CompanysWxExternalRoutesListActivatedFailEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "路径列表（行 8 键，时间字符串）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":1,\"list\":[{"
+															+ "\"wx_external_routes_id\":\"12\",\"company_id\":\"127\","
+															+ "\"wx_external_config_id\":\"5\",\"route_name\":\"首页\","
+															+ "\"route_info\":\"pages/index/index\",\"route_desc\":\"小程序首页\","
+															+ "\"created_at\":\"2026-12-21 10:30:05\","
+															+ "\"updated_at\":\"2026-12-21 11:00:00\"}]}}"),
+									@ExampleObject(
+											name = "fail-missing-config-id",
+											summary = "wx_external_config_id 缺失/空白（422）",
+											value = "{\"data\":{\"message\":\"配置ID必填\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【wxexternalroutes.list】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "400",
+				description = "真实 HTTP 400：page/page_size 非数值。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysParamTypeMismatchEnvelopeDoc.class),
 								examples =
 										@ExampleObject(
-												name = "fail-activated",
-												summary = "@Activated 菜单权限失败（成功时为空体）",
-												value =
-														"{\"data\":{\"message\":\"您没有操作权限【wxexternalroutes.list】\","
-																+ "\"status_code\":500,\"code\":400500}}"))),
+												name = "param-type",
+												value = "{\"code\":400,\"msg\":\"参数类型错误: page\"}"))),
 		@ApiResponse(
 				responseCode = "401",
-				description =
-						"真实 HTTP 401。过滤器/拦截器 Dingo 形态（无 code 键）：缺失/非法 Authorization 固定英文句；"
-								+ "黑名单/过期/校验失败「登录验证错误」。",
+				description = "真实 HTTP 401（过滤器 Dingo 形态或控制器 company_id 非法包装形态）。",
 				content =
 						@Content(
 								mediaType = "application/json",
 								schema =
-										@Schema(implementation = CompanysAuthFailDingoEnvelopeDoc.class),
-								examples =
-										@ExampleObject(
-												name = "unauthorized-bad-credentials",
-												value =
-														"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
-																+ "\"status_code\":401}}"))),
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-bad-credentials",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
 		@ApiResponse(
 				responseCode = "403",
-				description =
-						"真实 HTTP 403（过滤器/拦截器 writeForbidden）：checkUserAuth 失败「用户信息错误，checkUserAuth」/「登录验证错误」"
-								+ "→ 标准 ApiResult（NON_NULL，data 省略）。",
+				description = "真实 HTTP 403。",
 				content =
 						@Content(
 								mediaType = "application/json",
@@ -135,7 +190,7 @@ public class WxExternalRoutesController {
 												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
 		@ApiResponse(
 				responseCode = "500",
-				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				description = "未处理异常，固定文案。",
 				content =
 						@Content(
 								mediaType = "application/json",
@@ -147,169 +202,237 @@ public class WxExternalRoutesController {
 	})
 	@Activated(routeAlias = "wxexternalroutes.list")
 	@GetMapping(value = "/list", name = "获取外部小程序路径列表")
-	public ResponseEntity<Void> getwxexternalroutesList() {
-		return ResponseEntity.ok().build();
+	public ResponseEntity<ApiResult<Map<String, Object>>> getwxexternalroutesList(
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(
+					description = "外部小程序配置 ID（业务必填；缺失/空白/≤0 → 422 配置ID必填）",
+					example = "5",
+					schema = @Schema(type = "string"))
+			@RequestParam(name = "wx_external_config_id", required = false) String wxExternalConfigId,
+			@Parameter(
+					description = "页码（可选；缺省 1，<1 归 1）",
+					example = "1",
+					schema = @Schema(type = "integer", defaultValue = "1"))
+			@RequestParam(name = "page", required = false, defaultValue = "1") int page,
+			@Parameter(
+					description = "每页条数（可选；缺省 20，<1 归 20）",
+					example = "20",
+					schema = @Schema(type = "integer", defaultValue = "20"))
+			@RequestParam(name = "page_size", required = false, defaultValue = "20") int pageSize,
+			@Parameter(
+					description = "页面名称精确过滤（可选；trim 非空时按 = 精确匹配）",
+					example = "首页",
+					schema = @Schema(type = "string"))
+			@RequestParam(name = "route_name", required = false) String routeName) {
+		long companyId = readCompanyIdFromOperatorJwt(request);
+		Map<String, Object> data =
+				wxExternalRoutesListService.getWxExternalRoutesList(
+						companyId, wxExternalConfigId, routeName, page, pageSize);
+		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
 	@Operation(
 			summary = "创建外部小程序路径",
 			description =
-					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 → 真实 401 Dingo 信封）。"
-							+ "**占位实现**：方法无入参、无服务调用，成功恒 HTTP 200 **空响应体**"
-							+ "（ResponseEntity.ok().build()），不创建任何数据。无 422 业务分支。"
-							+ "@Activated(wxexternalroutes.create) 失败 → HTTP 200 + data.status_code=500 + data.code"
-							+ "（200 唯一有体形态）。",
-			operationId = "wxexternalroutes.create")
+					"鉴权面 admin：AdminAuth 拦截器 + 控制器 Operator JWT。"
+							+ "必填：wx_external_config_id / route_name / route_info；"
+							+ "校验同 company_id 下外部小程序配置存在及同配置下 route_info 唯一。"
+							+ "成功 data 恒 8 键（Carbon 风格时间对象）。",
+			operationId = "wxexternalroutes.create",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema =
+													@Schema(
+															implementation =
+																	CompanysWxExternalRoutesCreateBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "full",
+															value =
+																	"{\"wx_external_config_id\":5,\"route_name\":\"首页\","
+																			+ "\"route_info\":\"pages/index/index\",\"route_desc\":\"小程序首页\"}"))))
 	@ApiResponses({
 		@ApiResponse(
 				responseCode = "200",
 				description =
-						"HTTP 200。成功：**空响应体**（占位实现，无数据创建）。"
-								+ "@Activated 失败也走 HTTP 200：data.message + data.status_code=500 + data.code"
-								+ "（400500/400002/42014）——以下 schema 仅描述该失败形态。",
+						"HTTP 200。成功：ApiResult code=200、msg=success，data 恒 8 键新建回显。"
+								+ "业务失败：data.message + data.status_code=422；"
+								+ "@Activated 失败：data.status_code=500 + data.code。",
 				content =
 						@Content(
 								mediaType = "application/json",
 								schema =
 										@Schema(
-												implementation =
-														CompanysWxExternalRoutesCreateActivatedFailEnvelopeDoc.class),
-								examples =
-										@ExampleObject(
-												name = "fail-activated",
-												summary = "@Activated 菜单权限失败（成功时为空体）",
-												value =
-														"{\"data\":{\"message\":\"您没有操作权限【wxexternalroutes.create】\","
-																+ "\"status_code\":500,\"code\":400500}}"))),
+												oneOf = {
+													CompanysWxExternalRoutesCreateSuccessEnvelopeDoc.class,
+													CompanysWxExternalRoutesCreateActivatedFailEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{"
+															+ "\"wx_external_routes_id\":\"12\",\"company_id\":\"127\","
+															+ "\"wx_external_config_id\":\"5\",\"route_name\":\"首页\","
+															+ "\"route_info\":\"pages/index/index\",\"route_desc\":\"小程序首页\","
+															+ "\"created_at\":{\"date\":\"2026-12-21 10:30:05.000000\",\"timezone_type\":3,\"timezone\":\"PRC\"},"
+															+ "\"updated_at\":{\"date\":\"2026-12-21 10:30:05.000000\",\"timezone_type\":3,\"timezone\":\"PRC\"}}}"),
+									@ExampleObject(
+											name = "fail-duplicate",
+											value = "{\"data\":{\"message\":\"路径已存在\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【wxexternalroutes.create】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
 		@ApiResponse(
 				responseCode = "401",
-				description =
-						"真实 HTTP 401。过滤器/拦截器 Dingo 形态（无 code 键）：缺失/非法 Authorization 固定英文句；"
-								+ "黑名单/过期/校验失败「登录验证错误」。",
+				description = "真实 HTTP 401。",
 				content =
 						@Content(
 								mediaType = "application/json",
 								schema =
-										@Schema(implementation = CompanysAuthFailDingoEnvelopeDoc.class),
-								examples =
-										@ExampleObject(
-												name = "unauthorized-bad-credentials",
-												value =
-														"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
-																+ "\"status_code\":401}}"))),
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}))),
 		@ApiResponse(
 				responseCode = "403",
-				description =
-						"真实 HTTP 403（过滤器/拦截器 writeForbidden）：checkUserAuth 失败「用户信息错误，checkUserAuth」/「登录验证错误」"
-								+ "→ 标准 ApiResult（NON_NULL，data 省略）。",
+				description = "真实 HTTP 403。",
 				content =
 						@Content(
 								mediaType = "application/json",
-								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
-								examples =
-										@ExampleObject(
-												name = "forbidden",
-												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class))),
 		@ApiResponse(
 				responseCode = "500",
-				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				description = "未处理异常，固定文案。",
 				content =
 						@Content(
 								mediaType = "application/json",
-								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
-								examples =
-										@ExampleObject(
-												name = "server-error",
-												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class)))
 	})
 	@Activated(routeAlias = "wxexternalroutes.create")
 	@PostMapping(value = "/create", name = "创建外部小程序路径")
-	public ResponseEntity<Void> createwxexternalroutes() {
-		return ResponseEntity.ok().build();
+	public ResponseEntity<ApiResult<Map<String, Object>>> createwxexternalroutes(
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody Map<String, Object> body) {
+		long companyId = readCompanyIdFromOperatorJwt(request);
+		Map<String, Object> data =
+				wxExternalRoutesCreateService.create(body == null ? Map.of() : body, companyId);
+		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
 	@Operation(
 			summary = "更新外部小程序路径",
 			description =
-					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 → 真实 401 Dingo 信封）。"
-							+ "**占位实现**：路径参数 wx_external_config_id 声明但**未使用**，无服务调用，"
-							+ "成功恒 HTTP 200 **空响应体**（ResponseEntity.ok().build()），不更新任何数据。"
-							+ "无 422 业务分支。"
-							+ "@Activated(wxexternalroutes.update) 失败 → HTTP 200 + data.status_code=500 + data.code"
-							+ "（200 唯一有体形态）。",
-			operationId = "wxexternalroutes.update")
+					"鉴权面 admin：AdminAuth 拦截器 + 控制器 Operator JWT。"
+							+ "wx_external_routes_id 优先读取 body，缺失时回退取路径参数 wx_external_config_id；"
+							+ "route_name / route_info 必填；排除自身校验同配置下 route_info 唯一；"
+							+ "按 company_id + wx_external_routes_id 更新并返回 8 键回显。",
+			operationId = "wxexternalroutes.update",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema =
+													@Schema(
+															implementation =
+																	CompanysWxExternalRoutesUpdateBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "full",
+															value =
+																	"{\"wx_external_routes_id\":12,\"wx_external_config_id\":5,"
+																			+ "\"route_name\":\"首页\",\"route_info\":\"pages/index/index\","
+																			+ "\"route_desc\":\"小程序首页\"}"))))
 	@ApiResponses({
 		@ApiResponse(
 				responseCode = "200",
 				description =
-						"HTTP 200。成功：**空响应体**（占位实现，无数据更新）。"
-								+ "@Activated 失败也走 HTTP 200：data.message + data.status_code=500 + data.code"
-								+ "（400500/400002/42014）——以下 schema 仅描述该失败形态。",
+						"HTTP 200。成功：ApiResult code=200、msg=success，data 恒 8 键更新回显。"
+								+ "业务失败：data.message + data.status_code=422；"
+								+ "@Activated 失败：data.status_code=500 + data.code。",
 				content =
 						@Content(
 								mediaType = "application/json",
 								schema =
 										@Schema(
-												implementation =
-														CompanysWxExternalRoutesUpdateActivatedFailEnvelopeDoc.class),
-								examples =
-										@ExampleObject(
-												name = "fail-activated",
-												summary = "@Activated 菜单权限失败（成功时为空体）",
-												value =
-														"{\"data\":{\"message\":\"您没有操作权限【wxexternalroutes.update】\","
-																+ "\"status_code\":500,\"code\":400500}}"))),
+												oneOf = {
+													CompanysWxExternalRoutesUpdateSuccessEnvelopeDoc.class,
+													CompanysWxExternalRoutesUpdateActivatedFailEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{"
+															+ "\"wx_external_routes_id\":\"12\",\"company_id\":\"127\","
+															+ "\"wx_external_config_id\":\"5\",\"route_name\":\"首页\","
+															+ "\"route_info\":\"pages/index/index\",\"route_desc\":\"小程序首页\","
+															+ "\"created_at\":{\"date\":\"2026-12-21 10:30:05.000000\",\"timezone_type\":3,\"timezone\":\"PRC\"},"
+															+ "\"updated_at\":{\"date\":\"2026-12-21 11:00:00.000000\",\"timezone_type\":3,\"timezone\":\"PRC\"}}}"),
+									@ExampleObject(
+											name = "fail-not-found",
+											value = "{\"data\":{\"message\":\"未查询到更新数据\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【wxexternalroutes.update】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
 		@ApiResponse(
 				responseCode = "401",
-				description =
-						"真实 HTTP 401。过滤器/拦截器 Dingo 形态（无 code 键）：缺失/非法 Authorization 固定英文句；"
-								+ "黑名单/过期/校验失败「登录验证错误」。",
+				description = "真实 HTTP 401。",
 				content =
 						@Content(
 								mediaType = "application/json",
 								schema =
-										@Schema(implementation = CompanysAuthFailDingoEnvelopeDoc.class),
-								examples =
-										@ExampleObject(
-												name = "unauthorized-bad-credentials",
-												value =
-														"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
-																+ "\"status_code\":401}}"))),
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}))),
 		@ApiResponse(
 				responseCode = "403",
-				description =
-						"真实 HTTP 403（过滤器/拦截器 writeForbidden）：checkUserAuth 失败「用户信息错误，checkUserAuth」/「登录验证错误」"
-								+ "→ 标准 ApiResult（NON_NULL，data 省略）。",
+				description = "真实 HTTP 403。",
 				content =
 						@Content(
 								mediaType = "application/json",
-								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
-								examples =
-										@ExampleObject(
-												name = "forbidden",
-												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class))),
 		@ApiResponse(
 				responseCode = "500",
-				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				description = "未处理异常，固定文案。",
 				content =
 						@Content(
 								mediaType = "application/json",
-								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
-								examples =
-										@ExampleObject(
-												name = "server-error",
-												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class)))
 	})
 	@Activated(routeAlias = "wxexternalroutes.update")
 	@PutMapping(value = "/update/{wx_external_config_id}", name = "更新外部小程序路径")
-	public ResponseEntity<Void> updatewxexternalroutes(
+	public ResponseEntity<ApiResult<Map<String, Object>>> updatewxexternalroutes(
+			@Parameter(hidden = true) HttpServletRequest request,
 			@Parameter(
-					description = "路径 id（占位实现声明但未使用；任意字符串均返回空体 200）",
+					description = "路径 id（变量名 wx_external_config_id，作为 body.wx_external_routes_id 缺失时的回退）",
 					required = true,
-					example = "10",
+					example = "12",
 					schema = @Schema(type = "string"))
-			@PathVariable("wx_external_config_id") String id) {
-		return ResponseEntity.ok().build();
+			@PathVariable("wx_external_config_id") String id,
+			@Parameter(hidden = true) @FlexibleBody Map<String, Object> body) {
+		long companyId = readCompanyIdFromOperatorJwt(request);
+		Map<String, Object> data =
+				wxExternalRoutesUpdateService.updateWxExternalRoutes(
+						companyId, id, body == null ? Map.of() : body);
+		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
 	@Operation(

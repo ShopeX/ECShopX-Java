@@ -7,8 +7,12 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import cn.shopex.ecshopx.companys.api.admin.v1.WxExternalRoutesController;
+import cn.shopex.ecshopx.companys.service.wxexternalroutes.WxExternalRoutesCreateService;
 import cn.shopex.ecshopx.companys.service.wxexternalroutes.WxExternalRoutesDeleteService;
+import cn.shopex.ecshopx.companys.service.wxexternalroutes.WxExternalRoutesListService;
+import cn.shopex.ecshopx.companys.service.wxexternalroutes.WxExternalRoutesUpdateService;
 import cn.shopex.ecshopx.bootstrap.config.OpenApiConfig;
+import cn.shopex.ecshopx.mcp.McpModuleConfiguration;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
@@ -42,13 +46,18 @@ class WxExternalRoutesDeleteSpecTest {
 				DataSourceTransactionManagerAutoConfiguration.class,
 				HibernateJpaAutoConfiguration.class,
 				SecurityAutoConfiguration.class,
-				UserDetailsServiceAutoConfiguration.class
+				UserDetailsServiceAutoConfiguration.class,
+				McpModuleConfiguration.class
 			})
 	@Import(OpenApiConfig.class)
 	static class MiniConfig {
 		@Bean
 		WxExternalRoutesController wxExternalRoutesController() {
-			return new WxExternalRoutesController(Mockito.mock(WxExternalRoutesDeleteService.class));
+			return new WxExternalRoutesController(
+					Mockito.mock(WxExternalRoutesListService.class),
+					Mockito.mock(WxExternalRoutesCreateService.class),
+					Mockito.mock(WxExternalRoutesUpdateService.class),
+					Mockito.mock(WxExternalRoutesDeleteService.class));
 		}
 	}
 
