@@ -300,12 +300,15 @@ public class OrderCancelResourceReleaseService {
 				scoped.add(item);
 			}
 		}
-		List<OrderResourceLine> lines = orderResourceLineFactory.fromPersistedOrder(
-				order,
-				scoped,
-				promotions == null ? List.of() : promotions,
-				shareStore,
-				item -> qtyByItemId.getOrDefault(item.getId(), 0));
+		List<OrderResourceLine> lines =
+				withCumulativeSeckillQuota(
+						orderResourceLineFactory.fromPersistedOrder(
+								order,
+								scoped,
+								promotions == null ? List.of() : promotions,
+								shareStore,
+								item -> qtyByItemId.getOrDefault(item.getId(), 0)),
+						items);
 		List<OrderResourceLine> stockLines = OrderCancelLeftoverRetry.stockLinesOf(lines);
 		ReleaseProgress progress = new ReleaseProgress();
 		try {
@@ -379,12 +382,15 @@ public class OrderCancelResourceReleaseService {
 				scoped.add(item);
 			}
 		}
-		List<OrderResourceLine> lines = orderResourceLineFactory.fromPersistedOrder(
-				order,
-				scoped,
-				promotions == null ? List.of() : promotions,
-				shareStore,
-				item -> qtyByItemId.getOrDefault(item.getId(), 0));
+		List<OrderResourceLine> lines =
+				withCumulativeSeckillQuota(
+						orderResourceLineFactory.fromPersistedOrder(
+								order,
+								scoped,
+								promotions == null ? List.of() : promotions,
+								shareStore,
+								item -> qtyByItemId.getOrDefault(item.getId(), 0)),
+						items);
 		List<OrderResourceLine> stockLines =
 				leftoverRetry.leftoverStockLines(companyId, OrderCancelLeftoverRetry.stockLinesOf(lines));
 		boolean stockLeft = !stockLines.isEmpty();
@@ -399,7 +405,7 @@ public class OrderCancelResourceReleaseService {
 						&& point > 0
 						&& orderPointResourcePort.hasUnreleasedPoint(
 								companyId, userId, orderId, point, alreadyConfirmed, explainedFrozen);
-		List<OrderResourceLine> quotaLines = leftoverRetry.leftoverQuotaLines(companyId, orderId, lines);
+		List<OrderResourceLine> quotaLines = leftoverRetry.leftoverQuotaLines(companyId, orderId, lines, items);
 		boolean quotaLeft = !quotaLines.isEmpty();
 		if (!stockLeft && !couponLeft && !pointLeft && !quotaLeft) {
 			return;
@@ -407,12 +413,16 @@ public class OrderCancelResourceReleaseService {
 		try {
 			if (stockLeft) {
 				orderStockResourcePort.releaseStock(companyId, orderId, stockLines);
+				leftoverRetry.consumeLeftoverStock(stockLines);
 			}
 			if (couponLeft) {
 				orderCouponResourcePort.releaseCoupon(companyId, userId, orderId, alreadyConfirmed);
 			}
 			if (pointLeft) {
 				orderPointResourcePort.releasePoint(companyId, userId, orderId, point, alreadyConfirmed);
+				if (!alreadyConfirmed) {
+					leftoverRetry.consumeUnpaidPoint(order, point);
+				}
 			}
 			if (quotaLeft) {
 				orderQuotaResourcePort.releaseQuota(companyId, userId, orderId, quotaLines);
@@ -496,6 +506,59 @@ public class OrderCancelResourceReleaseService {
 		private boolean couponDone;
 		private boolean pointDone;
 		private boolean quotaDone;
+	}
+
+	static List<OrderResourceLine> withCumulativeSeckillQuota(
+			List<OrderResourceLine> lines, List<NormalOrdersItems> items) {
+		if (lines == null || lines.isEmpty()) {
+			return lines == null ? List.of() : lines;
+		}
+		Map<Long, Integer> cancelByItemId = new LinkedHashMap<>();
+		if (items != null) {
+			for (NormalOrdersItems item : items) {
+				if (item == null || item.getItemId() == null || item.getItemId() <= 0L) {
+					continue;
+				}
+				cancelByItemId.merge(item.getItemId(), nz(item.getCancelItemNum()), Integer::sum);
+			}
+		}
+		List<OrderResourceLine> rewritten = new ArrayList<>(lines.size());
+		for (OrderResourceLine line : lines) {
+			if (line == null) {
+				continue;
+			}
+			String pool = line.getPoolType() == null ? "" : line.getPoolType().trim();
+			if (!"SECKILL_QUOTA".equalsIgnoreCase(pool)) {
+				rewritten.add(line);
+				continue;
+			}
+			int cumulative = cancelByItemId.getOrDefault(line.getItemId(), line.getQty());
+			if (cumulative <= 0) {
+				continue;
+			}
+			int storePoolNum = line.getStorePoolNum();
+			if (line.getQty() > 0 && cumulative != line.getQty()) {
+				storePoolNum =
+						(int) Math.min((long) storePoolNum * (long) cumulative / (long) line.getQty(), Integer.MAX_VALUE);
+			}
+			OrderResourceLine copy =
+					new OrderResourceLine(
+							line.getOrderItemId(),
+							line.getItemId(),
+							cumulative,
+							line.getPoolType(),
+							line.getDistributorId(),
+							line.getSupplierId(),
+							storePoolNum,
+							line.getReceiptType(),
+							line.getOrderClass(),
+							line.isPresale(),
+							line.isGift(),
+							line.getOrderItemType());
+			copy.setStorePoolSplitPersisted(line.isStorePoolSplitPersisted());
+			rewritten.add(copy);
+		}
+		return rewritten;
 	}
 
 	static int remainingFreezeQty(NormalOrdersItems item) {

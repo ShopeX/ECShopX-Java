@@ -204,6 +204,33 @@ class OrderQuotaResourcePortImplTest {
 	}
 
 	@Test
+	void secondSeckillPartialCancelReleasesNewQtyAndLeftoverDoesNotDecrementAgain() {
+		java.util.concurrent.atomic.AtomicInteger already = new java.util.concurrent.atomic.AtomicInteger();
+		when(companysRedisTemplate.execute(
+						any(RedisScript.class), anyList(), any(), any(), any(), any(), any(), any(), any()))
+				.thenAnswer(
+						invocation -> {
+							Object cancelStore = invocation.getArgument(3);
+							int target = Integer.parseInt(String.valueOf(cancelStore));
+							if (target <= already.get()) {
+								return 0L;
+							}
+							already.set(target);
+							return 1L;
+						});
+
+		OrderResourceLine first =
+				new OrderResourceLine(2L, 16L, 1, "SECKILL_QUOTA", 0L, 501L, 500, "logistics", "seckill", false, false);
+		OrderResourceLine second =
+				new OrderResourceLine(2L, 16L, 2, "SECKILL_QUOTA", 0L, 501L, 1000, "logistics", "seckill", false, false);
+		port.releaseQuota(1L, 9L, 100L, List.of(first));
+		port.releaseQuota(1L, 9L, 100L, List.of(second));
+		assertThat(already.get()).isEqualTo(2);
+		port.releaseQuota(1L, 9L, 100L, List.of(second));
+		assertThat(already.get()).isEqualTo(2);
+	}
+
+	@Test
 	void concurrentSeckillLeftoverRetryReleasesQuotaOnce() {
 		when(companysRedisTemplate.execute(
 						any(RedisScript.class), anyList(), any(), any(), any(), any(), any(), any(), any()))

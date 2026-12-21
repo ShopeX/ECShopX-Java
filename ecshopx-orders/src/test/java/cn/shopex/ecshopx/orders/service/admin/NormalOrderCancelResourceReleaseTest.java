@@ -483,6 +483,171 @@ class NormalOrderCancelResourceReleaseTest {
 	}
 
 	@Test
+	void successfulPartialCancelThenLeftoverLimitRetryDoesNotReleaseQuotaAgain() {
+		NormalOrders order = unpaidOrder();
+		order.setPayStatus("PAYED");
+		order.setOrderStatus("PAYED");
+		NormalOrdersItems item = unpaidItem(3, 0, 1);
+		when(normalOrdersMapper.selectOne(any())).thenReturn(order);
+		when(normalOrdersItemsMapper.selectList(any())).thenReturn(List.of(item));
+		OrderPromotions limit = new OrderPromotions();
+		limit.setMoid(100L);
+		limit.setItemId(200L);
+		limit.setActivityId(88L);
+		limit.setActivityType("limited_buy");
+		when(orderPromotionsMapper.selectList(any())).thenReturn(List.of(limit));
+		when(quotaPort.hasUnreleasedQuota(1L, 100L)).thenReturn(true);
+		when(quotaPort.unreleasedLimitQty(1L, 100L, 88L, 200L, 0L)).thenReturn(2);
+
+		releaseService.retryReleaseFromCancelQty(order);
+
+		verify(quotaPort, never()).releaseQuota(eq(1L), eq(9L), eq(100L), anyList());
+	}
+
+	@Test
+	void failedPartialCancelThenLeftoverLimitRetryReleasesOnlyUnreleasedCanceledQty() {
+		NormalOrders order = unpaidOrder();
+		order.setPayStatus("PAYED");
+		order.setOrderStatus("PAYED");
+		NormalOrdersItems item = unpaidItem(3, 0, 1);
+		when(normalOrdersMapper.selectOne(any())).thenReturn(order);
+		when(normalOrdersItemsMapper.selectList(any())).thenReturn(List.of(item));
+		OrderPromotions limit = new OrderPromotions();
+		limit.setMoid(100L);
+		limit.setItemId(200L);
+		limit.setActivityId(88L);
+		limit.setActivityType("limited_buy");
+		when(orderPromotionsMapper.selectList(any())).thenReturn(List.of(limit));
+		when(quotaPort.hasUnreleasedQuota(1L, 100L)).thenReturn(true);
+		when(quotaPort.unreleasedLimitQty(1L, 100L, 88L, 200L, 0L)).thenReturn(3);
+		when(stockPort.leftoverReleaseQty(eq(1L), any(), anyInt())).thenReturn(0);
+
+		releaseService.retryReleaseFromCancelQty(order);
+
+		verify(quotaPort)
+				.releaseQuota(
+						eq(1L),
+						eq(9L),
+						eq(100L),
+						argThat(
+								lines ->
+										lines.size() == 1
+												&& lines.get(0).getQty() == 1
+												&& "LIMIT".equalsIgnoreCase(lines.get(0).getPoolType())));
+	}
+
+	@Test
+	void twoCanceledOrdersOnSameStockPoolReleaseSurplusOnceWithoutReducingLiveFreeze() {
+		NormalOrders first = unpaidOrder();
+		first.setOrderStatus("CANCEL");
+		NormalOrders second = unpaidOrder();
+		second.setOrderId(101L);
+		second.setOrderStatus("CANCEL");
+		NormalOrdersItems firstItem = unpaidItem(2, 0, 2);
+		NormalOrdersItems secondItem = unpaidItem(2, 0, 2);
+		secondItem.setId(12L);
+		secondItem.setOrderId(101L);
+		NormalOrdersItems live = unpaidItem(2, 0, 0);
+		live.setId(21L);
+		live.setOrderId(200L);
+		when(normalOrdersMapper.selectCount(any())).thenReturn(0L, 2L);
+		when(normalOrdersMapper.selectList(any())).thenReturn(List.of(first, second));
+		when(normalOrdersMapper.selectOne(any()))
+				.thenAnswer(
+						invocation -> {
+							@SuppressWarnings("unchecked")
+							LambdaQueryWrapper<NormalOrders> wrapper = invocation.getArgument(0);
+							String sql =
+									String.valueOf(wrapper.getSqlSegment())
+											+ String.valueOf(wrapper.getParamNameValuePairs());
+							if (sql.contains("200")) {
+								NormalOrders liveOrder = unpaidOrder();
+								liveOrder.setOrderId(200L);
+								liveOrder.setOrderStatus("NOTPAY");
+								return liveOrder;
+							}
+							return first;
+						});
+		when(normalOrdersItemsMapper.selectList(any()))
+				.thenAnswer(
+						invocation -> {
+							@SuppressWarnings("unchecked")
+							LambdaQueryWrapper<NormalOrdersItems> wrapper = invocation.getArgument(0);
+							String sql =
+									String.valueOf(wrapper.getSqlSegment())
+											+ String.valueOf(wrapper.getParamNameValuePairs());
+							if (sql.contains("IFNULL(num,0)")) {
+								return List.of(live);
+							}
+							if (sql.contains("101")) {
+								return List.of(secondItem);
+							}
+							return List.of(firstItem);
+						});
+		when(orderPromotionsMapper.selectList(any())).thenReturn(List.of());
+		when(stockPort.sharesFrozenPool(eq(1L), any(), any())).thenReturn(true);
+		when(stockPort.leftoverReleaseQty(eq(1L), any(), anyInt()))
+				.thenAnswer(
+						invocation -> {
+							cn.shopex.ecshopx.common.resource.OrderResourceLine line = invocation.getArgument(1);
+							int explained = invocation.getArgument(2);
+							return Math.min(line.getQty(), Math.max(0, 4 - explained));
+						});
+
+		cronService.scheduleCancelOrders();
+
+		verify(stockPort, times(1)).releaseStock(eq(1L), eq(100L), argThat(lines -> lines.get(0).getQty() == 2));
+		verify(stockPort, never()).releaseStock(eq(1L), eq(101L), anyList());
+		verify(stockPort, never()).releaseStock(eq(1L), eq(200L), anyList());
+	}
+
+	@Test
+	void secondSeckillPartialCancelReleasesCumulativeQty() {
+		NormalOrders order = unpaidOrder();
+		order.setPayStatus("PAYED");
+		order.setOrderStatus("PAYED");
+		order.setOrderClass("seckill");
+		NormalOrdersItems item = unpaidItem(3, 0, 1);
+		item.setActId(77L);
+		when(normalOrdersMapper.selectOne(any())).thenReturn(order);
+		when(normalOrdersItemsMapper.selectList(any())).thenReturn(List.of(item));
+		when(orderPromotionsMapper.selectList(any())).thenReturn(List.of());
+
+		releaseService.releaseAlreadyCanceledQty(1L, 100L, Map.of(11L, 1));
+
+		item.setCancelItemNum(2);
+		releaseService.releaseAlreadyCanceledQty(1L, 100L, Map.of(11L, 1));
+
+		verify(quotaPort)
+				.releaseQuota(
+						eq(1L),
+						eq(9L),
+						eq(100L),
+						argThat(
+								lines ->
+										lines.stream()
+												.anyMatch(
+														line ->
+																"SECKILL_QUOTA".equalsIgnoreCase(line.getPoolType())
+																		&& line.getQty() == 2)));
+
+		when(stockPort.leftoverReleaseQty(eq(1L), any(), anyInt())).thenReturn(0);
+		releaseService.retryReleaseFromCancelQty(order);
+		verify(quotaPort, times(2))
+				.releaseQuota(
+						eq(1L),
+						eq(9L),
+						eq(100L),
+						argThat(
+								lines ->
+										lines.stream()
+												.anyMatch(
+														line ->
+																"SECKILL_QUOTA".equalsIgnoreCase(line.getPoolType())
+																		&& line.getQty() == 2)));
+	}
+
+	@Test
 	void leftoverLimitRetrySkipsReleasedRowsAndReleasesHeldRows() {
 		NormalOrders order = unpaidOrder();
 		order.setOrderStatus("CANCEL");

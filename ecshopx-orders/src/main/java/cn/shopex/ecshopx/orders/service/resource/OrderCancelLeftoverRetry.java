@@ -54,6 +54,8 @@ final class OrderCancelLeftoverRetry {
 	private final OrderPointResourcePort orderPointResourcePort;
 	private final EmployeePurchaseOrderCancelRestorePort employeePurchaseOrderCancelRestorePort;
 	private final ThreadLocal<Map<Long, List<OrderResourceLine>>> openLinesCache = new ThreadLocal<>();
+	private final ThreadLocal<List<OrderResourceLine>> consumedLeftoverStock = new ThreadLocal<>();
+	private final ThreadLocal<Map<String, Integer>> consumedUnpaidPoints = new ThreadLocal<>();
 
 	OrderCancelLeftoverRetry(
 			NormalOrdersMapper normalOrdersMapper,
@@ -78,10 +80,14 @@ final class OrderCancelLeftoverRetry {
 
 	void beginCronRun() {
 		openLinesCache.set(new LinkedHashMap<>());
+		consumedLeftoverStock.set(new ArrayList<>());
+		consumedUnpaidPoints.set(new LinkedHashMap<>());
 	}
 
 	void endCronRun() {
 		openLinesCache.remove();
+		consumedLeftoverStock.remove();
+		consumedUnpaidPoints.remove();
 	}
 
 	List<OrderResourceLine> leftoverStockLines(
@@ -101,6 +107,7 @@ final class OrderCancelLeftoverRetry {
 					explained += Math.max(0, open.getQty());
 				}
 			}
+			explained += consumedLeftoverStockQty(companyId, line);
 			int qty = orderStockResourcePort.leftoverReleaseQty(companyId, line, explained);
 			if (qty > 0) {
 				retry.add(copyLineWithQty(line, qty));
@@ -110,11 +117,12 @@ final class OrderCancelLeftoverRetry {
 	}
 
 	List<OrderResourceLine> leftoverQuotaLines(
-			long companyId, long orderId, List<OrderResourceLine> lines) {
+			long companyId, long orderId, List<OrderResourceLine> lines, List<NormalOrdersItems> items) {
 		List<OrderResourceLine> quota = new ArrayList<>();
 		if (lines == null) {
 			return quota;
 		}
+		Map<Long, Integer> remainingFreezeByItemId = remainingFreezeByItemId(items);
 		boolean limitLeft = orderQuotaResourcePort.hasUnreleasedQuota(companyId, orderId);
 		for (OrderResourceLine line : lines) {
 			if (line == null) {
@@ -132,7 +140,8 @@ final class OrderCancelLeftoverRetry {
 				if (remain <= 0) {
 					continue;
 				}
-				int leftoverQty = Math.min(line.getQty(), remain);
+				int remainingFreeze = remainingFreezeByItemId.getOrDefault(line.getItemId(), 0);
+				int leftoverQty = Math.min(line.getQty(), Math.max(0, remain - remainingFreeze));
 				if (leftoverQty > 0) {
 					quota.add(copyLineWithQty(line, leftoverQty));
 				}
@@ -141,6 +150,29 @@ final class OrderCancelLeftoverRetry {
 			}
 		}
 		return quota;
+	}
+
+	void consumeLeftoverStock(List<OrderResourceLine> stockLines) {
+		List<OrderResourceLine> consumed = consumedLeftoverStock.get();
+		if (consumed == null || stockLines == null || stockLines.isEmpty()) {
+			return;
+		}
+		for (OrderResourceLine line : stockLines) {
+			if (line != null && line.getQty() > 0) {
+				consumed.add(line);
+			}
+		}
+	}
+
+	void consumeUnpaidPoint(NormalOrders order, int point) {
+		Map<String, Integer> consumed = consumedUnpaidPoints.get();
+		if (consumed == null || order == null || point <= 0) {
+			return;
+		}
+		if (order.getCompanyId() == null || order.getUserId() == null) {
+			return;
+		}
+		consumed.merge(pointConsumeKey(order.getCompanyId(), order.getUserId()), point, Integer::sum);
 	}
 
 	int explainedFrozenByOtherOpenOrders(NormalOrders order) {
@@ -172,7 +204,51 @@ final class OrderCancelLeftoverRetry {
 			}
 			explained += pointOf(row);
 		}
+		explained += consumedUnpaidPointQty(order);
 		return explained;
+	}
+
+	private int consumedLeftoverStockQty(long companyId, OrderResourceLine line) {
+		List<OrderResourceLine> consumed = consumedLeftoverStock.get();
+		if (consumed == null || consumed.isEmpty() || line == null) {
+			return 0;
+		}
+		int qty = 0;
+		for (OrderResourceLine released : consumed) {
+			if (released != null && orderStockResourcePort.sharesFrozenPool(companyId, line, released)) {
+				qty += Math.max(0, released.getQty());
+			}
+		}
+		return qty;
+	}
+
+	private int consumedUnpaidPointQty(NormalOrders order) {
+		Map<String, Integer> consumed = consumedUnpaidPoints.get();
+		if (consumed == null || order == null || order.getCompanyId() == null || order.getUserId() == null) {
+			return 0;
+		}
+		return Math.max(0, consumed.getOrDefault(pointConsumeKey(order.getCompanyId(), order.getUserId()), 0));
+	}
+
+	private static String pointConsumeKey(long companyId, long userId) {
+		return companyId + ":" + userId;
+	}
+
+	private static Map<Long, Integer> remainingFreezeByItemId(List<NormalOrdersItems> items) {
+		Map<Long, Integer> remaining = new LinkedHashMap<>();
+		if (items == null) {
+			return remaining;
+		}
+		for (NormalOrdersItems item : items) {
+			if (item == null || item.getItemId() == null || item.getItemId() <= 0L) {
+				continue;
+			}
+			remaining.merge(
+					item.getItemId(),
+					OrderCancelResourceReleaseService.remainingFreezeQty(item),
+					Integer::sum);
+		}
+		return remaining;
 	}
 
 	List<NormalOrders> payedPartialCancelLeftoverOrders() {
