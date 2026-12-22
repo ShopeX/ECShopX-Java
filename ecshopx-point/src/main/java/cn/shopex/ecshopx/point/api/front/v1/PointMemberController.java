@@ -169,21 +169,21 @@ public class PointMemberController {
 			description =
 					"鉴权面 front：类级 @FrontAuth（分组默认 FrontToken；拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；claims.disabled → 真实 403 Dingo 403001）；"
 							+ "H5_COMPANY_ID 缺失/非数字/≤0 或 claims.user_id 缺失解析失败/≤0 → 真实 401 固定文案。无入参。"
-							+ "data 恒 3 键 {company_id,user_id,point}。point 来源优先级：开放平台积分启用 → 远程有效积分（null 回退本地）；"
-							+ "否则数云 OEM → 数云余额；否则本地余额；达摩对接开且开放平台未启用 → 达摩当前积分覆盖"
-							+ "（第三方异常保留先前余额不报错）。副作用：无 DB 写（可能第三方积分查询）。",
+								+ "data 恒 4 键 {company_id,user_id,point,frozen_point}。point 为可用积分=余额−冻结；余额来源优先级：开放平台积分启用 → 远程有效积分（null 回退本地）；"
+								+ "否则数云 OEM → 数云余额；否则本地余额；达摩对接开且开放平台未启用 → 达摩当前积分覆盖"
+								+ "（第三方异常保留先前余额不报错）。frozen_point 为本地冻结积分。副作用：无 DB 写（可能第三方积分查询）。",
 			operationId = "h5app.wxapp.point.member.info")
 	@ApiResponses({
 		@ApiResponse(
 				responseCode = "200",
-				description = "HTTP 200。data 恒 {company_id,user_id,point}。无业务失败信封。",
+					description = "HTTP 200。data 恒 {company_id,user_id,point,frozen_point}。point 为可用积分。无业务失败信封。",
 				content =
 						@Content(
 								mediaType = "application/json",
 								schema = @Schema(implementation = PointFrontMemberInfoSuccessEnvelopeDoc.class),
 								examples = @ExampleObject(
 										name = "success",
-										value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"company_id\":38,\"user_id\":101,\"point\":1200}}"))),
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"company_id\":38,\"user_id\":101,\"point\":1200,\"frozen_point\":100}}"))),
 		@ApiResponse(
 				responseCode = "401",
 				description =

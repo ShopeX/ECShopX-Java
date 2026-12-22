@@ -67,7 +67,7 @@ class OperatorCartPointPreviewFacadeImplTest {
 		}).when(checkoutPointDeductService)
 				.applyCheckoutPointDeduct(any(), any(), anyLong(), anyLong(), any(), anyLong());
 		when(pointMemberRuleReadService.getPointRule(COMPANY_ID)).thenReturn(Map.of());
-		when(pointMemberBalanceReadService.getPointBalance(COMPANY_ID, USER_ID)).thenReturn(20000L);
+		when(pointMemberBalanceReadService.getAvailablePoint(COMPANY_ID, USER_ID)).thenReturn(20000L);
 
 		facade.applyPointPreview(COMPANY_ID, USER_ID, cartData, null);
 
@@ -105,7 +105,7 @@ class OperatorCartPointPreviewFacadeImplTest {
 		}).when(checkoutPointDeductService)
 				.applyCheckoutPointDeduct(any(), any(), anyLong(), anyLong(), any(), anyLong());
 		when(pointMemberRuleReadService.getPointRule(COMPANY_ID)).thenReturn(Map.of());
-		when(pointMemberBalanceReadService.getPointBalance(COMPANY_ID, USER_ID)).thenReturn(20000L);
+		when(pointMemberBalanceReadService.getAvailablePoint(COMPANY_ID, USER_ID)).thenReturn(20000L);
 
 		facade.applyPointPreview(COMPANY_ID, USER_ID, cartData, 1000);
 
@@ -129,7 +129,7 @@ class OperatorCartPointPreviewFacadeImplTest {
 		}).when(checkoutPointDeductService)
 				.applyCheckoutPointDeduct(any(), any(), anyLong(), anyLong(), any(), anyLong());
 		when(pointMemberRuleReadService.getPointRule(COMPANY_ID)).thenReturn(Map.of());
-		when(pointMemberBalanceReadService.getPointBalance(COMPANY_ID, USER_ID)).thenReturn(20000L);
+		when(pointMemberBalanceReadService.getAvailablePoint(COMPANY_ID, USER_ID)).thenReturn(20000L);
 
 		facade.applyPointPreview(COMPANY_ID, USER_ID, cartData, null);
 
@@ -147,7 +147,7 @@ class OperatorCartPointPreviewFacadeImplTest {
 				.when(checkoutPointDeductService)
 				.applyCheckoutPointDeduct(any(), any(), anyLong(), anyLong(), any(), anyLong());
 		when(pointMemberRuleReadService.getPointRule(COMPANY_ID)).thenReturn(Map.of());
-		when(pointMemberBalanceReadService.getPointBalance(COMPANY_ID, USER_ID)).thenReturn(10L);
+		when(pointMemberBalanceReadService.getAvailablePoint(COMPANY_ID, USER_ID)).thenReturn(10L);
 
 		assertThatThrownBy(() -> facade.applyPointPreview(COMPANY_ID, USER_ID, cartData, 999999))
 				.isInstanceOf(ResourceException.class);

@@ -34,7 +34,7 @@ class NormalOrderPointDeductFormatterPayTypePointTest {
 						ruleReadService, balanceReadService, checkoutPointDeductService);
 		when(ruleReadService.getIsOpenPoint(anyLong())).thenReturn(true);
 		when(ruleReadService.getPointRule(anyLong())).thenReturn(Map.of("name", "积分"));
-		when(balanceReadService.getPointBalance(anyLong(), anyLong())).thenReturn(99999L);
+		when(balanceReadService.getAvailablePoint(anyLong(), anyLong())).thenReturn(99999L);
 	}
 
 	@Test

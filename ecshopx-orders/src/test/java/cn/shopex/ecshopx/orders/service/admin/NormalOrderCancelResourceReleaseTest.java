@@ -336,6 +336,28 @@ class NormalOrderCancelResourceReleaseTest {
 	}
 
 	@Test
+	void unpaidCancelTreatsNullCancelAndDeliveryQtyAsZero() {
+		NormalOrdersItems item = unpaidItem(2, 0, 0);
+		item.setCancelItemNum(null);
+		item.setDeliveryItemNum(null);
+		stubUnpaidCancel(unpaidOrder(), item);
+		when(normalOrdersItemsMapper.update(eq(null), any()))
+				.thenAnswer(
+						invocation -> {
+							LambdaUpdateWrapper<NormalOrdersItems> wrapper = invocation.getArgument(1);
+							String sql = String.valueOf(wrapper.getSqlSegment());
+							return claimsNullQtyAsZero(sql) ? 1 : 0;
+						});
+
+		cronService.scheduleCancelOrders();
+
+		verify(stockPort).releaseStock(eq(1L), eq(100L), anyList());
+		verify(couponPort).releaseCoupon(1L, 9L, 100L, false);
+		verify(pointPort).releasePoint(1L, 9L, 100L, 20, false);
+		verify(quotaPort).releaseQuota(eq(1L), eq(9L), eq(100L), anyList());
+	}
+
+	@Test
 	void staleCancelItemNumUpdateDoesNotReleaseStock() {
 		stubUnpaidCancel(unpaidOrder(), unpaidItem(2, 0, 0));
 		when(normalOrdersItemsMapper.update(eq(null), any())).thenReturn(0);
@@ -732,6 +754,24 @@ class NormalOrderCancelResourceReleaseTest {
 		order.setReceiptType("logistics");
 		order.setAutoCancelTime(String.valueOf(System.currentTimeMillis() / 1000L - 120));
 		return order;
+	}
+
+	private static boolean claimsNullQtyAsZero(String sql) {
+		boolean cancelNullSafe =
+				sql.contains("IFNULL(cancel_item_num,0) =")
+						|| sql.contains("IFNULL(cancel_item_num, 0) =");
+		boolean deliveryNullSafe =
+				sql.contains("IFNULL(delivery_item_num,0) =")
+						|| sql.contains("IFNULL(delivery_item_num, 0) =");
+		String withoutNullSafeEquals =
+				sql.replace("IFNULL(cancel_item_num,0) =", "")
+						.replace("IFNULL(cancel_item_num, 0) =", "")
+						.replace("IFNULL(delivery_item_num,0) =", "")
+						.replace("IFNULL(delivery_item_num, 0) =", "");
+		return cancelNullSafe
+				&& deliveryNullSafe
+				&& !withoutNullSafeEquals.matches("(?s).*\\bcancel_item_num\\s*=.*")
+				&& !withoutNullSafeEquals.matches("(?s).*\\bdelivery_item_num\\s*=.*");
 	}
 
 	private static NormalOrdersItems unpaidItem(int num, int delivered, int cancelled) {

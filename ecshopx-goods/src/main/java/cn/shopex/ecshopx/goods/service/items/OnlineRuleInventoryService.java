@@ -117,6 +117,13 @@ public class OnlineRuleInventoryService {
 		return (int) Math.min(warehouse + store, Integer.MAX_VALUE);
 	}
 
+	/** 合并冻结（展示用，仅计入生效规则启用的池）。 */
+	public int mergedFrozen(EffectiveSource src, long companyId, long distributorId, long itemId) {
+		long warehouse = src.warehouseEnabled() ? readWarehouseFrozen(companyId, itemId) : 0L;
+		long store = src.storeEnabled() && distributorId > 0L ? readStorePoolFrozen(companyId, distributorId, itemId) : 0L;
+		return (int) Math.min(warehouse + store, Integer.MAX_VALUE);
+	}
+
 	/** 自提/同城可售只计门店池可用库存。 */
 	public int storePoolSellable(long companyId, long distributorId, long itemId) {
 		if (distributorId <= 0L) {
@@ -175,8 +182,34 @@ public class OnlineRuleInventoryService {
 		return out;
 	}
 
+	/** 合并冻结（批量，详情/列表 {@code store_frozen} 与合并账面同一口径）。 */
+	public Map<Long, Integer> mergedFrozenBatch(long companyId, long distributorId, List<Long> itemIds) {
+		Map<Long, Integer> out = new LinkedHashMap<>();
+		if (itemIds == null || itemIds.isEmpty()) {
+			return out;
+		}
+		List<Long> ids = itemIds.stream().filter(id -> id != null && id > 0L).distinct().toList();
+		if (ids.isEmpty()) {
+			return out;
+		}
+		Map<Long, EffectiveSource> sources =
+				inventoryRuleOverrideService.getEffectiveSourceBatch(companyId, distributorId, ids);
+		Map<Long, Long> warehouse = readWarehouseFrozens(companyId, ids);
+		Map<Long, Long> storePool = distributorId > 0L
+				? readStorePoolFrozens(companyId, distributorId, ids)
+				: Map.of();
+		for (Long itemId : ids) {
+			EffectiveSource src = sources.getOrDefault(itemId, new EffectiveSource(true, false, true, EffectiveSource.SOURCE_GLOBAL));
+			long merged = (src.warehouseEnabled() ? warehouse.getOrDefault(itemId, 0L) : 0L)
+					+ (src.storeEnabled() ? storePool.getOrDefault(itemId, 0L) : 0L);
+			out.put(itemId, (int) Math.min(merged, Integer.MAX_VALUE));
+		}
+		return out;
+	}
+
 	/**
-	 * 云店详情：主 SKU + 规格 SKU 的 {@code store} 改写为线上规则合并可售，并重算
+	 * 云店详情：主 SKU + 规格 SKU 的 {@code store} 改写为线上规则合并账面，
+	 * {@code store_frozen} 改写为同一规则下的合并冻结，并重算
 	 * {@code item_total_store}（各规格合并后之和；无规格则等于主 {@code store}）。
 	 */
 	public void applyMergedSellableToDetail(
@@ -203,21 +236,31 @@ public class OnlineRuleInventoryService {
 			}
 		}
 		Map<Long, Integer> merged = mergedBookBatch(companyId, distributorId, ids);
+		Map<Long, Integer> frozen = mergedFrozenBatch(companyId, distributorId, ids);
 		Integer mainMerged = merged.get(mainItemId);
 		if (mainMerged != null) {
 			data.put("store", mainMerged);
+		}
+		Integer mainFrozen = frozen.get(mainItemId);
+		if (mainFrozen != null) {
+			data.put("store_frozen", mainFrozen);
 		}
 		int total = 0;
 		if (specRows.isEmpty()) {
 			total = mainMerged != null ? mainMerged : intValOf(data.get("store"));
 		} else {
 			for (Map<String, Object> row : specRows) {
-				Integer m = merged.get(longValOf(row.get("item_id")));
+				long sid = longValOf(row.get("item_id"));
+				Integer m = merged.get(sid);
 				if (m != null) {
 					row.put("store", m);
 					total += m;
 				} else {
 					total += intValOf(row.get("store"));
+				}
+				Integer f = frozen.get(sid);
+				if (f != null) {
+					row.put("store_frozen", f);
 				}
 			}
 		}
@@ -541,6 +584,16 @@ public class OnlineRuleInventoryService {
 		return item == null || item.getStore() == null ? 0L : item.getStore();
 	}
 
+	private long readWarehouseFrozen(long companyId, long itemId) {
+		Items item = itemsMapper.selectOne(new LambdaQueryWrapper<Items>()
+				.eq(Items::getCompanyId, companyId)
+				.eq(Items::getItemId, itemId));
+		if (item != null && item.getSupplierItemId() != null && item.getSupplierItemId() > 0) {
+			return supplierItemStoreService.getFrozenFromDb(companyId, item.getSupplierItemId().longValue());
+		}
+		return item == null || item.getStoreFrozen() == null ? 0L : item.getStoreFrozen();
+	}
+
 	private long readWarehouseAvailable(long companyId, long itemId) {
 		Items item = itemsMapper.selectOne(new LambdaQueryWrapper<Items>()
 				.eq(Items::getCompanyId, companyId)
@@ -559,6 +612,14 @@ public class OnlineRuleInventoryService {
 				.eq(DistributorItems::getDistributorId, distributorId)
 				.eq(DistributorItems::getItemId, itemId));
 		return rel == null || rel.getStore() == null ? 0L : rel.getStore();
+	}
+
+	private long readStorePoolFrozen(long companyId, long distributorId, long itemId) {
+		DistributorItems rel = distributorItemsMapper.selectOne(new LambdaQueryWrapper<DistributorItems>()
+				.eq(DistributorItems::getCompanyId, companyId)
+				.eq(DistributorItems::getDistributorId, distributorId)
+				.eq(DistributorItems::getItemId, itemId));
+		return rel == null || rel.getStoreFrozen() == null ? 0L : rel.getStoreFrozen();
 	}
 
 	private long readStorePoolAvailable(long companyId, long distributorId, long itemId) {
@@ -584,6 +645,19 @@ public class OnlineRuleInventoryService {
 		return out;
 	}
 
+	private Map<Long, Long> readWarehouseFrozens(long companyId, List<Long> itemIds) {
+		Map<Long, Long> out = new HashMap<>();
+		for (Items item : itemsMapper.selectList(new LambdaQueryWrapper<Items>()
+				.eq(Items::getCompanyId, companyId)
+				.in(Items::getItemId, itemIds))) {
+			long frozen = item.getSupplierItemId() != null && item.getSupplierItemId() > 0
+					? supplierItemStoreService.getFrozenFromDb(companyId, item.getSupplierItemId().longValue())
+					: item.getStoreFrozen() == null ? 0L : item.getStoreFrozen();
+			out.put(item.getItemId(), frozen);
+		}
+		return out;
+	}
+
 	private Map<Long, Long> readWarehouseAvailables(long companyId, List<Long> itemIds) {
 		Map<Long, Long> out = new HashMap<>();
 		for (Items item : itemsMapper.selectList(new LambdaQueryWrapper<Items>()
@@ -605,6 +679,17 @@ public class OnlineRuleInventoryService {
 				.eq(DistributorItems::getDistributorId, distributorId)
 				.in(DistributorItems::getItemId, itemIds))) {
 			out.put(rel.getItemId(), rel.getStore() == null ? 0L : rel.getStore());
+		}
+		return out;
+	}
+
+	private Map<Long, Long> readStorePoolFrozens(long companyId, long distributorId, List<Long> itemIds) {
+		Map<Long, Long> out = new HashMap<>();
+		for (DistributorItems rel : distributorItemsMapper.selectList(new LambdaQueryWrapper<DistributorItems>()
+				.eq(DistributorItems::getCompanyId, companyId)
+				.eq(DistributorItems::getDistributorId, distributorId)
+				.in(DistributorItems::getItemId, itemIds))) {
+			out.put(rel.getItemId(), rel.getStoreFrozen() == null ? 0L : rel.getStoreFrozen());
 		}
 		return out;
 	}

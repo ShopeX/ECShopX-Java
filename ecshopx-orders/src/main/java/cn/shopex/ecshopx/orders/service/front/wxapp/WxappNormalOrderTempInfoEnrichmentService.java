@@ -218,7 +218,7 @@ public class WxappNormalOrderTempInfoEnrichmentService {
 				od.put("limit_point", 0);
 				od.put("is_open_deduct_point", false);
 			} else {
-				long memberPoint = pointMemberBalanceReadService.getPointBalance(companyId, userId);
+				long memberPoint = pointMemberBalanceReadService.getAvailablePoint(companyId, userId);
 				normalOrderCheckoutPointDeductService.applyCheckoutPointDeduct(
 						od, pr, companyId, userId, pointRule, memberPoint);
 			}

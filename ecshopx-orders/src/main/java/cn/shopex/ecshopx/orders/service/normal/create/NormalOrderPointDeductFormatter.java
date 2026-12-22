@@ -91,7 +91,7 @@ public class NormalOrderPointDeductFormatter {
 			throw new ResourceException(label + "抵扣未开启");
 		}
 		Map<String, Object> rule = pointMemberRuleReadService.getPointRule(companyId);
-		long memberPoint = pointMemberBalanceReadService.getPointBalance(companyId, userId);
+		long memberPoint = pointMemberBalanceReadService.getAvailablePoint(companyId, userId);
 		Map<String, Object> deductParams = params != null ? params : Map.of();
 		if (deductParams.get("point_use") == null) {
 			od.put("point_use", pointUseRequested);
@@ -128,7 +128,7 @@ public class NormalOrderPointDeductFormatter {
 		if (companyId <= 0L || userId <= 0L) {
 			throw new ResourceException("当前积分不足以支付本次订单费用!");
 		}
-		long memberPoint = pointMemberBalanceReadService.getPointBalance(companyId, userId);
+		long memberPoint = pointMemberBalanceReadService.getAvailablePoint(companyId, userId);
 		if (memberPoint < orderPoint) {
 			throw new ResourceException("当前积分不足以支付本次订单费用!");
 		}

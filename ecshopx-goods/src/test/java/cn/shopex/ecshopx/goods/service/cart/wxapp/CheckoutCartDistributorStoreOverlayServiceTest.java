@@ -97,6 +97,31 @@ class CheckoutCartDistributorStoreOverlayServiceTest {
 	}
 
 	@Test
+	void applyForSkuMaps_ruleConsumer_writesMergedFrozen() {
+		DistributorItems di = new DistributorItems();
+		di.setIsTotalStore(false);
+		di.setStore(10L);
+		di.setStoreFrozen(1L);
+		di.setPrice(100L);
+		when(distributorItemSkuInfoForStoreService.findRow(38L, 6773L, 129L)).thenReturn(di);
+		EffectiveSource src = new EffectiveSource(true, false, true, EffectiveSource.SOURCE_GLOBAL);
+		when(onlineRuleInventoryService.effectiveSource(38L, 129L, 6773L)).thenReturn(src);
+		when(onlineRuleInventoryService.mergedBook(src, 38L, 129L, 6773L)).thenReturn(10);
+		when(onlineRuleInventoryService.mergedFrozen(src, 38L, 129L, 6773L)).thenReturn(1);
+
+		Map<String, Object> gift = new LinkedHashMap<>();
+		gift.put("item_id", 6773L);
+		gift.put("store", 1105);
+		gift.put("store_frozen", 0);
+		gift.put("approve_status", "onsale");
+
+		service.applyForSkuMaps(38L, 129L, List.of(gift));
+
+		assertEquals(10, gift.get("store"));
+		assertEquals(1, gift.get("store_frozen"));
+	}
+
+	@Test
 	void applyForSkuMaps_totalStore_keepsPlatformStock_overlaysShopPrice() {
 		DistributorItems di = new DistributorItems();
 		di.setIsTotalStore(true);

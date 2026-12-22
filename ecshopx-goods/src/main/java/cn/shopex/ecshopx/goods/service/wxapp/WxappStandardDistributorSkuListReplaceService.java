@@ -109,12 +109,17 @@ public class WxappStandardDistributorSkuListReplaceService {
 			itemIds.add(rowItemId);
 		}
 		Map<Long, Integer> book = onlineRuleInventoryService.mergedBookBatch(companyId, distributorId, itemIds);
+		Map<Long, Integer> frozen = onlineRuleInventoryService.mergedFrozenBatch(companyId, distributorId, itemIds);
 		Map<Long, Integer> sellable = onlineRuleInventoryService.mergedSellableBatch(companyId, distributorId, itemIds);
 		for (Map<String, Object> row : list) {
 			long itemId = longVal(row.get("item_id"));
 			Integer bookStore = book.get(itemId);
 			if (bookStore != null) {
 				row.put("store", bookStore);
+			}
+			Integer frozenStore = frozen.get(itemId);
+			if (frozenStore != null) {
+				row.put("store_frozen", frozenStore);
 			}
 			Integer available = sellable.get(itemId);
 			if (available != null) {

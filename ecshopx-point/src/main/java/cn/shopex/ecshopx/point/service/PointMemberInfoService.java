@@ -82,10 +82,12 @@ public class PointMemberInfoService {
 			}
 		}
 
+		long frozenPoint = pointMemberBalanceReadService.getFrozenPoint(companyId, userId);
 		Map<String, Object> data = new LinkedHashMap<>();
 		data.put("company_id", companyId);
 		data.put("user_id", userId);
-		data.put("point", point);
+		data.put("point", Math.max(0L, point - frozenPoint));
+		data.put("frozen_point", frozenPoint);
 		return data;
 	}
 }

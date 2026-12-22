@@ -278,7 +278,25 @@ public class NormalOrderCheckoutCouponFacade {
 		if (coupon instanceof Map<?, ?> cm && Boolean.FALSE.equals(cm.get("valid"))) {
 			return false;
 		}
-		return true;
+		return lockOrderIdOf(row) == 0L;
+	}
+
+	private static long lockOrderIdOf(Map<String, Object> row) {
+		Object raw = row.get("lock_order_id");
+		if (raw == null) {
+			raw = row.get("lockOrderId");
+		}
+		if (raw instanceof Number n) {
+			return n.longValue();
+		}
+		if (raw == null) {
+			return 0L;
+		}
+		try {
+			return Long.parseLong(String.valueOf(raw).trim());
+		} catch (NumberFormatException e) {
+			return 0L;
+		}
 	}
 
 	private long estimateSavingFen(Map<String, Object> row, long orderTotalFen, Map<Long, CartItemMoneyRow> cartMoney, long companyId) {

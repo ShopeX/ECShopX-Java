@@ -402,6 +402,59 @@ class OnlineRuleInventoryServiceTest {
 	}
 
 	@Test
+	@DisplayName("详情合并账面时同步写入启用池的合并冻结")
+	void applyMergedSellableToDetail_rewritesFrozenWithEnabledPools() {
+		long sku2 = 1002L;
+		DistributorItems rel1 = new DistributorItems();
+		rel1.setItemId(ITEM);
+		rel1.setDistributorId(DISTRIBUTOR);
+		rel1.setStore(2L);
+		rel1.setStoreFrozen(1L);
+		DistributorItems rel2 = new DistributorItems();
+		rel2.setItemId(sku2);
+		rel2.setDistributorId(DISTRIBUTOR);
+		rel2.setStore(3L);
+		rel2.setStoreFrozen(0L);
+		when(distributorItemsMapper.selectList(any())).thenReturn(List.of(rel1, rel2));
+		Items item1 = new Items();
+		item1.setItemId(ITEM);
+		item1.setStore(6);
+		item1.setStoreFrozen(2);
+		Items item2 = new Items();
+		item2.setItemId(sku2);
+		item2.setStore(4);
+		item2.setStoreFrozen(1);
+		when(itemsMapper.selectList(any())).thenReturn(List.of(item1, item2));
+		when(inventoryRuleOverrideService.getEffectiveSourceBatch(eq(COMPANY), eq(DISTRIBUTOR), any()))
+				.thenReturn(Map.of(
+						ITEM, new EffectiveSource(true, true, true, EffectiveSource.SOURCE_CUSTOM),
+						sku2, new EffectiveSource(true, false, true, EffectiveSource.SOURCE_CUSTOM)));
+
+		Map<String, Object> detail = new HashMap<>();
+		detail.put("item_id", ITEM);
+		detail.put("store", 999);
+		detail.put("store_frozen", 99);
+		Map<String, Object> spec1 = new HashMap<>();
+		spec1.put("item_id", ITEM);
+		spec1.put("store", 111);
+		spec1.put("store_frozen", 88);
+		Map<String, Object> spec2 = new HashMap<>();
+		spec2.put("item_id", sku2);
+		spec2.put("store", 222);
+		spec2.put("store_frozen", 77);
+		detail.put("spec_items", new ArrayList<>(List.of(spec1, spec2)));
+
+		service.applyMergedSellableToDetail(detail, COMPANY, DISTRIBUTOR, ITEM);
+
+		assertEquals(8, detail.get("store"));
+		assertEquals(3, detail.get("store_frozen"));
+		assertEquals(8, spec1.get("store"));
+		assertEquals(3, spec1.get("store_frozen"));
+		assertEquals(3, spec2.get("store"));
+		assertEquals(0, spec2.get("store_frozen"));
+	}
+
+	@Test
 	@DisplayName("F-236：店务收银仅门店，规则开仓也不跨仓")
 	void deduct_offline_storeOnly_neverTouchesWarehouse() {
 		stock(3L, 10L);

@@ -178,15 +178,19 @@ public class ItemLogisticsStoreEnricher {
 			}
 		}
 		Map<Long, Integer> logisticsByItem = mapLogisticsStoreByPlatformItemIds(companyId, itemIds);
+		Map<Long, Integer> logisticsFrozenByItem = mapLogisticsFrozenByPlatformItemIds(companyId, itemIds);
 		if (mainId > 0L) {
 			detail.put("logistics_store", logisticsByItem.getOrDefault(mainId, 0));
+			detail.put("logistics_store_frozen", logisticsFrozenByItem.getOrDefault(mainId, 0));
 		} else {
 			detail.put("logistics_store", 0);
+			detail.put("logistics_store_frozen", 0);
 		}
 		if (specItems != null) {
 			for (Map<String, Object> row : specItems) {
 				long sid = toLong(row.get("item_id"));
 				row.put("logistics_store", logisticsByItem.getOrDefault(sid, 0));
+				row.put("logistics_store_frozen", logisticsFrozenByItem.getOrDefault(sid, 0));
 			}
 		}
 	}

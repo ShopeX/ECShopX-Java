@@ -128,6 +128,10 @@ public class AdminUserCardListFacadeService {
 			if (status == 4) {
 				cardMap.put("locked", true);
 			}
+			if (lockOrderIdOf(cardMap) != 0L) {
+				cardMap.put("locked", true);
+				cardMap.put("valid", false);
+			}
 			int begin = intVal(firstKey(cardMap, "begin_date"));
 			int end = intVal(firstKey(cardMap, "end_date"));
 			if (begin > 0) {
@@ -157,6 +161,10 @@ public class AdminUserCardListFacadeService {
 					coupon.put("valid", false);
 				}
 			}
+			if (lockOrderIdOf(cardMap) != 0L) {
+				cardMap.put("valid", false);
+				coupon.put("valid", false);
+			}
 		}
 		userDiscountCardValidCheckService.apply(companyId, cardLists, distributorId, items);
 		return cardLists;
@@ -183,6 +191,10 @@ public class AdminUserCardListFacadeService {
 			}
 		}
 		return null;
+	}
+
+	private static long lockOrderIdOf(Map<String, Object> cardMap) {
+		return toLong(firstKey(cardMap, "lock_order_id"));
 	}
 
 	private static long toLong(Object o) {

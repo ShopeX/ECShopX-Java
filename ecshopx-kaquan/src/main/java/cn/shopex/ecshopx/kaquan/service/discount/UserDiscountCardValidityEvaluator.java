@@ -241,7 +241,8 @@ public class UserDiscountCardValidityEvaluator {
 		int status = parseInt(first(row, "status"));
 		long begin = parseLong(first(row, "begin_date", "beginDate"));
 		long end = parseLong(first(row, "end_date", "endDate"));
-		return (status == 1 || status == 4) && begin <= nowEpoch && end > nowEpoch;
+		long lockOrderId = parseLong(first(row, "lock_order_id", "lockOrderId"));
+		return (status == 1 || status == 4) && begin <= nowEpoch && end > nowEpoch && lockOrderId == 0L;
 	}
 
 	private static boolean isAllShops(Object relShops) {

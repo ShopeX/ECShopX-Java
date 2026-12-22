@@ -174,8 +174,8 @@ public class OrderCancelResourceReleaseService {
 							null,
 							new LambdaUpdateWrapper<NormalOrdersItems>()
 									.eq(NormalOrdersItems::getId, item.getId())
-									.eq(NormalOrdersItems::getCancelItemNum, currentCancel)
-									.eq(NormalOrdersItems::getDeliveryItemNum, currentDelivery)
+									.apply("IFNULL(cancel_item_num,0) = {0}", currentCancel)
+									.apply("IFNULL(delivery_item_num,0) = {0}", currentDelivery)
 									.apply(
 											"IFNULL(num,0) - IFNULL(delivery_item_num,0) - IFNULL(cancel_item_num,0) >= {0}",
 											pending)

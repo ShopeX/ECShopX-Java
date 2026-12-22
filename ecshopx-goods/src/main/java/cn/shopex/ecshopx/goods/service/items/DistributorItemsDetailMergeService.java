@@ -116,6 +116,7 @@ public class DistributorItemsDetailMergeService {
 						applyShopOverlay(row, dr, distributorId, false, true, productModel);
 				} else {
 					row.put("store", 0);
+					row.put("store_frozen", 0);
 					row.put("approve_status", "instock");
 				}
 				itemDataSpecItems.add(row);
@@ -151,10 +152,12 @@ public class DistributorItemsDetailMergeService {
 			// 对齐 PHP DistributorItemsService::replaceItemInfo：替换店存前保留总部/池子可补货量到 logistics_store
 			if ("onsale".equals(str(target.get("approve_status")))) {
 				target.put("logistics_store", toInt(target.get("store")));
+				target.put("logistics_store_frozen", toInt(target.get("store_frozen")));
 			}
 			if (di.getStore() != null) {
 				target.put("store", di.getStore().intValue());
 			}
+			target.put("store_frozen", di.getStoreFrozen() == null ? 0 : di.getStoreFrozen().intValue());
 		}
 
 		if (replaceApprove) {

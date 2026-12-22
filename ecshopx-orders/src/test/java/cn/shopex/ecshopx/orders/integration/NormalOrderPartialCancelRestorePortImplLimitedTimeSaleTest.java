@@ -117,6 +117,43 @@ class NormalOrderPartialCancelRestorePortImplLimitedTimeSaleTest {
 	}
 
 	@Test
+	void partialCancelRestore_onReject_treatsNullCancelAndDeliveryQtyAsZero() {
+		NormalOrders order = new NormalOrders();
+		order.setCompanyId(1L);
+		order.setOrderId(100L);
+		when(normalOrdersMapper.selectOne(any())).thenReturn(order);
+		NormalOrdersItems item = new NormalOrdersItems();
+		item.setId(11L);
+		item.setOrderId(100L);
+		item.setCompanyId(1L);
+		item.setCancelItemNum(null);
+		item.setDeliveryItemNum(null);
+		when(normalOrdersItemsMapper.selectList(any())).thenReturn(List.of(item));
+		when(normalOrdersItemsMapper.update(eq(null), any()))
+				.thenAnswer(
+						invocation -> {
+							LambdaUpdateWrapper<NormalOrdersItems> wrapper = invocation.getArgument(1);
+							String sql = String.valueOf(wrapper.getSqlSegment());
+							boolean cancelNullSafe =
+									sql.contains("IFNULL(cancel_item_num,0) =")
+											|| sql.contains("IFNULL(cancel_item_num, 0) =");
+							boolean deliveryNullSafe =
+									sql.contains("IFNULL(delivery_item_num,0) =")
+											|| sql.contains("IFNULL(delivery_item_num, 0) =");
+							return cancelNullSafe && deliveryNullSafe ? 1 : 0;
+						});
+		AftersalesDetail rejected = new AftersalesDetail();
+		rejected.setSubOrderId(11L);
+		rejected.setNum(2);
+		when(aftersalesDetailMapper.selectList(any())).thenReturn(List.of(rejected));
+
+		port.partialCancelRestore(1L, 100L, false, 9002L);
+
+		verify(normalOrdersItemsMapper).update(eq(null), any());
+		verify(normalOrdersItemsMapper, never()).selectOne(any());
+	}
+
+	@Test
 	void partialCancelRestore_onReject_serializesWithCurrentCancelAndDeliveryQty() {
 		NormalOrders order = new NormalOrders();
 		order.setCompanyId(1L);

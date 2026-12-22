@@ -7,6 +7,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import cn.shopex.ecshopx.bootstrap.config.OpenApiConfig;
+import cn.shopex.ecshopx.mcp.McpModuleConfiguration;
 import cn.shopex.ecshopx.point.api.front.v1.PointMemberController;
 import cn.shopex.ecshopx.point.service.PointMemberInfoService;
 import cn.shopex.ecshopx.point.service.PointMemberListService;
@@ -30,7 +31,7 @@ import org.springframework.test.web.servlet.MockMvc;
 
 /**
  * ECX-11429 会员积分总数（GET /api/v1/h5app/wxapp/point/member/info）：live /v3/api-docs/front 校验
- * 分组默认 FrontToken、无参数/无 requestBody、data 恒 3 键 {company_id,user_id,point}、
+ * 分组默认 FrontToken、无参数/无 requestBody、data 恒 4 键 {company_id,user_id,point,frozen_point}、
  * 200 单成功信封、401/403/500、无 422。
  */
 @SpringBootTest(
@@ -47,7 +48,8 @@ class PointFrontMemberInfoSpecTest {
 				DataSourceTransactionManagerAutoConfiguration.class,
 				HibernateJpaAutoConfiguration.class,
 				SecurityAutoConfiguration.class,
-				UserDetailsServiceAutoConfiguration.class
+				UserDetailsServiceAutoConfiguration.class,
+				McpModuleConfiguration.class
 			})
 	@Import(OpenApiConfig.class)
 	static class MiniConfig {
@@ -85,7 +87,7 @@ class PointFrontMemberInfoSpecTest {
 		assertTrue(op.path("requestBody").isMissingNode(), "GET 无 requestBody");
 
 		JsonNode schemas = root.path("components").path("schemas");
-		assertEquals(3, schemas.path("PointFrontMemberInfoData").path("properties").size(), "data 恒 3 键");
+		assertEquals(4, schemas.path("PointFrontMemberInfoData").path("properties").size(), "data 恒 4 键");
 
 		JsonNode schema200 =
 				op.path("responses").path("200").path("content").path("application/json").path("schema");

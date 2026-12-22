@@ -284,6 +284,7 @@ public class PlatformItemsDetailCoreService {
 				row.put("item_id", sku.getItemId());
 				row.put("price", sku.getPrice());
 				row.put("store", sku.getStore());
+				row.put("store_frozen", sku.getStoreFrozen() == null ? 0 : sku.getStoreFrozen());
 				row.put("cost_price", sku.getCostPrice());
 				row.put("item_bn", sku.getItemBn());
 				row.put("barcode", sku.getBarcode());

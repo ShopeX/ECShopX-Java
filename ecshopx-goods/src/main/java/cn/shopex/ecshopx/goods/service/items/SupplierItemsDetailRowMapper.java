@@ -50,6 +50,7 @@ final class SupplierItemsDetailRowMapper {
 		it.setCompanyId(s.getCompanyId());
 		it.setPrice(s.getPrice());
 		it.setStore(s.getStore());
+		it.setStoreFrozen(s.getStoreFrozen() == null ? 0 : s.getStoreFrozen());
 		it.setCostPrice(s.getCostPrice());
 		it.setItemBn(s.getItemBn());
 		it.setBarcode(s.getBarcode());

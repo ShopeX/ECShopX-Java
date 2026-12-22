@@ -122,6 +122,72 @@ class AdminNormalOrderPartialCancelApplyCancelQtyTest {
 	}
 
 	@Test
+	void partialCancelApplyTreatsNullCancelAndDeliveryQtyAsZero() {
+		long companyId = 1L;
+		long orderId = 100L;
+		long userId = 9L;
+
+		NormalOrders order = new NormalOrders();
+		order.setCompanyId(companyId);
+		order.setOrderId(orderId);
+		order.setUserId(userId);
+		order.setOrderStatus("PAYED");
+		order.setDeliveryStatus("PARTAIL");
+		order.setType(0);
+		order.setSupplierId(0);
+		when(normalOrdersMapper.selectOne(any())).thenReturn(order);
+
+		NormalOrdersItems item = new NormalOrdersItems();
+		item.setId(11L);
+		item.setCompanyId(companyId);
+		item.setOrderId(orderId);
+		item.setSupplierId(0);
+		item.setNum(2);
+		item.setDeliveryItemNum(null);
+		item.setCancelItemNum(null);
+		when(normalOrdersItemsMapper.selectList(any())).thenReturn(List.of(item));
+		when(normalOrdersItemsMapper.selectOne(any())).thenReturn(item);
+		when(normalOrdersItemsMapper.update(any(), any()))
+				.thenAnswer(
+						invocation -> {
+							LambdaUpdateWrapper<NormalOrdersItems> wrapper = invocation.getArgument(1);
+							String sql = String.valueOf(wrapper.getSqlSegment());
+							boolean cancelNullSafe =
+									sql.contains("IFNULL(cancel_item_num,0) =")
+											|| sql.contains("IFNULL(cancel_item_num, 0) =");
+							boolean deliveryNullSafe =
+									sql.contains("IFNULL(delivery_item_num,0) =")
+											|| sql.contains("IFNULL(delivery_item_num, 0) =");
+							return cancelNullSafe && deliveryNullSafe ? 1 : 0;
+						});
+		when(aftersalesPresaleRefundScopePort.resolveScope(companyId, orderId)).thenReturn(Optional.empty());
+		when(orderValiditySettingRedisReadService.readPlatformSetting(companyId))
+				.thenReturn(Map.of("auto_aftersales", false));
+
+		Map<String, Object> createOut = new LinkedHashMap<>();
+		createOut.put("aftersales_bn", 202610099999L);
+		createOut.put("refund_fee", 0);
+		createOut.put("refund_point", 0);
+		when(aftersalesShopPartialCancelCreateService.createForShopPartialCancel(
+						eq(companyId),
+						eq(orderId),
+						eq(userId),
+						eq(0L),
+						eq("shop"),
+						eq(1L),
+						eq("买家取消"),
+						any(),
+						any(),
+						any()))
+				.thenReturn(createOut);
+
+		adminNormalOrderPartialCancelService.execute(
+				companyId, "shop", 1L, 0L, userId, orderId, "买家取消");
+
+		verify(normalOrdersItemsMapper).update(eq(null), any());
+	}
+
+	@Test
 	void partialCancelApplyDoesNotWriteCancelResourcePending() {
 		long companyId = 1L;
 		long orderId = 100L;

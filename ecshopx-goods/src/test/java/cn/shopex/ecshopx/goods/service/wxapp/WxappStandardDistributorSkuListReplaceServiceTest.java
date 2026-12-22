@@ -98,6 +98,32 @@ class WxappStandardDistributorSkuListReplaceServiceTest {
 	}
 
 	@Test
+	void applyIfNeeded_writesMergedFrozenBesideMergedBook() {
+		when(itemsCategoryDistributorIdResolver.resolveProductModel(38L)).thenReturn("standard");
+		LinkedHashMap<String, Object> params = new LinkedHashMap<>();
+		params.put("is_can_sale", Boolean.TRUE);
+		params.put("distributor_id", 129L);
+		LinkedHashMap<String, Object> row = new LinkedHashMap<>();
+		row.put("item_id", 6773L);
+		row.put("store", 10);
+		row.put("store_frozen", 0);
+		List<Map<String, Object>> list = new java.util.ArrayList<>();
+		list.add(row);
+		when(onlineRuleInventoryService.mergedBookBatch(38L, 129L, List.of(6773L)))
+				.thenReturn(Map.of(6773L, 10));
+		when(onlineRuleInventoryService.mergedFrozenBatch(38L, 129L, List.of(6773L)))
+				.thenReturn(Map.of(6773L, 1));
+		when(onlineRuleInventoryService.mergedSellableBatch(38L, 129L, List.of(6773L)))
+				.thenReturn(Map.of(6773L, 9));
+
+		service.applyIfNeeded(38L, params, list);
+
+		assertThat(row.get("store")).isEqualTo(10);
+		assertThat(row.get("store_frozen")).isEqualTo(1);
+		assertThat(row.get("v_store")).isEqualTo(1);
+	}
+
+	@Test
 	void applyIfNeeded_skipsWhenIsCanSaleMissing() {
 		LinkedHashMap<String, Object> params = new LinkedHashMap<>();
 		params.put("distributor_id", 3370L);

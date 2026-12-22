@@ -162,7 +162,7 @@ public class ShopadminNormalOrderTempInfoEnrichmentService {
 				new LinkedHashMap<>(pointMemberRuleReadService.getPointRule(companyId));
 		od.put("point_rule", normalizePointRuleForCheckout(pointRule));
 
-		long memberPoint = userId > 0L ? pointMemberBalanceReadService.getPointBalance(companyId, userId) : 0L;
+		long memberPoint = userId > 0L ? pointMemberBalanceReadService.getAvailablePoint(companyId, userId) : 0L;
 		normalOrderCheckoutPointDeductService.applyCheckoutPointDeduct(
 				od, pr, companyId, userId, pointRule, memberPoint);
 		od.put("user_point", intVal(od.get("user_point"), 0));

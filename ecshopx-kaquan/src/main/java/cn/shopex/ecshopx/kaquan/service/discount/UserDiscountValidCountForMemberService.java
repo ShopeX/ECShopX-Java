@@ -37,7 +37,8 @@ public class UserDiscountValidCountForMemberService {
 				.eq(UserDiscount::getUserId, userId)
 				.eq(UserDiscount::getCompanyId, companyId)
 				.in(UserDiscount::getStatus, Arrays.asList(1, 10))
-				.gt(UserDiscount::getEndDate, nowEpoch);
+				.gt(UserDiscount::getEndDate, nowEpoch)
+				.and(q -> q.isNull(UserDiscount::getLockOrderId).or().eq(UserDiscount::getLockOrderId, 0L));
 		Long c = userDiscountMapper.selectCount(w);
 		return c == null ? 0L : c.longValue();
 	}

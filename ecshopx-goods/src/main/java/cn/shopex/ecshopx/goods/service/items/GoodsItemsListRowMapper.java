@@ -62,6 +62,7 @@ public final class GoodsItemsListRowMapper {
 		it.setRegionsId(s.getRegionsId());
 		it.setRegions(s.getRegions());
 		it.setStore(s.getStore());
+		it.setStoreFrozen(s.getStoreFrozen() == null ? 0 : s.getStoreFrozen());
 		it.setSales(s.getSales());
 		it.setRebateConf(s.getRebateConf());
 		it.setRebate(s.getRebate());

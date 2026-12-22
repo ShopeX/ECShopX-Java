@@ -108,8 +108,8 @@ public class NormalOrderPartialCancelRestorePortImpl implements NormalOrderParti
 							null,
 							new LambdaUpdateWrapper<NormalOrdersItems>()
 									.eq(NormalOrdersItems::getId, current.getId())
-									.eq(NormalOrdersItems::getCancelItemNum, currentCancel)
-									.eq(NormalOrdersItems::getDeliveryItemNum, currentDelivery)
+									.apply("IFNULL(cancel_item_num,0) = {0}", currentCancel)
+									.apply("IFNULL(delivery_item_num,0) = {0}", currentDelivery)
 									.set(NormalOrdersItems::getCancelItemNum, kept));
 			if (rows > 0) {
 				return;

@@ -97,7 +97,7 @@ public class OperatorCartPointPreviewFacadeImpl implements OperatorCartPointPrev
 		Map<String, Object> params = new LinkedHashMap<>();
 
 		Map<String, Object> pointRule = pointMemberRuleReadService.getPointRule(companyId);
-		long memberPoint = pointMemberBalanceReadService.getPointBalance(companyId, userId);
+		long memberPoint = pointMemberBalanceReadService.getAvailablePoint(companyId, userId);
 		normalOrderCheckoutPointDeductService.applyCheckoutPointDeduct(
 				od, params, companyId, userId, pointRule, memberPoint);
 

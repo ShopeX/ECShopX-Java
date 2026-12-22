@@ -20,6 +20,7 @@
 				<foreach collection="f.statuses" item="st" open="(" separator="," close=")">#{st}</foreach>
 				AND kudc.begin_date &lt;= #{f.nowEpoch}
 				AND kudc.end_date &gt; #{f.nowEpoch}
+				AND (kudc.lock_order_id IS NULL OR kudc.lock_order_id = 0)
 			</otherwise>
 		</choose>
 		<if test="f.code != null and f.code != ''">
@@ -59,13 +60,22 @@
 			<when test='f.statusFilterMode == "TAB1"'>
 				AND kudc.status IN (1, 4, 10)
 				AND kudc.end_date &gt; #{f.nowEpoch}
+				AND (kudc.lock_order_id IS NULL OR kudc.lock_order_id = 0)
 			</when>
 			<when test='f.statusFilterMode == "TAB2"'>
-				AND kudc.status = 2
+				AND (
+					kudc.status = 2
+					OR (
+						kudc.status IN (1, 4)
+						AND kudc.lock_order_id IS NOT NULL
+						AND kudc.lock_order_id &lt;&gt; 0
+					)
+				)
 			</when>
 			<when test='f.statusFilterMode == "TAB3"'>
 				AND kudc.status IN (1, 5, 6)
 				AND kudc.end_date &lt; #{f.nowEpoch}
+				AND (kudc.lock_order_id IS NULL OR kudc.lock_order_id = 0)
 			</when>
 		</choose>
 		<if test="f.scopeTypeAll == null || f.scopeTypeAll == false">

@@ -241,7 +241,7 @@ public class OrdersCheckoutDataDoc {
 	@Schema(description = "积分规则（恒 14 键，见 OrdersCheckoutPointRule）")
 	public OrdersCheckoutPointRuleDoc point_rule;
 
-	@Schema(description = "会员积分余额（int；游客 0）", example = "100")
+	@Schema(description = "会员可用积分（int；余额减冻结，最低 0；游客 0）", example = "100")
 	public Integer user_point;
 
 	@Schema(description = "商品总数量（行 num 汇总）", example = "2")

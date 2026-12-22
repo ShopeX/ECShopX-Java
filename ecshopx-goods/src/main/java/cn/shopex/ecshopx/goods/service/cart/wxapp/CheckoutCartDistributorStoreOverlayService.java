@@ -20,6 +20,7 @@ import cn.shopex.ecshopx.distribution.domain.DistributorItems;
 import cn.shopex.ecshopx.goods.service.ItemsCategoryDistributorIdResolver;
 import cn.shopex.ecshopx.goods.service.distributor.DistributorItemSkuInfoForStoreService;
 import cn.shopex.ecshopx.goods.service.distributor.DistributorSupplierPlatformCommercialPolicy;
+import cn.shopex.ecshopx.goods.service.inventoryrule.EffectiveSource;
 import cn.shopex.ecshopx.goods.service.items.OnlineRuleInventoryService;
 import java.util.List;
 import java.util.Map;
@@ -184,13 +185,10 @@ public class CheckoutCartDistributorStoreOverlayService {
 		if (writeLogistics) {
 			target.put("logistics_store", platformStore);
 		}
-		int merged =
-				onlineRuleInventoryService.mergedBook(
-						onlineRuleInventoryService.effectiveSource(companyId, distributorId, itemId),
-						companyId,
-						distributorId,
-						itemId);
+		EffectiveSource src = onlineRuleInventoryService.effectiveSource(companyId, distributorId, itemId);
+		int merged = onlineRuleInventoryService.mergedBook(src, companyId, distributorId, itemId);
 		target.put("store", merged);
+		target.put("store_frozen", onlineRuleInventoryService.mergedFrozen(src, companyId, distributorId, itemId));
 	}
 
 	/** 进行中预售：展示库存用 {@code presale_stock}，不用 {@code items.store} / 门店池。 */

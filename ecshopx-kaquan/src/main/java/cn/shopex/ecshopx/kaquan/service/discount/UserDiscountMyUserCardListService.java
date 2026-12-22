@@ -198,6 +198,12 @@ public class UserDiscountMyUserCardListService {
 		}
 
 		Integer st = intFromRow(row, "status", "status");
+		Long lockOrderId = longFromRowAllowZero(row, "lockOrderId", "lock_order_id");
+		boolean frozenUnused = lockOrderId != null && lockOrderId != 0L && st != null && (st == 1 || st == 4);
+		if (frozenUnused) {
+			item.put("status", 2);
+			st = 2;
+		}
 		if (st != null && st == 2) {
 			item.put("tagClass", "used");
 		} else {

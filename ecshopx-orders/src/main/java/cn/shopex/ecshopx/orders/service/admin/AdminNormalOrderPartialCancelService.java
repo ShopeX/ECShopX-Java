@@ -162,8 +162,8 @@ public class AdminNormalOrderPartialCancelService {
 				int delivered = row.getDeliveryItemNum() == null ? 0 : row.getDeliveryItemNum();
 				LambdaUpdateWrapper<NormalOrdersItems> iu = new LambdaUpdateWrapper<>();
 				iu.eq(NormalOrdersItems::getId, itemId)
-						.eq(NormalOrdersItems::getCancelItemNum, existing)
-						.eq(NormalOrdersItems::getDeliveryItemNum, delivered)
+						.apply("IFNULL(cancel_item_num,0) = {0}", existing)
+						.apply("IFNULL(delivery_item_num,0) = {0}", delivered)
 						.apply(
 								"IFNULL(num,0) - IFNULL(delivery_item_num,0) - IFNULL(cancel_item_num,0) >= {0}",
 								addNum)
