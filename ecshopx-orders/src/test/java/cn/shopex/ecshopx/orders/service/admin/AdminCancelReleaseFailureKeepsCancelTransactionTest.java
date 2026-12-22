@@ -128,7 +128,6 @@ class AdminCancelReleaseFailureKeepsCancelTransactionTest {
 		stockPort.failRelease.set(true);
 		stockPort.releaseCalls.set(0);
 		stockPort.releasedWhileTxActive = false;
-		stockPort.leftoverQty = 0;
 		org.mockito.Mockito.reset(
 				invoiceCancelService, partialDeliveryFulfillmentReconcileService, tradeRefundDispatchPublisher);
 		org.mockito.Mockito.clearInvocations(
@@ -154,7 +153,7 @@ class AdminCancelReleaseFailureKeepsCancelTransactionTest {
 	}
 
 	@Test
-	void adminNotPayCancelReleaseFailureKeepsCancelCommittedAndLeftoverCanRetry() {
+	void adminNotPayCancelReleaseFailureRollsBackCancel() {
 		NormalOrders notPay = unpaidOrder("NOTPAY");
 		NormalOrders canceled = unpaidOrder("CANCEL");
 		AtomicInteger loads = new AtomicInteger();
@@ -169,41 +168,30 @@ class AdminCancelReleaseFailureKeepsCancelTransactionTest {
 							return 1;
 						});
 
-		adminCancelService.execute(1L, "admin", 1L, 0L, 9L, "", 100L, "客户现在不想购买", Map.of(), "shop");
+		assertThrows(
+				RuntimeException.class,
+				() ->
+						adminCancelService.execute(
+								1L, "admin", 1L, 0L, 9L, "", 100L, "客户现在不想购买", Map.of(), "shop"));
 
-		assertTrue(txManager.committed, "admin cancel outer transaction must commit after caught release failure");
-		assertFalse(txManager.rolledBack, "caught release failure must not leave outer transaction rollback-only");
-		verify(statusUpdateService).applyStatusUpdate(1L, 100L, 0L, "CANCEL", "SUCCESS");
-		verify(normalOrdersItemsMapper, atLeastOnce()).update(eq(null), any());
-		assertTrue(item.getCancelItemNum() != null && item.getCancelItemNum() > 0);
-
-		stockPort.failRelease.set(false);
-		stockPort.leftoverQty = 2;
-		releaseService.retryReleaseFromCancelQty(canceled);
-
-		assertTrue(stockPort.releaseCalls.get() >= 2, "leftover retry must release after kept cancel");
+		assertTrue(txManager.rolledBack, "release failure must roll back unpaid cancel");
+		assertFalse(txManager.committed, "failed release must not commit cancel");
+		assertTrue(stockPort.releaseCalls.get() >= 1, "release must run inside the cancel transaction");
 	}
 
 	@Test
-	void passRefundReleaseFailureKeepsCancelCommittedAndLeftoverCanRetry() {
+	void passRefundReleaseFailureRollsBackCancel() {
 		NormalOrders canceled = unpaidOrder("CANCEL");
 		canceled.setPayStatus("PAYED");
 		canceled.setCancelStatus("SUCCESS");
 		when(normalOrdersMapper.selectOne(any())).thenReturn(canceled);
 
-		passRefundService.updateMainOrderCancelSuccess(1L, 100L, 0L);
+		assertThrows(
+				RuntimeException.class, () -> passRefundService.updateMainOrderCancelSuccess(1L, 100L, 0L));
 
-		assertTrue(txManager.committed, "pass-refund outer transaction must commit after caught release failure");
-		assertFalse(txManager.rolledBack, "caught release failure must not leave outer transaction rollback-only");
-		verify(statusUpdateService).applyStatusUpdate(1L, 100L, 0L, "CANCEL", "SUCCESS");
-		verify(normalOrdersItemsMapper, atLeastOnce()).update(eq(null), any());
-		assertTrue(item.getCancelItemNum() != null && item.getCancelItemNum() > 0);
-
-		stockPort.failRelease.set(false);
-		stockPort.leftoverQty = 2;
-		releaseService.retryReleaseFromCancelQty(canceled);
-
-		assertTrue(stockPort.releaseCalls.get() >= 2, "leftover retry must release after kept cancel");
+		assertTrue(txManager.rolledBack, "release failure must roll back paid cancel success");
+		assertFalse(txManager.committed, "failed release must not commit cancel success");
+		assertTrue(stockPort.releaseCalls.get() >= 1, "release must run inside the cancel transaction");
 	}
 
 	@Test
@@ -459,7 +447,6 @@ class AdminCancelReleaseFailureKeepsCancelTransactionTest {
 							quotaPort,
 							employeePort,
 							aftersalesRefundMapper);
-			service.setTransactionManager(txManager);
 			return service;
 		}
 
@@ -585,7 +572,6 @@ class AdminCancelReleaseFailureKeepsCancelTransactionTest {
 		final AtomicBoolean failRelease = new AtomicBoolean(true);
 		final AtomicInteger releaseCalls = new AtomicInteger();
 		volatile boolean releasedWhileTxActive;
-		volatile int leftoverQty;
 
 		@Override
 		public void freezeStock(long companyId, long orderId, List<OrderResourceLine> lines) {}
@@ -605,11 +591,6 @@ class AdminCancelReleaseFailureKeepsCancelTransactionTest {
 
 		@Override
 		public void adjustBookStock(long companyId, long itemId, long distributorId, int bookStore) {}
-
-		@Override
-		public int leftoverReleaseQty(long companyId, OrderResourceLine line, int explainedOpenFreeze) {
-			return leftoverQty;
-		}
 	}
 
 	static final class RecordingTxManager extends AbstractPlatformTransactionManager {

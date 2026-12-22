@@ -74,12 +74,7 @@ public class GroupsOrderService {
 	 * @return 本次共取消的订单数
 	 */
 	public int scheduleCancelOrders() {
-		orderCancelResourceReleaseService.beginLeftoverCronRun();
-		try {
-			return scheduleCancelOrdersInRun();
-		} finally {
-			orderCancelResourceReleaseService.endLeftoverCronRun();
-		}
+		return scheduleCancelOrdersInRun();
 	}
 
 	private int scheduleCancelOrdersInRun() {
@@ -93,7 +88,6 @@ public class GroupsOrderService {
 
 		int cancelledCount = 0;
 		if (totalCount == 0) {
-			retryCanceledLeftoverReleases();
 			return 0;
 		}
 
@@ -123,7 +117,6 @@ public class GroupsOrderService {
 			cancelledCount += result.size();
 		}
 
-		retryCanceledLeftoverReleases();
 		return cancelledCount;
 	}
 
@@ -139,11 +132,7 @@ public class GroupsOrderService {
 						.eq(OrderAssociations::getOrderId, order.getOrderId())
 						.set(OrderAssociations::getOrderStatus, "CANCEL"));
 		order.setOrderStatus("CANCEL");
-		try {
-			orderCancelResourceReleaseService.cancelRemainingAndRelease(order);
-		} catch (RuntimeException e) {
-			log.warn("[groupsScheduleCancel] release failed, cancel kept, orderId={}", order.getOrderId(), e);
-		}
+		orderCancelResourceReleaseService.cancelRemainingAndRelease(order);
 
 		scheduleUnpaidSideEffects(order);
 
@@ -185,12 +174,6 @@ public class GroupsOrderService {
 			return;
 		}
 		new TransactionTemplate(transactionManager).executeWithoutResult(status -> action.run());
-	}
-
-	private void retryCanceledLeftoverReleases() {
-		orderCancelResourceReleaseService.retryCanceledLeftoverReleases(
-				OrderCancelResourceReleaseService.canceledLeftoverRetryQuery()
-						.eq(NormalOrders::getOrderClass, "groups"));
 	}
 
 	private Map<String, Object> buildOrderDataMap(NormalOrders order) {

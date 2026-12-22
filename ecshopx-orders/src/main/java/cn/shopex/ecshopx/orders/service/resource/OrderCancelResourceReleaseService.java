@@ -38,17 +38,13 @@ import java.util.List;
 import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.PlatformTransactionManager;
-import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
-import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * 取消入口：先增加 {@code cancel_item_num} 并写入取消状态，再在同一事务内按取消数量释放冻结/已确认资源。
- * 释放失败时保留取消结果，并按本次取消数量重试释放。
+ * 释放失败时取消与资源一起回滚，由调用方重试取消。
  */
 @Service
 public class OrderCancelResourceReleaseService {
@@ -65,9 +61,6 @@ public class OrderCancelResourceReleaseService {
 	private final OrderQuotaResourcePort orderQuotaResourcePort;
 	private final EmployeePurchaseOrderCancelRestorePort employeePurchaseOrderCancelRestorePort;
 	private final AftersalesRefundMapper aftersalesRefundMapper;
-	private final OrderCancelLeftoverRetry leftoverRetry;
-	private TransactionTemplate releaseNestedTx;
-	private OrderCancelUnpaidSideEffectService unpaidSideEffectService;
 
 	public OrderCancelResourceReleaseService(
 			NormalOrdersMapper normalOrdersMapper,
@@ -90,42 +83,6 @@ public class OrderCancelResourceReleaseService {
 		this.orderQuotaResourcePort = orderQuotaResourcePort;
 		this.employeePurchaseOrderCancelRestorePort = employeePurchaseOrderCancelRestorePort;
 		this.aftersalesRefundMapper = aftersalesRefundMapper;
-		this.leftoverRetry =
-				new OrderCancelLeftoverRetry(
-						normalOrdersMapper,
-						normalOrdersItemsMapper,
-						orderPromotionsMapper,
-						orderResourceLineFactory,
-						orderStockResourcePort,
-						orderQuotaResourcePort,
-						orderCouponResourcePort,
-						orderPointResourcePort,
-						employeePurchaseOrderCancelRestorePort,
-						aftersalesRefundMapper);
-	}
-
-	@Autowired(required = false)
-	public void setUnpaidSideEffectService(OrderCancelUnpaidSideEffectService unpaidSideEffectService) {
-		this.unpaidSideEffectService = unpaidSideEffectService;
-	}
-
-	@Autowired(required = false)
-	public void setTransactionManager(PlatformTransactionManager transactionManager) {
-		if (transactionManager == null) {
-			this.releaseNestedTx = null;
-			return;
-		}
-		TransactionTemplate template = new TransactionTemplate(transactionManager);
-		template.setPropagationBehavior(TransactionDefinition.PROPAGATION_NESTED);
-		this.releaseNestedTx = template;
-	}
-
-	public void beginLeftoverCronRun() {
-		leftoverRetry.beginCronRun();
-	}
-
-	public void endLeftoverCronRun() {
-		leftoverRetry.endCronRun();
 	}
 
 	/** 整单取消剩余未履约数量；取消数量不再增加时直接返回。 */
@@ -174,109 +131,11 @@ public class OrderCancelResourceReleaseService {
 		if (cancelQtyByItemId.isEmpty()) {
 			return;
 		}
-		Map<Long, Integer> previousUnreleasedByItemId = new LinkedHashMap<>();
-		for (NormalOrdersItems item : items) {
-			if (item.getId() == null) {
-				continue;
-			}
-			int previousQty =
-					Math.max(0, nz(item.getCancelItemNum()) - cancelQtyByItemId.getOrDefault(item.getId(), 0));
-			if (previousQty > 0) {
-				previousUnreleasedByItemId.put(item.getId(), previousQty);
-			}
-		}
-		if (!previousUnreleasedByItemId.isEmpty()) {
-			runReleaseInsideCancelTransaction(
-					() -> releaseLeftoverStock(order, items, previousUnreleasedByItemId), true);
-		}
 		NormalOrders releaseOrder = order;
-		boolean released =
-				runReleaseInsideCancelTransaction(
-						() ->
-								releaseLines(
-										releaseOrder, items, cancelQtyByItemId, fullyCanceledRemaining, true),
-						false);
+		runReleaseInsideCancelTransaction(
+				() -> releaseLines(releaseOrder, items, cancelQtyByItemId, fullyCanceledRemaining));
 		if (fullyCanceledRemaining) {
-			runEmployeeRestoreAfterCommit(releaseOrder, released);
-		}
-	}
-
-	/** 仅重试释放：按当前取消数量释放仍未释放的资源，不再增加 {@code cancel_item_num}。 */
-	public void retryReleaseFromCancelQty(long companyId, long orderId) {
-		NormalOrders order = loadOrder(companyId, orderId);
-		if (order == null) {
-			return;
-		}
-		retryLeftoverRelease(order, loadItems(companyId, orderId, 0L, false));
-	}
-
-	public void retryReleaseFromCancelQty(NormalOrders order) {
-		if (order == null || order.getCompanyId() == null || order.getOrderId() == null) {
-			return;
-		}
-		retryLeftoverRelease(order, loadItems(order.getCompanyId(), order.getOrderId(), 0L, false));
-	}
-
-	private void retryLeftoverRelease(NormalOrders order, List<NormalOrdersItems> items) {
-		order = refreshCommittedOrder(order);
-		if (isUnapprovedPartialCancel(order)) {
-			return;
-		}
-		RuntimeException leftoverError = null;
-		try {
-			if ("CANCEL".equalsIgnoreCase(safe(order.getOrderStatus()))
-					&& hasRemainingFreeze(items)
-					&& !hasCanceledQty(items)) {
-				cancelRemainingAndRelease(order, 0L, false, true);
-			} else {
-				Map<Long, Integer> cancelQtyByItemId = new LinkedHashMap<>();
-				for (NormalOrdersItems item : items) {
-					int cancelQty = nz(item.getCancelItemNum());
-					if (cancelQty > 0 && item.getId() != null) {
-						cancelQtyByItemId.put(item.getId(), cancelQty);
-					}
-				}
-				if (!cancelQtyByItemId.isEmpty()) {
-					NormalOrders releaseOrder = order;
-					runReleaseInsideCancelTransaction(
-							() ->
-									releaseLeftoverLines(
-											releaseOrder,
-											items,
-											cancelQtyByItemId,
-											shouldReleaseWholeOrderAssets(items)),
-							true);
-				}
-			}
-		} catch (RuntimeException e) {
-			leftoverError = e;
-		}
-		if (unpaidSideEffectService != null) {
-			try {
-				unpaidSideEffectService.applyForLeftover(refreshCommittedOrder(order));
-			} catch (RuntimeException e) {
-				if (leftoverError == null) {
-					leftoverError = e;
-				} else {
-					leftoverError.addSuppressed(e);
-				}
-			}
-		}
-		try {
-			NormalOrders committed = refreshCommittedOrder(order);
-			if (shouldRestoreAndMarkCancelResources(committed)
-					&& shouldRestoreEmployeePurchaseNonStock(
-							loadItems(committed.getCompanyId(), committed.getOrderId(), 0L, false))) {
-				runEmployeeRestoreAfterCommit(committed, leftoverError == null);
-			}
-		} catch (RuntimeException e) {
-			if (leftoverError == null) {
-				throw e;
-			}
-			leftoverError.addSuppressed(e);
-		}
-		if (leftoverError != null) {
-			throw leftoverError;
+			runEmployeeRestoreAfterCommit(releaseOrder);
 		}
 	}
 
@@ -299,9 +158,6 @@ public class OrderCancelResourceReleaseService {
 			}
 		}
 		if (pendingTotal <= 0) {
-			if (hasCanceledQty(items)) {
-				retryReleaseFromCancelQty(companyId, orderId);
-			}
 			return false;
 		}
 		Map<Long, Integer> claimedByItemId = new LinkedHashMap<>();
@@ -343,45 +199,30 @@ public class OrderCancelResourceReleaseService {
 		}
 		NormalOrders releaseOrder = order;
 		boolean releaseAssetsForCall = releaseAssetsNow;
-		boolean released =
-				runReleaseInsideCancelTransaction(
-						() ->
-								releaseLines(
-										releaseOrder, items, claimedByItemId, releaseAssetsForCall, true),
-						false);
+		runReleaseInsideCancelTransaction(
+				() -> releaseLines(releaseOrder, items, claimedByItemId, releaseAssetsForCall));
 		NormalOrders committed = refreshCommittedOrder(releaseOrder);
 		if (shouldRestoreAndMarkCancelResources(committed) || shouldRestoreAndMarkCancelResources(releaseOrder)) {
 			List<NormalOrdersItems> committedItems =
 					loadItems(committed.getCompanyId(), committed.getOrderId(), 0L, false);
 			if (shouldRestoreEmployeePurchaseNonStock(committedItems)) {
-				runEmployeeRestoreAfterCommit(committed, released);
+				runEmployeeRestoreAfterCommit(committed);
 			}
 		}
 		return true;
 	}
 
-	private boolean runReleaseInsideCancelTransaction(Runnable action, boolean rethrow) {
+	private void runReleaseInsideCancelTransaction(Runnable action) {
 		try {
-			if (releaseNestedTx != null
-					&& TransactionSynchronizationManager.isActualTransactionActive()) {
-				releaseNestedTx.executeWithoutResult(status -> action.run());
-			} else {
-				action.run();
-			}
-			return true;
+			action.run();
 		} catch (RuntimeException e) {
 			orderStockResourcePort.discardUncommittedReleaseCache();
-			log.error(
-					"[cancelResourceRelease] release failed, cancel kept, leftover will retry",
-					e);
-			if (rethrow) {
-				throw e;
-			}
-			return false;
+			log.error("[cancelResourceRelease] release failed, cancel rolled back", e);
+			throw e;
 		}
 	}
 
-	private void runEmployeeRestoreAfterCommit(NormalOrders order, boolean releaseSucceeded) {
+	private void runEmployeeRestoreAfterCommit(NormalOrders order) {
 		Runnable action = () -> restoreEmployeePurchaseNonStock(order);
 		if (TransactionSynchronizationManager.isSynchronizationActive()
 				&& TransactionSynchronizationManager.isActualTransactionActive()) {
@@ -394,7 +235,7 @@ public class OrderCancelResourceReleaseService {
 								action.run();
 							} catch (RuntimeException e) {
 								log.error(
-										"[cancelResourceRelease] employee restore failed after cancel commit, leftover will retry",
+										"[cancelResourceRelease] employee restore failed after cancel commit",
 										e);
 							} finally {
 								if (bound) {
@@ -440,8 +281,15 @@ public class OrderCancelResourceReleaseService {
 			return false;
 		}
 		String status = safe(order.getOrderStatus());
-		return "CANCEL".equalsIgnoreCase(status)
-				|| OrderCancelLeftoverRetry.isPartialCancelLeftoverStatus(status);
+		return "CANCEL".equalsIgnoreCase(status) || isPartialCancelStatus(status);
+	}
+
+	static boolean isPartialCancelStatus(String orderStatus) {
+		String status = safe(orderStatus);
+		return "PAYED".equalsIgnoreCase(status)
+				|| "WAIT_BUYER_CONFIRM".equalsIgnoreCase(status)
+				|| "DONE".equalsIgnoreCase(status)
+				|| "WAIT_GROUPS_SUCCESS".equalsIgnoreCase(status);
 	}
 
 	private void restoreEmployeePurchaseNonStock(NormalOrders order) {
@@ -472,12 +320,11 @@ public class OrderCancelResourceReleaseService {
 			NormalOrders order,
 			List<NormalOrdersItems> items,
 			Map<Long, Integer> qtyByItemId,
-			boolean releaseAssets,
-			boolean retryOnFailure) {
+			boolean releaseAssets) {
 		long companyId = order.getCompanyId();
 		long orderId = order.getOrderId();
 		long userId = order.getUserId() == null ? 0L : order.getUserId();
-		boolean alreadyConfirmed = leftoverRetry.assetsAlreadyConfirmed(order);
+		boolean alreadyConfirmed = assetsAlreadyConfirmedForRelease(order);
 		boolean skipPointRelease = shouldSkipPointReleaseForPresaleRefund(order);
 		int point = pointOf(order);
 		List<OrderPromotions> promotions = orderPromotionsMapper.selectList(
@@ -500,201 +347,42 @@ public class OrderCancelResourceReleaseService {
 								shareStore,
 								item -> qtyByItemId.getOrDefault(item.getId(), 0)),
 						items);
-		List<OrderResourceLine> stockLines = OrderCancelLeftoverRetry.stockLinesOf(lines);
+		List<OrderResourceLine> stockLines = OrderResourceLineFactory.stockLinesOf(lines);
 		ReleaseProgress progress = new ReleaseProgress();
-		try {
-			doRelease(
-					companyId,
-					userId,
-					orderId,
-					point,
-					alreadyConfirmed,
-					stockLines,
-					lines,
-					releaseAssets,
-					skipPointRelease,
-					progress);
-		} catch (RuntimeException first) {
-			if (!retryOnFailure) {
-				throw first;
-			}
-			log.warn(
-					"[cancelResourceRelease] release failed, retry remaining resources companyId={} orderId={}",
-					companyId,
-					orderId,
-					first);
-			try {
-				doRelease(
-						companyId,
-						userId,
-						orderId,
-						point,
-						alreadyConfirmed,
-						stockLines,
-						lines,
-						releaseAssets,
-						skipPointRelease,
-						progress);
-			} catch (RuntimeException retry) {
-				log.error(
-						"[cancelResourceRelease] retry release failed, cancel kept companyId={} orderId={}",
-						companyId,
-						orderId,
-						retry);
-				throw retry;
-			}
-		}
+		doRelease(
+				companyId,
+				userId,
+				orderId,
+				point,
+				alreadyConfirmed,
+				stockLines,
+				lines,
+				releaseAssets,
+				skipPointRelease,
+				progress);
 	}
 
-	private void releaseLeftoverLines(
-			NormalOrders order, List<NormalOrdersItems> items, Map<Long, Integer> qtyByItemId) {
-		releaseLeftoverLines(order, items, qtyByItemId, true);
-	}
-
-	private void releaseLeftoverStock(
-			NormalOrders order, List<NormalOrdersItems> items, Map<Long, Integer> qtyByItemId) {
-		long companyId = order.getCompanyId();
-		long orderId = order.getOrderId();
-		List<OrderPromotions> promotions = orderPromotionsMapper.selectList(
-				new LambdaQueryWrapper<OrderPromotions>().eq(OrderPromotions::getMoid, orderId));
-		boolean shareStore = "employee_purchase".equalsIgnoreCase(safe(order.getOrderClass()))
-				&& employeePurchaseOrderCancelRestorePort != null
-				&& employeePurchaseOrderCancelRestorePort.isShareStore(companyId, orderId);
-		List<NormalOrdersItems> scoped = new ArrayList<>();
-		for (NormalOrdersItems item : items) {
-			if (item.getId() != null && qtyByItemId.containsKey(item.getId())) {
-				scoped.add(item);
-			}
+	private boolean assetsAlreadyConfirmedForRelease(NormalOrders order) {
+		if (assetsAlreadyConfirmed(order)) {
+			return true;
 		}
-		List<OrderResourceLine> lines =
-				orderResourceLineFactory.fromPersistedOrder(
-						order,
-						scoped,
-						promotions == null ? List.of() : promotions,
-						shareStore,
-						item -> qtyByItemId.getOrDefault(item.getId(), 0),
-						false,
-						true);
-		List<OrderResourceLine> originalStockLines = OrderCancelLeftoverRetry.stockLinesOf(lines);
-		List<OrderResourceLine> stockLines =
-				leftoverRetry.leftoverStockLines(companyId, orderId, originalStockLines);
-		if (stockLines.isEmpty() && !releaseCacheBehind(companyId, originalStockLines)) {
-			return;
-		}
-		try {
-			if (!stockLines.isEmpty()) {
-				orderStockResourcePort.releaseStock(companyId, orderId, stockLines);
-				leftoverRetry.consumeLeftoverStock(companyId, stockLines);
-			}
-			orderStockResourcePort.syncReleaseCacheIfBehind(companyId, originalStockLines);
-		} catch (RuntimeException e) {
-			log.error(
-					"[cancelResourceRelease] leftover stock retry failed, cancel kept companyId={} orderId={}",
-					companyId,
-					orderId,
-					e);
-			throw e;
-		}
-	}
-
-	private boolean releaseCacheBehind(long companyId, List<OrderResourceLine> stockLines) {
-		if (stockLines == null || stockLines.isEmpty()) {
+		if (order == null || order.getCompanyId() == null || order.getOrderId() == null) {
 			return false;
 		}
-		for (OrderResourceLine line : stockLines) {
-			if (orderStockResourcePort.hasUnreleasedReleaseCache(companyId, line)) {
-				return true;
-			}
+		if (!confirmsAssetsAtCreate(order)) {
+			return false;
 		}
-		return false;
-	}
-
-	private void releaseLeftoverLines(
-			NormalOrders order,
-			List<NormalOrdersItems> items,
-			Map<Long, Integer> qtyByItemId,
-			boolean releaseAssets) {
 		long companyId = order.getCompanyId();
 		long orderId = order.getOrderId();
 		long userId = order.getUserId() == null ? 0L : order.getUserId();
-		boolean alreadyConfirmed = leftoverRetry.assetsAlreadyConfirmed(order);
-		boolean skipPointRelease = shouldSkipPointReleaseForPresaleRefund(order);
 		int point = pointOf(order);
-		List<OrderPromotions> promotions = orderPromotionsMapper.selectList(
-				new LambdaQueryWrapper<OrderPromotions>().eq(OrderPromotions::getMoid, orderId));
-		boolean shareStore = "employee_purchase".equalsIgnoreCase(safe(order.getOrderClass()))
-				&& employeePurchaseOrderCancelRestorePort != null
-				&& employeePurchaseOrderCancelRestorePort.isShareStore(companyId, orderId);
-		List<NormalOrdersItems> scoped = new ArrayList<>();
-		for (NormalOrdersItems item : items) {
-			if (item.getId() != null && qtyByItemId.containsKey(item.getId())) {
-				scoped.add(item);
-			}
+		if (orderCouponResourcePort.hasUnconfirmedCoupon(companyId, userId, orderId)) {
+			return false;
 		}
-		List<OrderResourceLine> lines =
-				withCumulativeSeckillQuota(
-						orderResourceLineFactory.fromPersistedOrder(
-								order,
-								scoped,
-								promotions == null ? List.of() : promotions,
-								shareStore,
-								item -> qtyByItemId.getOrDefault(item.getId(), 0),
-								false,
-								true),
-						items);
-		List<OrderResourceLine> originalStockLines = OrderCancelLeftoverRetry.stockLinesOf(lines);
-		List<OrderResourceLine> stockLines =
-				leftoverRetry.leftoverStockLines(companyId, orderId, originalStockLines);
-		boolean stockLeft = !stockLines.isEmpty();
-		boolean cacheLeft = releaseCacheBehind(companyId, originalStockLines);
-		boolean couponLeft =
-				releaseAssets
-						&& orderCouponResourcePort.hasUnreleasedCoupon(
-								companyId, userId, orderId, alreadyConfirmed);
-		int explainedFrozen = alreadyConfirmed ? 0 : leftoverRetry.explainedFrozenByOtherOpenOrders(order);
-		boolean pointLeft =
-				releaseAssets
-						&& !skipPointRelease
-						&& point > 0
-						&& orderPointResourcePort.hasUnreleasedPoint(
-								companyId, userId, orderId, point, alreadyConfirmed, explainedFrozen);
-		List<OrderResourceLine> quotaLines = leftoverRetry.leftoverQuotaLines(companyId, orderId, lines, items);
-		boolean quotaLeft = !quotaLines.isEmpty();
-		if (!stockLeft && !cacheLeft && !couponLeft && !pointLeft && !quotaLeft) {
-			return;
+		if (point > 0 && orderPointResourcePort.hasUnconfirmedPoint(companyId, userId, orderId, point)) {
+			return false;
 		}
-		try {
-			if (stockLeft) {
-				orderStockResourcePort.releaseStock(companyId, orderId, stockLines);
-				leftoverRetry.consumeLeftoverStock(companyId, stockLines);
-			}
-			if (cacheLeft || stockLeft) {
-				orderStockResourcePort.syncReleaseCacheIfBehind(companyId, originalStockLines);
-			}
-			if (couponLeft) {
-				orderCouponResourcePort.releaseCoupon(companyId, userId, orderId, alreadyConfirmed);
-			}
-			if (pointLeft) {
-				orderPointResourcePort.releasePoint(companyId, userId, orderId, point, alreadyConfirmed);
-				if (!alreadyConfirmed) {
-					leftoverRetry.consumeUnpaidPoint(order, point);
-				}
-			}
-			if (quotaLeft) {
-				orderQuotaResourcePort.releaseQuota(companyId, userId, orderId, quotaLines);
-			}
-		} catch (RuntimeException e) {
-			log.error(
-					"[cancelResourceRelease] leftover retry failed, cancel kept companyId={} orderId={}",
-					companyId,
-					orderId,
-					e);
-			throw e;
-		}
-	}
-
-	private boolean isUnapprovedPartialCancel(NormalOrders order) {
-		return leftoverRetry.isUnapprovedPartialCancel(order);
+		return !orderQuotaResourcePort.hasUnconfirmedQuota(companyId, orderId);
 	}
 
 	static boolean shouldReleaseWholeOrderAssets(List<NormalOrdersItems> items) {
@@ -723,18 +411,6 @@ public class OrderCancelResourceReleaseService {
 		}
 		for (NormalOrdersItems item : items) {
 			if (remainingFreezeQty(item) > 0) {
-				return true;
-			}
-		}
-		return false;
-	}
-
-	private static boolean hasCanceledQty(List<NormalOrdersItems> items) {
-		if (items == null) {
-			return false;
-		}
-		for (NormalOrdersItems item : items) {
-			if (nz(item.getCancelItemNum()) > 0) {
 				return true;
 			}
 		}
@@ -930,84 +606,6 @@ public class OrderCancelResourceReleaseService {
 			return order.getPoint();
 		}
 		return order.getPointUse() == null ? 0 : Math.max(0, order.getPointUse());
-	}
-
-	/** CANCEL leftover 分页重试。调用方保留 orderClass / payType 过滤。 */
-	public void retryCanceledLeftoverReleases(LambdaQueryWrapper<NormalOrders> countQuery) {
-		if (countQuery == null) {
-			return;
-		}
-		long totalCount = normalOrdersMapper.selectCount(countQuery);
-		if (totalCount <= 0L) {
-			return;
-		}
-		int totalPage = (int) Math.ceil((double) totalCount / 20.0d);
-		for (int i = 1; i <= totalPage; i++) {
-			int offset = (i - 1) * 20;
-			LambdaQueryWrapper<NormalOrders> pageQuery =
-					countQuery.clone().orderByAsc(NormalOrders::getOrderId).last("LIMIT " + offset + "," + 20);
-			List<NormalOrders> result = normalOrdersMapper.selectList(pageQuery);
-			if (result == null || result.isEmpty()) {
-				continue;
-			}
-			for (NormalOrders order : result) {
-				try {
-					retryReleaseFromCancelQty(order);
-				} catch (RuntimeException e) {
-					log.warn(
-							"[cancelResourceRelease] leftover retry failed, cancel kept, orderId={}",
-							order == null ? null : order.getOrderId(),
-							e);
-				}
-			}
-		}
-	}
-
-	public static LambdaQueryWrapper<NormalOrders> canceledLeftoverRetryQuery() {
-		return new LambdaQueryWrapper<NormalOrders>()
-				.eq(NormalOrders::getOrderStatus, "CANCEL")
-				.and(
-						w ->
-								w.apply(
-												"EXISTS (SELECT 1 FROM orders_normal_orders_items i"
-														+ " WHERE i.order_id = orders_normal_orders.order_id"
-														+ " AND i.company_id = orders_normal_orders.company_id"
-														+ " AND IFNULL(i.num,0) - IFNULL(i.delivery_item_num,0)"
-														+ " - IFNULL(i.cancel_item_num,0) > 0)")
-										.or()
-										.apply(
-												"EXISTS (SELECT 1 FROM orders_normal_orders_items i"
-														+ " WHERE i.order_id = orders_normal_orders.order_id"
-														+ " AND i.company_id = orders_normal_orders.company_id"
-														+ " AND IFNULL(i.cancel_item_num,0) > 0)"));
-	}
-
-	/** 部分取消失败后，PAYED 且已写入取消数量的订单继续 leftover 释放。 */
-	public void retryPayedPartialCancelLeftovers() {
-		Map<Long, List<NormalOrders>> byCompany = new LinkedHashMap<>();
-		for (NormalOrders order : leftoverRetry.payedPartialCancelLeftoverOrders()) {
-			if (order == null || order.getCompanyId() == null || order.getCompanyId() <= 0L) {
-				continue;
-			}
-			byCompany.computeIfAbsent(order.getCompanyId(), key -> new ArrayList<>()).add(order);
-		}
-		for (Long companyId : byCompany.keySet()) {
-			retryPayedPartialCancelLeftovers(companyId);
-		}
-	}
-
-	public void retryPayedPartialCancelLeftovers(long companyId) {
-		for (NormalOrders order : leftoverRetry.payedPartialCancelLeftoverOrders(companyId)) {
-			try {
-				retryReleaseFromCancelQty(order);
-			} catch (RuntimeException e) {
-				log.warn(
-						"[cancelResourceRelease] partial leftover retry failed, companyId={} orderId={}",
-						companyId,
-						order.getOrderId(),
-						e);
-			}
-		}
 	}
 
 	private NormalOrders loadOrder(long companyId, long orderId) {

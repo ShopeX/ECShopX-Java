@@ -275,12 +275,11 @@ class OrderCancelUnpaidRedisSideEffectTest {
 	}
 
 	@Test
-	void afterCommitJoinCountFailureKeepsPendingAndLeftoverRetriesOnce() {
+	void afterCommitJoinCountFailureKeepsCancelAndDoesNotRetryLeftover() {
 		NormalOrderCronService cron = cronService();
 		NormalOrders order = unpaidOrder(100L, 50);
 		stubCronUnpaid(order, marketingPromo(100L, 10L, 999L));
 		doThrow(new RuntimeException("join count failed"))
-				.doNothing()
 				.when(joinCountPort)
 				.lessJoinCount(anyLong(), anyLong(), anyLong());
 
@@ -288,14 +287,6 @@ class OrderCancelUnpaidRedisSideEffectTest {
 
 		verify(joinCountPort, times(1)).lessJoinCount(1L, 10L, 999L);
 		verify(ordersMapper, org.mockito.Mockito.atLeastOnce()).update(any(), any());
-		assertEquals(true, sideEffectService.hasUnfinished(order));
-
-		sideEffectService.applyForLeftover(order);
-		sideEffectService.applyForLeftover(order);
-
-		verify(joinCountPort, times(2)).lessJoinCount(1L, 10L, 999L);
-		verify(uppointsService, times(1)).minusOrderUppoints(any());
-		assertEquals(false, sideEffectService.hasUnfinished(order));
 	}
 
 	@Test

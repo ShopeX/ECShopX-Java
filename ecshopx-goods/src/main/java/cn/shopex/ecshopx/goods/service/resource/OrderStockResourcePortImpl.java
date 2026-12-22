@@ -179,85 +179,6 @@ public class OrderStockResourcePortImpl implements OrderStockResourcePort {
 		}
 	}
 
-	@Override
-	public int leftoverReleaseQty(long companyId, OrderResourceLine line, int explainedOpenFreeze) {
-		if (line == null || line.getQty() <= 0 || line.getItemId() <= 0L) {
-			return 0;
-		}
-		String poolSkip = line.getPoolType() == null ? "" : line.getPoolType().trim().toUpperCase(Locale.ROOT);
-		if ("LIMIT".equals(poolSkip) || "SECKILL_QUOTA".equals(poolSkip)) {
-			return 0;
-		}
-		String pool = poolSkip;
-		if ("DUAL".equals(pool) || "MERGED".equals(pool)) {
-			OrderResourceLine dual =
-					leftoverDualReleaseLine(companyId, line, explainedOpenFreeze, explainedOpenFreeze);
-			return dual == null ? 0 : Math.max(0, dual.getQty());
-		}
-		int surplus = Math.max(0, frozenOf(companyId, line) - Math.max(0, explainedOpenFreeze));
-		return Math.min(line.getQty(), surplus);
-	}
-
-	@Override
-	public OrderResourceLine leftoverDualReleaseLine(
-			long companyId, OrderResourceLine line, int explainedStoreFreeze, int explainedWarehouseFreeze) {
-		if (line == null || line.getQty() <= 0 || line.getItemId() <= 0L) {
-			return null;
-		}
-		String pool = line.getPoolType() == null ? "" : line.getPoolType().trim().toUpperCase(Locale.ROOT);
-		if (!"DUAL".equals(pool) && !"MERGED".equals(pool)) {
-			return null;
-		}
-		int storeNeed = Math.min(line.getQty(), Math.max(0, line.getStorePoolNum()));
-		int warehouseNeed = Math.max(0, line.getQty() - storeNeed);
-		int storeFrozen = 0;
-		if (line.getDistributorId() > 0L) {
-			storeFrozen =
-					intVal(loadDistributorItems(companyId, line.getDistributorId(), line.getItemId()).getStoreFrozen());
-		}
-		long supplierItemId = supplierItemIdOfPlatform(companyId, line.getItemId());
-		int warehouseFrozen =
-				supplierItemId > 0L
-						? intVal(loadSupplierItems(companyId, supplierItemId).getStoreFrozen())
-						: intVal(loadItems(companyId, line.getItemId()).getStoreFrozen());
-		int storeSurplus = Math.max(0, storeFrozen - Math.max(0, explainedStoreFreeze));
-		int warehouseSurplus = Math.max(0, warehouseFrozen - Math.max(0, explainedWarehouseFreeze));
-		int storeQty = Math.min(storeNeed, storeSurplus);
-		int warehouseQty = Math.min(warehouseNeed, warehouseSurplus);
-		int qty = storeQty + warehouseQty;
-		if (qty <= 0) {
-			return null;
-		}
-		OrderResourceLine copy =
-				new OrderResourceLine(
-						line.getOrderItemId(),
-						line.getItemId(),
-						qty,
-						line.getPoolType(),
-						line.getDistributorId(),
-						line.getSupplierId(),
-						storeQty,
-						line.getReceiptType(),
-						line.getOrderClass(),
-						line.isPresale(),
-						line.isGift(),
-						line.getOrderItemType());
-		copy.setStorePoolSplitPersisted(line.isStorePoolSplitPersisted());
-		return copy;
-	}
-
-	@Override
-	public boolean sharesFrozenPool(long companyId, OrderResourceLine leftover, OrderResourceLine open) {
-		if (leftover == null || open == null || leftover.getItemId() <= 0L || open.getItemId() <= 0L) {
-			return false;
-		}
-		if (leftover.getItemId() != open.getItemId()) {
-			return false;
-		}
-		return frozenPoolKey(companyId, leftover).equals(frozenPoolKey(companyId, open))
-				|| dualTouches(leftover, open);
-	}
-
 	private String frozenPoolKey(long companyId, OrderResourceLine line) {
 		if (line.isPresale()) {
 			long supplierItemId = 0L;
@@ -301,39 +222,6 @@ public class OrderStockResourcePortImpl implements OrderStockResourcePort {
 			return "SUPPLIER:" + supplierItemId;
 		}
 		return "PLATFORM:" + line.getItemId();
-	}
-
-	private static boolean dualTouches(OrderResourceLine leftover, OrderResourceLine open) {
-		String left = leftover.getPoolType() == null ? "" : leftover.getPoolType().toUpperCase(Locale.ROOT);
-		String right = open.getPoolType() == null ? "" : open.getPoolType().toUpperCase(Locale.ROOT);
-		boolean leftDual = "DUAL".equals(left) || "MERGED".equals(left);
-		boolean rightDual = "DUAL".equals(right) || "MERGED".equals(right);
-		if (!leftDual && !rightDual) {
-			return false;
-		}
-		if (leftover.isPresale() || open.isPresale()) {
-			return false;
-		}
-		String leftClass = leftover.getOrderClass() == null ? "" : leftover.getOrderClass().toLowerCase(Locale.ROOT);
-		String rightClass = open.getOrderClass() == null ? "" : open.getOrderClass().toLowerCase(Locale.ROOT);
-		if ("seckill".equals(leftClass)
-				|| "seckill".equals(rightClass)
-				|| "groups".equals(leftClass)
-				|| "groups".equals(rightClass)
-				|| "pointsmall".equals(leftClass)
-				|| "pointsmall".equals(rightClass)) {
-			return false;
-		}
-		boolean leftStore = leftDual || "DISTRIBUTOR".equals(left) || "SHOP".equals(left);
-		boolean rightStore = rightDual || "DISTRIBUTOR".equals(right) || "SHOP".equals(right);
-		boolean leftWarehouse =
-				leftDual || "PLATFORM".equals(left) || "SUPPLIER".equals(left) || left.isEmpty();
-		boolean rightWarehouse =
-				rightDual || "PLATFORM".equals(right) || "SUPPLIER".equals(right) || right.isEmpty();
-		if (leftStore && rightStore && leftover.getDistributorId() == open.getDistributorId()) {
-			return true;
-		}
-		return leftWarehouse && rightWarehouse;
 	}
 
 	@Override
@@ -1415,7 +1303,7 @@ public class OrderStockResourcePortImpl implements OrderStockResourcePort {
 								action.run();
 							} catch (RuntimeException e) {
 								log.error(
-										"[stockRelease] Redis available cache update failed after cancel commit, leftover will retry companyId={} orderId={}",
+										"[stockRelease] Redis available cache update failed after cancel commit companyId={} orderId={}",
 										created.companyId,
 										created.orderId,
 										e);

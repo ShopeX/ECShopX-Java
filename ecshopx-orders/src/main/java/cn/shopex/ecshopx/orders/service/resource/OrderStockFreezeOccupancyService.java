@@ -102,7 +102,7 @@ public class OrderStockFreezeOccupancyService {
 							&& employeePurchaseOrderCancelRestorePort != null
 							&& employeePurchaseOrderCancelRestorePort.isShareStore(companyId, entry.getKey());
 			lines.addAll(
-					OrderCancelLeftoverRetry.stockLinesOf(
+					OrderResourceLineFactory.stockLinesOf(
 							orderResourceLineFactory.fromPersistedOrder(
 									order,
 									entry.getValue(),

@@ -50,7 +50,7 @@ public interface PresaleLimitReservationPort {
 
 	/**
 	 * 将占坑件数回退到剩余未取消数量。{@code remainingQty <= 0} 时整单 RELEASED。
-	 * 已达到目标件数时保持不变，便于 leftover 重试。
+	 * 已达到目标件数时保持不变。
 	 */
 	default void releaseToRemainingQty(long companyId, long orderId, int remainingQty) {
 		if (remainingQty <= 0) {

@@ -40,7 +40,7 @@ import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 /**
- * 未支付取消里不能随 DB 回滚的 Redis/积分副作用：提交后再执行，失败则由 leftover 按取消数量幂等重试。
+ * 未支付取消里不能随 DB 回滚的 Redis/积分副作用：提交后再执行。
  */
 @Service
 public class OrderCancelUnpaidSideEffectService {
@@ -82,39 +82,6 @@ public class OrderCancelUnpaidSideEffectService {
 		schedule(order, loadActivityIds(order));
 	}
 
-	public void applyForLeftover(NormalOrders order) {
-		if (order == null || companysRedisTemplate == null) {
-			return;
-		}
-		ScheduledEffects scheduled = readScheduled(order);
-		if (scheduled == null) {
-			return;
-		}
-		apply(order, scheduled.activityIds, scheduled.uppoints);
-	}
-
-	public boolean hasUnfinished(NormalOrders order) {
-		if (order == null || order.getCompanyId() == null || order.getOrderId() == null) {
-			return false;
-		}
-		if (companysRedisTemplate == null) {
-			return false;
-		}
-		ScheduledEffects scheduled = readScheduled(order);
-		if (scheduled == null) {
-			return false;
-		}
-		if (scheduled.uppoints && needsUppoints(order) && !claimed(uppointsKey(order))) {
-			return true;
-		}
-		for (Long activityId : scheduled.activityIds) {
-			if (activityId != null && activityId > 0L && !claimed(joinCountKey(order, activityId))) {
-				return true;
-			}
-		}
-		return false;
-	}
-
 	private void schedule(NormalOrders order, Collection<Long> activityIds, boolean applyUppoints) {
 		if (order == null || order.getCompanyId() == null || order.getOrderId() == null) {
 			return;
@@ -124,7 +91,6 @@ public class OrderCancelUnpaidSideEffectService {
 		if (ids.isEmpty() && !uppoints) {
 			return;
 		}
-		writeScheduled(order, ids, uppoints);
 		Runnable action = () -> apply(order, ids, uppoints);
 		if (TransactionSynchronizationManager.isSynchronizationActive()
 				&& TransactionSynchronizationManager.isActualTransactionActive()) {
@@ -136,7 +102,7 @@ public class OrderCancelUnpaidSideEffectService {
 								action.run();
 							} catch (RuntimeException e) {
 								log.error(
-										"[cancelUnpaidSideEffect] afterCommit failed, leftover will retry companyId={} orderId={}",
+										"[cancelUnpaidSideEffect] afterCommit failed companyId={} orderId={}",
 										order.getCompanyId(),
 										order.getOrderId(),
 										e);
@@ -188,13 +154,6 @@ public class OrderCancelUnpaidSideEffectService {
 		}
 		Boolean claimed = companysRedisTemplate.opsForValue().setIfAbsent(key, "1");
 		return Boolean.TRUE.equals(claimed);
-	}
-
-	private boolean claimed(String key) {
-		if (companysRedisTemplate == null || key == null) {
-			return true;
-		}
-		return Boolean.TRUE.equals(companysRedisTemplate.hasKey(key));
 	}
 
 	private void releaseClaim(String key) {
@@ -255,74 +214,11 @@ public class OrderCancelUnpaidSideEffectService {
 		return data;
 	}
 
-	private void writeScheduled(NormalOrders order, List<Long> activityIds, boolean uppoints) {
-		if (companysRedisTemplate == null) {
-			return;
-		}
-		StringBuilder value = new StringBuilder();
-		if (uppoints) {
-			value.append("uppoints");
-		}
-		for (Long activityId : activityIds) {
-			if (value.length() > 0) {
-				value.append(',');
-			}
-			value.append("join:").append(activityId);
-		}
-		companysRedisTemplate.opsForValue().set(scheduledKey(order), value.toString());
-	}
-
-	private ScheduledEffects readScheduled(NormalOrders order) {
-		if (companysRedisTemplate == null) {
-			return null;
-		}
-		String raw = companysRedisTemplate.opsForValue().get(scheduledKey(order));
-		if (raw == null || raw.isBlank()) {
-			return null;
-		}
-		boolean uppoints = false;
-		List<Long> activityIds = new ArrayList<>();
-		for (String part : raw.split(",")) {
-			if (part == null || part.isBlank()) {
-				continue;
-			}
-			if ("uppoints".equals(part)) {
-				uppoints = true;
-				continue;
-			}
-			if (part.startsWith("join:")) {
-				try {
-					activityIds.add(Long.parseLong(part.substring(5)));
-				} catch (NumberFormatException ignored) {
-					// skip malformed activity id
-				}
-			}
-		}
-		if (!uppoints && activityIds.isEmpty()) {
-			return null;
-		}
-		return new ScheduledEffects(activityIds, uppoints);
-	}
-
 	private static String joinCountKey(NormalOrders order, long activityId) {
 		return "orderCancelJoinCount:" + order.getCompanyId() + ":" + order.getOrderId() + ":" + activityId;
 	}
 
 	private static String uppointsKey(NormalOrders order) {
 		return "orderCancelUppoints:" + order.getCompanyId() + ":" + order.getOrderId();
-	}
-
-	private static String scheduledKey(NormalOrders order) {
-		return "orderCancelUnpaidScheduled:" + order.getCompanyId() + ":" + order.getOrderId();
-	}
-
-	private static final class ScheduledEffects {
-		private final List<Long> activityIds;
-		private final boolean uppoints;
-
-		private ScheduledEffects(List<Long> activityIds, boolean uppoints) {
-			this.activityIds = activityIds;
-			this.uppoints = uppoints;
-		}
 	}
 }

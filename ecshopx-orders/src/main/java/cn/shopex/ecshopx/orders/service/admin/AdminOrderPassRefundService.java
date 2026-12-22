@@ -470,17 +470,8 @@ public class AdminOrderPassRefundService {
 		boolean mainUpdated =
 				normalOrderStatusUpdateService.applyStatusUpdate(
 						companyId, orderId, supplierScope, "CANCEL", "SUCCESS");
-		try {
-			normalOrderFullCancelItemStoreRestoreService.restoreOnCancelSuccess(
-					companyId, orderId, supplierScope);
-		} catch (RuntimeException e) {
-			org.slf4j.LoggerFactory.getLogger(AdminOrderPassRefundService.class)
-					.error(
-							"[adminPassRefund] release failed, cancel kept companyId={} orderId={}",
-							companyId,
-							orderId,
-							e);
-		}
+		normalOrderFullCancelItemStoreRestoreService.restoreOnCancelSuccess(
+				companyId, orderId, supplierScope);
 		if (mainUpdated) {
 			NormalOrders orderForDiscount =
 					normalOrdersMapper.selectOne(

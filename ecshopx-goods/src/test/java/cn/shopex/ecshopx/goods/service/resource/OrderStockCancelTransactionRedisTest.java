@@ -114,7 +114,7 @@ class OrderStockCancelTransactionRedisTest {
 	}
 
 	@Test
-	void leftoverAfterRolledBackNestedReleaseIncrementsRedisOnce() {
+	void rolledBackNestedReleaseThenRetryIncrementsRedisOnce() {
 		TransactionTemplate outer = new TransactionTemplate(transactionManager);
 		outer.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRED);
 		TransactionTemplate nested = new TransactionTemplate(transactionManager);
@@ -137,9 +137,9 @@ class OrderStockCancelTransactionRedisTest {
 		verify(itemStoreService, never()).adjustAvailableCache(eq(16L), anyInt(), anyLong());
 
 		frozen.set(2);
-		TransactionTemplate leftover = new TransactionTemplate(transactionManager);
-		leftover.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRED);
-		leftover.executeWithoutResult(status -> port.releaseStock(1L, 100L, List.of(platformLine())));
+		TransactionTemplate retry = new TransactionTemplate(transactionManager);
+		retry.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRED);
+		retry.executeWithoutResult(status -> port.releaseStock(1L, 100L, List.of(platformLine())));
 
 		verify(itemStoreService, times(1)).adjustAvailableCache(16L, 1, 0L);
 	}
@@ -155,23 +155,23 @@ class OrderStockCancelTransactionRedisTest {
 	}
 
 	@Test
-	void leftoverCacheSyncAfterCommittedReleaseDoesNotIncrementRedisAgain() {
+	void cacheSyncAfterCommittedReleaseDoesNotIncrementRedisAgain() {
 		TransactionTemplate tx = new TransactionTemplate(transactionManager);
 		tx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRED);
 		tx.executeWithoutResult(status -> port.releaseStock(1L, 100L, List.of(platformLine())));
 		verify(itemStoreService, times(1)).adjustAvailableCache(16L, 1, 0L);
 
 		frozen.set(1);
-		TransactionTemplate leftover = new TransactionTemplate(transactionManager);
-		leftover.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRED);
-		leftover.executeWithoutResult(
+		TransactionTemplate cacheSync = new TransactionTemplate(transactionManager);
+		cacheSync.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRED);
+		cacheSync.executeWithoutResult(
 				status -> port.syncReleaseCacheIfBehind(1L, List.of(platformLine())));
 
 		verify(itemStoreService, times(1)).adjustAvailableCache(16L, 1, 0L);
 	}
 
 	@Test
-	void leftoverReleaseAndCacheSyncInsideCancelTransactionIncrementsRedisOnce() {
+	void releaseAndCacheSyncInsideCancelTransactionIncrementsRedisOnce() {
 		TransactionTemplate tx = new TransactionTemplate(transactionManager);
 		tx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRED);
 		tx.executeWithoutResult(

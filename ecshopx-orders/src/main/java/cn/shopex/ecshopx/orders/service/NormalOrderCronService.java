@@ -124,12 +124,7 @@ public class NormalOrderCronService {
 	public int scheduleCancelOrders() {
 		log.info("[scheduleCancelOrders] 自动取消订单");
 
-		orderCancelResourceReleaseService.beginLeftoverCronRun();
-		try {
-			return scheduleCancelOrdersInRun();
-		} finally {
-			orderCancelResourceReleaseService.endLeftoverCronRun();
-		}
+		return scheduleCancelOrdersInRun();
 	}
 
 	private int scheduleCancelOrdersInRun() {
@@ -140,8 +135,6 @@ public class NormalOrderCronService {
 
 		int cancelledCount = 0;
 		if (totalCount == 0) {
-			retryCanceledLeftoverReleases(canceledNormalRetryQuery());
-			orderCancelResourceReleaseService.retryPayedPartialCancelLeftovers();
 			return 0;
 		}
 
@@ -188,8 +181,6 @@ public class NormalOrderCronService {
 			cancelledCount += result.size();
 		}
 
-		retryCanceledLeftoverReleases(canceledNormalRetryQuery());
-		orderCancelResourceReleaseService.retryPayedPartialCancelLeftovers();
 		return cancelledCount;
 	}
 
@@ -219,12 +210,7 @@ public class NormalOrderCronService {
 	public int scheduleOfflinePayCancelOrders() {
 		log.info("[scheduleOfflinePayCancelOrders] 自动取消线下支付超时未支付订单");
 
-		orderCancelResourceReleaseService.beginLeftoverCronRun();
-		try {
-			return scheduleOfflinePayCancelOrdersInRun();
-		} finally {
-			orderCancelResourceReleaseService.endLeftoverCronRun();
-		}
+		return scheduleOfflinePayCancelOrdersInRun();
 	}
 
 	private int scheduleOfflinePayCancelOrdersInRun() {
@@ -234,7 +220,6 @@ public class NormalOrderCronService {
 
 		int cancelledCount = 0;
 		if (totalCount == 0) {
-			retryCanceledLeftoverReleases(canceledOfflinePayRetryQuery());
 			return 0;
 		}
 
@@ -285,7 +270,6 @@ public class NormalOrderCronService {
 			cancelledCount += result.size();
 		}
 
-		retryCanceledLeftoverReleases(canceledOfflinePayRetryQuery());
 		return cancelledCount;
 	}
 
@@ -315,11 +299,7 @@ public class NormalOrderCronService {
 			}
 		}
 		scheduleUnpaidJoinCount(order, activityIds);
-		try {
-			orderCancelResourceReleaseService.cancelRemainingAndRelease(committedCanceledOrder(order));
-		} catch (RuntimeException e) {
-			log.warn("[presaleTimeout] release failed, cancel kept, orderId={}", orderId, e);
-		}
+		orderCancelResourceReleaseService.cancelRemainingAndRelease(committedCanceledOrder(order));
 		normalOrderCancelDiscountRestoreService.restoreOnAutoCancel(order);
 		publishNormalOrderCancelMarketingDispatch(orderId, companyId);
 	}
@@ -364,15 +344,7 @@ public class NormalOrderCronService {
 		orderProcessLogPublishPort.publish(buildScheduleCancelNormalOrderProcessLogEntities(order));
 		publishNormalOrderCancelMarketingDispatch(orderId, companyId);
 
-		try {
-			orderCancelResourceReleaseService.cancelRemainingAndRelease(committedCanceledOrder(order));
-		} catch (RuntimeException e) {
-			log.warn(
-					"[{}] release failed, cancel kept, orderId={}",
-					cancelInvoice ? "scheduleCancelOrders" : "scheduleOfflinePayCancelOrders",
-					orderId,
-					e);
-		}
+		orderCancelResourceReleaseService.cancelRemainingAndRelease(committedCanceledOrder(order));
 	}
 
 	private void scheduleUnpaidSideEffects(NormalOrders order, List<Long> activityIds) {
@@ -450,21 +422,6 @@ public class NormalOrderCronService {
 		}
 		order.setOrderStatus("CANCEL");
 		return order;
-	}
-
-	private static LambdaQueryWrapper<NormalOrders> canceledNormalRetryQuery() {
-		return OrderCancelResourceReleaseService.canceledLeftoverRetryQuery()
-				.in(NormalOrders::getOrderClass, List.of("normal", "shopguide", "employee_purchase", "shopadmin"))
-				.notIn(NormalOrders::getPayType, List.of("offline_pay"));
-	}
-
-	private static LambdaQueryWrapper<NormalOrders> canceledOfflinePayRetryQuery() {
-		return OrderCancelResourceReleaseService.canceledLeftoverRetryQuery()
-				.eq(NormalOrders::getPayType, "offline_pay");
-	}
-
-	private void retryCanceledLeftoverReleases(LambdaQueryWrapper<NormalOrders> countQuery) {
-		orderCancelResourceReleaseService.retryCanceledLeftoverReleases(countQuery);
 	}
 
 	private Map<String, Object> buildScheduleCancelNormalOrderProcessLogEntities(NormalOrders order) {

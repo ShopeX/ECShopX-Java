@@ -48,43 +48,6 @@ public interface OrderStockResourcePort {
 	}
 
 	/**
-	 * 共享池冻结中，扣除未完成订单剩余冻结后，本行可安全重试释放的数量。
-	 * {@code explainedOpenFreeze} 为未完成订单在同一库存池上的剩余冻结之和。
-	 */
-	default int leftoverReleaseQty(
-			long companyId, OrderResourceLine line, int explainedOpenFreeze) {
-		return 0;
-	}
-
-	/**
-	 * 双来源 leftover：门店池与仓库池分别计算 surplus 后合成释放行。
-	 * 默认返回 {@code null}，由调用方回退到总量 leftover。
-	 */
-	default OrderResourceLine leftoverDualReleaseLine(
-			long companyId, OrderResourceLine line, int explainedStoreFreeze, int explainedWarehouseFreeze) {
-		return null;
-	}
-
-	default int leftoverReleaseQty(
-			long companyId,
-			OrderResourceLine line,
-			int explainedStoreFreeze,
-			int explainedWarehouseFreeze) {
-		OrderResourceLine dual =
-				leftoverDualReleaseLine(companyId, line, explainedStoreFreeze, explainedWarehouseFreeze);
-		return dual == null ? 0 : Math.max(0, dual.getQty());
-	}
-
-	/** 两行是否路由到同一冻结库存池。 */
-	default boolean sharesFrozenPool(
-			long companyId, OrderResourceLine leftover, OrderResourceLine open) {
-		return leftover != null
-				&& open != null
-				&& leftover.getItemId() > 0L
-				&& leftover.getItemId() == open.getItemId();
-	}
-
-	/**
 	 * 平台 SKU 关联的供应商货品 ID；无则 0。与 DUAL 仓段及 SUPPLIER 冻结路由一致。
 	 */
 	default long supplierItemIdOfPlatformItem(long companyId, long itemId) {

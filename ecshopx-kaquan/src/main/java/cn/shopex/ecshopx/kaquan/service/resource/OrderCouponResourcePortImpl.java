@@ -22,6 +22,7 @@ import cn.shopex.ecshopx.common.resource.OrderCouponResourcePort;
 import cn.shopex.ecshopx.kaquan.domain.UserDiscount;
 import cn.shopex.ecshopx.kaquan.mapper.UserDiscountMapper;
 import cn.shopex.ecshopx.kaquan.service.discount.UserDiscountConsumCardService;
+import cn.shopex.ecshopx.thirdparty.service.dmcrm.DmCrmSettingReadPort;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import java.util.ArrayList;
@@ -40,6 +41,7 @@ public class OrderCouponResourcePortImpl implements OrderCouponResourcePort {
 	private final UserDiscountMapper userDiscountMapper;
 	private final UserDiscountConsumCardService userDiscountConsumCardService;
 	private final OrderCancelUserDiscountRestorePort orderCancelUserDiscountRestorePort;
+	private final DmCrmSettingReadPort dmCrmSettingReadPort;
 
 	private long lastLockOrderId;
 	private int lastStatus;
@@ -47,10 +49,12 @@ public class OrderCouponResourcePortImpl implements OrderCouponResourcePort {
 	public OrderCouponResourcePortImpl(
 			UserDiscountMapper userDiscountMapper,
 			UserDiscountConsumCardService userDiscountConsumCardService,
-			OrderCancelUserDiscountRestorePort orderCancelUserDiscountRestorePort) {
+			OrderCancelUserDiscountRestorePort orderCancelUserDiscountRestorePort,
+			DmCrmSettingReadPort dmCrmSettingReadPort) {
 		this.userDiscountMapper = userDiscountMapper;
 		this.userDiscountConsumCardService = userDiscountConsumCardService;
 		this.orderCancelUserDiscountRestorePort = orderCancelUserDiscountRestorePort;
+		this.dmCrmSettingReadPort = dmCrmSettingReadPort;
 	}
 
 	long lastLockOrderId() {
@@ -160,6 +164,9 @@ public class OrderCouponResourcePortImpl implements OrderCouponResourcePort {
 			return;
 		}
 		if (alreadyConfirmed) {
+			if (skipConfirmedCouponReturn(companyId)) {
+				return;
+			}
 			for (UserDiscount row : consumedCouponsForOrder(companyId, userId, orderId)) {
 				if (row == null || !StringUtils.hasText(row.getCode()) || !wanted.contains(row.getCode().trim())) {
 					continue;
@@ -196,6 +203,9 @@ public class OrderCouponResourcePortImpl implements OrderCouponResourcePort {
 	@Transactional(rollbackFor = Exception.class)
 	public void releaseCoupon(long companyId, long userId, long orderId, boolean alreadyConfirmed) {
 		if (alreadyConfirmed) {
+			if (skipConfirmedCouponReturn(companyId)) {
+				return;
+			}
 			for (UserDiscount row : consumedCouponsForOrder(companyId, userId, orderId)) {
 				if (row.getStatus() != null && row.getStatus() == 1) {
 					continue;
@@ -298,5 +308,12 @@ public class OrderCouponResourcePortImpl implements OrderCouponResourcePort {
 		if (rows < 1) {
 			throw new ResourceException("优惠券不可用");
 		}
+	}
+
+	/** 达摩积分对接打开时，已核销券由 CRM 侧处理，本系统取消不退回。 */
+	private boolean skipConfirmedCouponReturn(long companyId) {
+		return dmCrmSettingReadPort != null
+				&& companyId > 0L
+				&& dmCrmSettingReadPort.isPointIntegrationOpen(companyId);
 	}
 }

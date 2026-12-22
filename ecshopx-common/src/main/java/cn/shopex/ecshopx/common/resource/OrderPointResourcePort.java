@@ -37,8 +37,8 @@ public interface OrderPointResourcePort {
 	}
 
 	/**
-	 * 未支付 leftover：会员冻结积分扣除其他未完成未支付订单占用后，是否仍覆盖本单积分。
-	 * 已支付 leftover 仍按本单扣减/返还流水判断。
+	 * 未支付：会员冻结积分扣除其他未完成未支付订单占用后，是否仍覆盖本单积分。
+	 * 已支付仍按本单扣减/返还流水判断。
 	 */
 	default boolean hasUnreleasedPoint(
 			long companyId,

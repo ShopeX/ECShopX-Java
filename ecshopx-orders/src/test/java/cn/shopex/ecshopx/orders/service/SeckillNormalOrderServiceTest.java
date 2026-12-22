@@ -98,22 +98,6 @@ class SeckillNormalOrderServiceTest {
 		verify(normalOrdersMapper, never()).update(any(), any());
 	}
 
-	@Test
-	@SuppressWarnings("unchecked")
-	void leftoverRetryQueryIsBoundedWithoutAgingOut() {
-		when(normalOrdersMapper.selectCount(any())).thenReturn(0L);
-		service.scheduleCancelOrders();
-		ArgumentCaptor<LambdaQueryWrapper<NormalOrders>> cap = ArgumentCaptor.forClass(LambdaQueryWrapper.class);
-		verify(orderCancelResourceReleaseService).retryCanceledLeftoverReleases(cap.capture());
-		String leftoverSql =
-				String.valueOf(cap.getValue().getSqlSegment())
-						+ String.valueOf(cap.getValue().getParamNameValuePairs());
-		assertThat(leftoverSql).contains("cancel_item_num");
-		assertThat(leftoverSql).doesNotContain("cancel_resource_pending");
-		assertThat(leftoverSql).contains("seckill");
-		assertThat(leftoverSql).doesNotContain("update_time");
-	}
-
 	// §3 步骤 4、4-1、4-2、5：分页 LIMIT 20
 	@Test
 	void scheduleCancelOrders_pagination_usesLimit20() {

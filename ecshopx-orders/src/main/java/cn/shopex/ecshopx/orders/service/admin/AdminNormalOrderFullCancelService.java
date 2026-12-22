@@ -613,17 +613,8 @@ public class AdminNormalOrderFullCancelService {
 		if (mainUpdated) {
 			offlinePaymentMarkCanceledOnOrderCancelService.markCanceledIfPending(companyId, orderId);
 		}
-		try {
-			normalOrderFullCancelItemStoreRestoreService.restoreOnCancelSuccess(
-					companyId, orderId, supplierScope);
-		} catch (RuntimeException e) {
-			org.slf4j.LoggerFactory.getLogger(AdminNormalOrderFullCancelService.class)
-					.error(
-							"[adminFullCancel] release failed, cancel kept companyId={} orderId={}",
-							companyId,
-							orderId,
-							e);
-		}
+		normalOrderFullCancelItemStoreRestoreService.restoreOnCancelSuccess(
+				companyId, orderId, supplierScope);
 		if (mainUpdated) {
 			NormalOrders orderForDiscount = normalOrder;
 			if (orderForDiscount == null) {

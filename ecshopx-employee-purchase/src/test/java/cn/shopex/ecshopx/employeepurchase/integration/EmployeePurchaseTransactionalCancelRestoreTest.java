@@ -365,7 +365,6 @@ class EmployeePurchaseTransactionalCancelRestoreTest {
 							quotaPort,
 							employeePort,
 							aftersalesRefundMapper);
-			service.setTransactionManager(txManager);
 			return service;
 		}
 

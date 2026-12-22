@@ -60,12 +60,7 @@ public class PointsmallNormalOrderService {
 	 * @return 本次任务累计置为取消的订单行数
 	 */
 	public int scheduleCancelOrders() {
-		orderCancelResourceReleaseService.beginLeftoverCronRun();
-		try {
-			return scheduleCancelOrdersInRun();
-		} finally {
-			orderCancelResourceReleaseService.endLeftoverCronRun();
-		}
+		return scheduleCancelOrdersInRun();
 	}
 
 	private int scheduleCancelOrdersInRun() {
@@ -75,7 +70,6 @@ public class PointsmallNormalOrderService {
 		long totalCount = normalOrdersMapper.selectCount(baseCancelQuery(autoCancelThreshold));
 		int cancelledCount = 0;
 		if (totalCount == 0) {
-			retryCanceledLeftoverReleases();
 			return 0;
 		}
 
@@ -100,7 +94,6 @@ public class PointsmallNormalOrderService {
 			cancelledCount += result.size();
 		}
 
-		retryCanceledLeftoverReleases();
 		return cancelledCount;
 	}
 
@@ -116,14 +109,7 @@ public class PointsmallNormalOrderService {
 						.eq(OrderAssociations::getOrderId, order.getOrderId())
 						.set(OrderAssociations::getOrderStatus, "CANCEL"));
 		order.setOrderStatus("CANCEL");
-		try {
-			orderCancelResourceReleaseService.cancelRemainingAndRelease(order);
-		} catch (RuntimeException e) {
-			log.warn(
-					"[scheduleCancelOrders-pointsmall] release failed, cancel kept, orderId={}",
-					order.getOrderId(),
-					e);
-		}
+		orderCancelResourceReleaseService.cancelRemainingAndRelease(order);
 		orderProcessLogPublishPort.publish(
 				PointsmallScheduleCancelOrderProcessLogEntities.buildForScheduleCancel(order));
 	}
@@ -134,12 +120,6 @@ public class PointsmallNormalOrderService {
 			return;
 		}
 		new TransactionTemplate(transactionManager).executeWithoutResult(status -> action.run());
-	}
-
-	private void retryCanceledLeftoverReleases() {
-		orderCancelResourceReleaseService.retryCanceledLeftoverReleases(
-				OrderCancelResourceReleaseService.canceledLeftoverRetryQuery()
-						.eq(NormalOrders::getOrderClass, "pointsmall"));
 	}
 
 	private LambdaQueryWrapper<NormalOrders> baseCancelQuery(long autoCancelThreshold) {

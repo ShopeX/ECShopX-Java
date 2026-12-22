@@ -74,12 +74,7 @@ public class SeckillNormalOrderService {
 	public int scheduleCancelOrders() {
 		log.info("[scheduleCancelOrders-seckill] 自动取消秒杀未支付订单");
 
-		orderCancelResourceReleaseService.beginLeftoverCronRun();
-		try {
-			return scheduleCancelOrdersInRun();
-		} finally {
-			orderCancelResourceReleaseService.endLeftoverCronRun();
-		}
+		return scheduleCancelOrdersInRun();
 	}
 
 	private int scheduleCancelOrdersInRun() {
@@ -89,7 +84,6 @@ public class SeckillNormalOrderService {
 		long totalCount = normalOrdersMapper.selectCount(baseCancelQuery(autoCancelThreshold));
 		int cancelledCount = 0;
 		if (totalCount == 0) {
-			retryCanceledLeftoverReleases();
 			return 0;
 		}
 
@@ -114,7 +108,6 @@ public class SeckillNormalOrderService {
 			cancelledCount += result.size();
 		}
 
-		retryCanceledLeftoverReleases();
 		return cancelledCount;
 	}
 
@@ -130,11 +123,7 @@ public class SeckillNormalOrderService {
 						.eq(OrderAssociations::getOrderId, orderData.getOrderId())
 						.set(OrderAssociations::getOrderStatus, "CANCEL"));
 		orderData.setOrderStatus("CANCEL");
-		try {
-			orderCancelResourceReleaseService.cancelRemainingAndRelease(orderData);
-		} catch (RuntimeException e) {
-			log.warn("[seckillScheduleCancel] release failed, cancel kept, orderId={}", orderData.getOrderId(), e);
-		}
+		orderCancelResourceReleaseService.cancelRemainingAndRelease(orderData);
 		scheduleUnpaidSideEffects(orderData);
 		orderProcessLogPublishPort.publish(
 				SeckillScheduleCancelOrderProcessLogEntities.buildForScheduleCancel(orderData));
@@ -170,13 +159,6 @@ public class SeckillNormalOrderService {
 			return;
 		}
 		new TransactionTemplate(transactionManager).executeWithoutResult(status -> action.run());
-	}
-
-	private void retryCanceledLeftoverReleases() {
-		orderCancelResourceReleaseService.retryCanceledLeftoverReleases(
-				OrderCancelResourceReleaseService.canceledLeftoverRetryQuery()
-						.eq(NormalOrders::getOrderClass, "seckill")
-						.eq(NormalOrders::getOrderType, "normal"));
 	}
 
 	private LambdaQueryWrapper<NormalOrders> baseCancelQuery(long autoCancelThreshold) {

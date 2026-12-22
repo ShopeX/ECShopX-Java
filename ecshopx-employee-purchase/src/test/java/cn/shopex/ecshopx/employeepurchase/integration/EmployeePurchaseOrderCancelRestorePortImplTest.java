@@ -170,7 +170,7 @@ class EmployeePurchaseOrderCancelRestorePortImplTest {
 		try {
 			port.restoreOnOrderCancel(100L, 1L);
 		} catch (RuntimeException ignored) {
-			// first restore failed, leftover retries from order cancel qty
+			// first restore failed, caller retries cancel restore
 		}
 		org.junit.jupiter.api.Assertions.assertFalse(restoreClaimed.get());
 		port.restoreOnOrderCancel(100L, 1L);

@@ -85,22 +85,6 @@ class PointsmallNormalOrderServiceTest {
 	}
 
 	@Test
-	@SuppressWarnings("unchecked")
-	void leftoverRetryQueryIsBoundedWithoutAgingOut() {
-		when(normalOrdersMapper.selectCount(any())).thenReturn(0L);
-		service.scheduleCancelOrders();
-		ArgumentCaptor<LambdaQueryWrapper<NormalOrders>> cap = ArgumentCaptor.forClass(LambdaQueryWrapper.class);
-		verify(orderCancelResourceReleaseService).retryCanceledLeftoverReleases(cap.capture());
-		String leftoverSql =
-				String.valueOf(cap.getValue().getSqlSegment())
-						+ String.valueOf(cap.getValue().getParamNameValuePairs());
-		assertThat(leftoverSql).contains("cancel_item_num");
-		assertThat(leftoverSql).doesNotContain("cancel_resource_pending");
-		assertThat(leftoverSql).contains("pointsmall");
-		assertThat(leftoverSql).doesNotContain("update_time");
-	}
-
-	@Test
 	@DisplayName("plan§5 §3 3 早退出")
 	void scheduleCancelOrders_totalZero_returnsZero() {
 		when(normalOrdersMapper.selectCount(any())).thenReturn(0L);

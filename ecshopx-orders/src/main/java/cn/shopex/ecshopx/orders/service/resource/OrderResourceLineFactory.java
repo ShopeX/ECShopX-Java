@@ -760,6 +760,24 @@ public class OrderResourceLineFactory {
 		}
 	}
 
+	static List<OrderResourceLine> stockLinesOf(List<OrderResourceLine> lines) {
+		List<OrderResourceLine> stock = new ArrayList<>();
+		if (lines == null) {
+			return stock;
+		}
+		for (OrderResourceLine line : lines) {
+			if (line == null) {
+				continue;
+			}
+			String pool = line.getPoolType() == null ? "" : line.getPoolType().trim();
+			if ("LIMIT".equalsIgnoreCase(pool) || "SECKILL_QUOTA".equalsIgnoreCase(pool)) {
+				continue;
+			}
+			stock.add(line);
+		}
+		return stock;
+	}
+
 	private static int intVal(Object v, int def) {
 		if (v == null) {
 			return def;

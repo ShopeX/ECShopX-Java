@@ -104,22 +104,6 @@ class GroupsOrderServiceTest {
 		verify(normalOrdersMapper, never()).update(any(), any(LambdaUpdateWrapper.class));
 	}
 
-	@Test
-	@SuppressWarnings("unchecked")
-	void leftoverRetryQueryIsBoundedWithoutAgingOut() {
-		when(normalOrdersMapper.selectCount(any(LambdaQueryWrapper.class))).thenReturn(0L);
-		service.scheduleCancelOrders();
-		ArgumentCaptor<LambdaQueryWrapper<NormalOrders>> cap = ArgumentCaptor.forClass(LambdaQueryWrapper.class);
-		verify(orderCancelResourceReleaseService).retryCanceledLeftoverReleases(cap.capture());
-		String leftoverSql =
-				String.valueOf(cap.getValue().getSqlSegment())
-						+ String.valueOf(cap.getValue().getParamNameValuePairs());
-		assertThat(leftoverSql).contains("cancel_item_num");
-		assertThat(leftoverSql).doesNotContain("cancel_resource_pending");
-		assertThat(leftoverSql).contains("groups");
-		assertThat(leftoverSql).doesNotContain("update_time");
-	}
-
 	// ---- §3 步骤 3-4-A / 3-4-B：批量取消 1 笔订单 ----
 
 	@Test

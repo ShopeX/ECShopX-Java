@@ -156,15 +156,7 @@ public class NormalOrdersCancelUploadImportRowService {
 				.set(OrderAssociations::getCancelStatus, "SUCCESS")
 				.set(OrderAssociations::getUpdateTime, now);
 		orderAssociationsMapper.update(null, au);
-		try {
-			orderCancelResourceReleaseService.cancelRemainingAndRelease(companyId, orderId);
-		} catch (RuntimeException e) {
-			log.error(
-					"[importCancel] release failed, cancel kept companyId={} orderId={}",
-					companyId,
-					orderId,
-					e);
-		}
+		orderCancelResourceReleaseService.cancelRemainingAndRelease(companyId, orderId);
 	}
 
 	private void insertCancelRecord(NormalOrders order, String cancelReason, int progress, String refundStatus) {

@@ -312,7 +312,7 @@ public class OrderQuotaResourcePortImpl implements OrderQuotaResourcePort {
 								release.run();
 							} catch (RuntimeException e) {
 								log.error(
-										"[quotaRelease] seckill Redis release failed after cancel commit, leftover will retry companyId={} orderId={}",
+										"[quotaRelease] seckill Redis release failed after cancel commit companyId={} orderId={}",
 										companyId,
 										orderId,
 										e);
