@@ -122,7 +122,7 @@ class AdminNormalOrderPartialCancelApplyCancelQtyTest {
 	}
 
 	@Test
-	void partialCancelApplyDoesNotMarkCancelResourcePending() {
+	void partialCancelApplyDoesNotWriteCancelResourcePending() {
 		long companyId = 1L;
 		long orderId = 100L;
 		long userId = 9L;
@@ -180,7 +180,7 @@ class AdminNormalOrderPartialCancelApplyCancelQtyTest {
 			String sql = String.valueOf(wrapper.getSqlSet()) + wrapper.getParamNameValuePairs();
 			org.junit.jupiter.api.Assertions.assertFalse(
 					sql.contains("cancel_resource_pending"),
-					"unapproved partial cancel apply must not set cancel_resource_pending");
+					"unapproved partial cancel apply must not write cancel_resource_pending");
 		}
 	}
 }

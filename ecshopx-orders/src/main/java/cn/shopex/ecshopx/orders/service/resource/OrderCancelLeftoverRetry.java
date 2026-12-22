@@ -420,7 +420,6 @@ final class OrderCancelLeftoverRetry {
 								"WAIT_BUYER_CONFIRM",
 								"DONE",
 								"WAIT_GROUPS_SUCCESS")
-						.eq(NormalOrders::getCancelResourcePending, 1)
 						.apply(
 								"EXISTS (SELECT 1 FROM orders_normal_orders_items i"
 										+ " WHERE i.order_id = orders_normal_orders.order_id"
@@ -531,7 +530,10 @@ final class OrderCancelLeftoverRetry {
 			}
 			byOrder.computeIfAbsent(item.getOrderId(), key -> new ArrayList<>()).add(item);
 		}
-		List<OpenStockLine> open = new ArrayList<>();
+		Map<Long, Integer> occupancyQtyByItemId = new LinkedHashMap<>();
+		Map<Long, NormalOrders> ordersById = new LinkedHashMap<>();
+		Map<Long, List<OrderPromotions>> promotionsByOrder = new LinkedHashMap<>();
+		Map<Long, Boolean> shareStoreByOrder = new LinkedHashMap<>();
 		for (Map.Entry<Long, List<NormalOrdersItems>> entry : byOrder.entrySet()) {
 			NormalOrders openOrder = loadOrder(companyId, entry.getKey());
 			if (openOrder == null) {
@@ -541,37 +543,134 @@ final class OrderCancelLeftoverRetry {
 								+ " orderId="
 								+ entry.getKey());
 			}
+			ordersById.put(entry.getKey(), openOrder);
+			List<OrderPromotions> promotions =
+					orderPromotionsMapper.selectList(
+							new LambdaQueryWrapper<OrderPromotions>().eq(OrderPromotions::getMoid, entry.getKey()));
+			promotionsByOrder.put(entry.getKey(), promotions == null ? List.of() : promotions);
+			boolean shareStore =
+					"employee_purchase".equalsIgnoreCase(safe(openOrder.getOrderClass()))
+							&& employeePurchaseOrderCancelRestorePort != null
+							&& employeePurchaseOrderCancelRestorePort.isShareStore(companyId, entry.getKey());
+			shareStoreByOrder.put(entry.getKey(), shareStore);
+			for (NormalOrdersItems item : entry.getValue()) {
+				if (item == null || item.getId() == null) {
+					continue;
+				}
+				int held = stillHeldFreezeQty(openOrder, item);
+				if (held > 0) {
+					occupancyQtyByItemId.put(item.getId(), held);
+				}
+			}
+		}
+		List<OpenStockLine> passOne = occupancyLines(companyId, byOrder, ordersById, promotionsByOrder, shareStoreByOrder, occupancyQtyByItemId);
+		for (Map.Entry<Long, List<NormalOrdersItems>> entry : byOrder.entrySet()) {
+			NormalOrders openOrder = ordersById.get(entry.getKey());
+			if (openOrder == null || cancelQtyStillHeld(openOrder)) {
+				continue;
+			}
+			boolean hasCancelQty = false;
+			for (NormalOrdersItems item : entry.getValue()) {
+				if (item != null && nz(item.getCancelItemNum()) > 0) {
+					hasCancelQty = true;
+					break;
+				}
+			}
+			if (!hasCancelQty) {
+				continue;
+			}
+			List<OrderResourceLine> cancelledLines =
+					stockLinesOf(
+							orderResourceLineFactory.fromPersistedOrder(
+									openOrder,
+									entry.getValue(),
+									promotionsByOrder.getOrDefault(entry.getKey(), List.of()),
+									Boolean.TRUE.equals(shareStoreByOrder.get(entry.getKey())),
+									item -> Math.max(0, nz(item.getCancelItemNum())),
+									false,
+									true));
+			List<OrderResourceLine> otherOccupancy = new ArrayList<>();
+			for (OpenStockLine row : passOne) {
+				if (row != null && row.line != null && row.orderId != entry.getKey()) {
+					otherOccupancy.add(row.line);
+				}
+			}
+			for (NormalOrdersItems item : entry.getValue()) {
+				if (item == null || item.getId() == null || nz(item.getCancelItemNum()) <= 0) {
+					continue;
+				}
+				int explained = 0;
+				OrderResourceLine cancelledLine = matchingLine(cancelledLines, item.getId());
+				if (cancelledLine == null) {
+					continue;
+				}
+				for (OrderResourceLine open : otherOccupancy) {
+					explained += occupancyForLeftover(companyId, cancelledLine, open);
+				}
+				int leftover =
+						Math.max(0, orderStockResourcePort.leftoverReleaseQty(companyId, cancelledLine, explained));
+				if (leftover <= 0) {
+					continue;
+				}
+				int unshipped = Math.max(0, nz(item.getNum()) - nz(item.getDeliveryItemNum()));
+				int current = occupancyQtyByItemId.getOrDefault(item.getId(), 0);
+				occupancyQtyByItemId.put(item.getId(), Math.min(unshipped, current + leftover));
+			}
+		}
+		return occupancyLines(
+				companyId, byOrder, ordersById, promotionsByOrder, shareStoreByOrder, occupancyQtyByItemId);
+	}
+
+	private List<OpenStockLine> occupancyLines(
+			long companyId,
+			Map<Long, List<NormalOrdersItems>> byOrder,
+			Map<Long, NormalOrders> ordersById,
+			Map<Long, List<OrderPromotions>> promotionsByOrder,
+			Map<Long, Boolean> shareStoreByOrder,
+			Map<Long, Integer> occupancyQtyByItemId) {
+		List<OpenStockLine> open = new ArrayList<>();
+		for (Map.Entry<Long, List<NormalOrdersItems>> entry : byOrder.entrySet()) {
+			NormalOrders occupancyOrder = ordersById.get(entry.getKey());
+			if (occupancyOrder == null) {
+				continue;
+			}
 			List<NormalOrdersItems> heldItems = new ArrayList<>();
 			for (NormalOrdersItems item : entry.getValue()) {
-				if (stillHeldFreezeQty(openOrder, item) > 0) {
+				if (item != null
+						&& item.getId() != null
+						&& occupancyQtyByItemId.getOrDefault(item.getId(), 0) > 0) {
 					heldItems.add(item);
 				}
 			}
 			if (heldItems.isEmpty()) {
 				continue;
 			}
-			List<OrderPromotions> promotions =
-					orderPromotionsMapper.selectList(
-							new LambdaQueryWrapper<OrderPromotions>().eq(OrderPromotions::getMoid, entry.getKey()));
-			boolean shareStore =
-					"employee_purchase".equalsIgnoreCase(safe(openOrder.getOrderClass()))
-							&& employeePurchaseOrderCancelRestorePort != null
-							&& employeePurchaseOrderCancelRestorePort.isShareStore(companyId, entry.getKey());
-			NormalOrders occupancyOrder = openOrder;
 			List<OrderResourceLine> lines =
 					stockLinesOf(
 							orderResourceLineFactory.fromPersistedOrder(
 									occupancyOrder,
 									heldItems,
-									promotions == null ? List.of() : promotions,
-									shareStore,
-									item -> stillHeldFreezeQty(occupancyOrder, item),
+									promotionsByOrder.getOrDefault(entry.getKey(), List.of()),
+									Boolean.TRUE.equals(shareStoreByOrder.get(entry.getKey())),
+									item -> occupancyQtyByItemId.getOrDefault(item.getId(), 0),
 									true));
 			for (OrderResourceLine line : lines) {
 				open.add(new OpenStockLine(entry.getKey(), line));
 			}
 		}
 		return open;
+	}
+
+	private static OrderResourceLine matchingLine(List<OrderResourceLine> lines, long itemId) {
+		if (lines == null) {
+			return null;
+		}
+		for (OrderResourceLine line : lines) {
+			if (line != null && line.getOrderItemId() == itemId) {
+				return line;
+			}
+		}
+		return null;
 	}
 
 	private int stillHeldFreezeQty(NormalOrders order, NormalOrdersItems item) {
@@ -592,12 +691,15 @@ final class OrderCancelLeftoverRetry {
 		return Math.max(0, unshipped - cancelled);
 	}
 
+	boolean isUnapprovedPartialCancel(NormalOrders order) {
+		if (order == null || !isPartialCancelLeftoverStatus(order.getOrderStatus())) {
+			return false;
+		}
+		return cancelQtyStillHeld(order);
+	}
+
 	private boolean cancelQtyStillHeld(NormalOrders order) {
 		if (order == null) {
-			return true;
-		}
-		Integer pending = order.getCancelResourcePending();
-		if (pending != null && pending == 1) {
 			return true;
 		}
 		if ("CANCEL".equalsIgnoreCase(safe(order.getOrderStatus()))) {

@@ -202,7 +202,6 @@ class EmployeePurchaseTransactionalCancelRestoreTest {
 		rel.setEnterpriseId(2L);
 		rel.setActivityId(3L);
 		rel.setUserId(9L);
-		rel.setCancelRestoreDone(false);
 		return rel;
 	}
 

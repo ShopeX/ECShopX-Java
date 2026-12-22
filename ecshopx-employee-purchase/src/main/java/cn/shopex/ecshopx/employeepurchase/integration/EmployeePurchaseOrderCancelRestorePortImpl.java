@@ -25,13 +25,14 @@ import cn.shopex.ecshopx.employeepurchase.service.EmployeePurchaseOrderRestoreIt
 import cn.shopex.ecshopx.employeepurchase.service.EmployeePurchasePrepaidRestoreService;
 import cn.shopex.ecshopx.employeepurchase.service.passphrase.EmployeePurchasePassphraseOrderService;
 import cn.shopex.ecshopx.employeepurchase.support.PurchaseModeSupport;
-import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
@@ -55,6 +56,7 @@ public class EmployeePurchaseOrderCancelRestorePortImpl implements EmployeePurch
 	private final EmployeePurchasePrepaidRestoreService employeePurchasePrepaidRestoreService;
 	private final EmployeePurchasePassphraseOrderService employeePurchasePassphraseOrderService;
 	private PlatformTransactionManager transactionManager;
+	private StringRedisTemplate companysRedisTemplate;
 
 	public EmployeePurchaseOrderCancelRestorePortImpl(
 			OrderNormalOrderHeaderReadPort orderNormalOrderHeaderReadPort,
@@ -74,6 +76,12 @@ public class EmployeePurchaseOrderCancelRestorePortImpl implements EmployeePurch
 	@Autowired(required = false)
 	void setTransactionManager(PlatformTransactionManager transactionManager) {
 		this.transactionManager = transactionManager;
+	}
+
+	@Autowired(required = false)
+	void setCompanysRedisTemplate(
+			@Qualifier("companysRedisTemplate") StringRedisTemplate companysRedisTemplate) {
+		this.companysRedisTemplate = companysRedisTemplate;
 	}
 
 	@Override
@@ -96,10 +104,13 @@ public class EmployeePurchaseOrderCancelRestorePortImpl implements EmployeePurch
 		if (rel == null || !companyIdMatches(rel, companyId)) {
 			return true;
 		}
-		if (!Boolean.TRUE.equals(rel.getCancelRestoreDone())) {
+		if (prepaidRemaining(rel) > 0) {
 			return false;
 		}
-		return !Boolean.TRUE.equals(rel.getParticipateQuotaOrderConsumed());
+		if (Boolean.TRUE.equals(rel.getParticipateQuotaOrderConsumed())) {
+			return false;
+		}
+		return restoreAlreadyClaimed(companyId, orderId);
 	}
 
 	@Override
@@ -159,7 +170,7 @@ public class EmployeePurchaseOrderCancelRestorePortImpl implements EmployeePurch
 		if (rel == null || !companyIdMatches(rel, companyId)) {
 			return;
 		}
-		if (Boolean.TRUE.equals(rel.getCancelRestoreDone())) {
+		if (restoreAlreadyClaimed(companyId, orderId)) {
 			employeePurchasePassphraseOrderService.releaseQuotaOnCancel(rel);
 			markRestoredInCurrentTx(orderId);
 			return;
@@ -176,36 +187,60 @@ public class EmployeePurchaseOrderCancelRestorePortImpl implements EmployeePurch
 			markRestoredInCurrentTx(orderId);
 			return;
 		}
-		rel.setCancelRestoreDone(true);
 
-		if (PurchaseModeSupport.isPrepaidPoint(rel.getPurchaseMode())) {
-			employeePurchasePrepaidRestoreService.restoreRemainingOrPartial(rel, 0);
+		try {
+			if (PurchaseModeSupport.isPrepaidPoint(rel.getPurchaseMode())) {
+				employeePurchasePrepaidRestoreService.restoreRemainingOrPartial(rel, 0);
+				employeePurchaseOrderRestoreItemStoreService.restoreItemStoreAndAggregate(
+						companyId, rel, 0, items);
+				markRestoredInCurrentTx(orderId);
+				return;
+			}
+
+			int itemFee = resolveItemFee(header, items);
 			employeePurchaseOrderRestoreItemStoreService.restoreItemStoreAndAggregate(
-					companyId, rel, 0, items);
+					companyId, rel, itemFee, items);
 			markRestoredInCurrentTx(orderId);
-			return;
+		} catch (RuntimeException e) {
+			releaseCancelRestoreClaim(companyId, orderId);
+			throw e;
 		}
-
-		int itemFee = resolveItemFee(header, items);
-		employeePurchaseOrderRestoreItemStoreService.restoreItemStoreAndAggregate(
-				companyId, rel, itemFee, items);
-		markRestoredInCurrentTx(orderId);
 	}
 
 	private boolean claimCancelRestore(long companyId, long orderId) {
-		int claimed =
-				ordersRelActivityMapper.update(
-						null,
-						new LambdaUpdateWrapper<OrdersRelActivity>()
-								.eq(OrdersRelActivity::getOrderId, orderId)
-								.eq(OrdersRelActivity::getCompanyId, companyId)
-								.and(
-										w ->
-												w.isNull(OrdersRelActivity::getCancelRestoreDone)
-														.or()
-														.eq(OrdersRelActivity::getCancelRestoreDone, false))
-								.set(OrdersRelActivity::getCancelRestoreDone, true));
-		return claimed > 0;
+		if (companysRedisTemplate == null) {
+			return true;
+		}
+		Boolean claimed =
+				companysRedisTemplate.opsForValue().setIfAbsent(restoreDoneKey(companyId, orderId), "1");
+		return Boolean.TRUE.equals(claimed);
+	}
+
+	private boolean restoreAlreadyClaimed(long companyId, long orderId) {
+		if (companysRedisTemplate == null) {
+			return false;
+		}
+		return Boolean.TRUE.equals(companysRedisTemplate.hasKey(restoreDoneKey(companyId, orderId)));
+	}
+
+	private void releaseCancelRestoreClaim(long companyId, long orderId) {
+		if (companysRedisTemplate == null) {
+			return;
+		}
+		companysRedisTemplate.delete(restoreDoneKey(companyId, orderId));
+	}
+
+	private static String restoreDoneKey(long companyId, long orderId) {
+		return "employee_purchase_cancel_restore:" + companyId + ":" + orderId;
+	}
+
+	private static int prepaidRemaining(OrdersRelActivity rel) {
+		if (rel == null || !PurchaseModeSupport.isPrepaidPoint(rel.getPurchaseMode())) {
+			return 0;
+		}
+		int payable = rel.getPrepaidPayableFee() == null ? 0 : rel.getPrepaidPayableFee();
+		int restored = rel.getRestoredPrepaidFee() == null ? 0 : rel.getRestoredPrepaidFee();
+		return Math.max(payable - restored, 0);
 	}
 
 	@SuppressWarnings("unchecked")

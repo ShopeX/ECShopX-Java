@@ -132,15 +132,13 @@ public class GroupsOrderService {
 				null,
 				new LambdaUpdateWrapper<NormalOrders>()
 						.eq(NormalOrders::getOrderId, order.getOrderId())
-						.set(NormalOrders::getOrderStatus, "CANCEL")
-						.set(NormalOrders::getCancelResourcePending, 1));
+						.set(NormalOrders::getOrderStatus, "CANCEL"));
 		orderAssociationsMapper.update(
 				null,
 				new LambdaUpdateWrapper<OrderAssociations>()
 						.eq(OrderAssociations::getOrderId, order.getOrderId())
 						.set(OrderAssociations::getOrderStatus, "CANCEL"));
 		order.setOrderStatus("CANCEL");
-		order.setCancelResourcePending(1);
 		try {
 			orderCancelResourceReleaseService.cancelRemainingAndRelease(order);
 		} catch (RuntimeException e) {

@@ -2,8 +2,8 @@ package cn.shopex.ecshopx.employeepurchase.integration;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -34,15 +34,17 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.InjectMocks;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.AbstractPlatformTransactionManager;
 import org.springframework.transaction.support.DefaultTransactionStatus;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
-import org.mockito.InjectMocks;
-import org.mockito.Mock;
-import org.mockito.junit.jupiter.MockitoExtension;
 
 @ExtendWith(MockitoExtension.class)
 class EmployeePurchaseOrderCancelRestorePortImplTest {
@@ -53,11 +55,12 @@ class EmployeePurchaseOrderCancelRestorePortImplTest {
 	@Mock private EmployeePurchaseOrderRestoreItemStoreService employeePurchaseOrderRestoreItemStoreService;
 	@Mock private EmployeePurchasePrepaidRestoreService employeePurchasePrepaidRestoreService;
 	@Mock private EmployeePurchasePassphraseOrderService employeePurchasePassphraseOrderService;
+	@Mock private StringRedisTemplate companysRedisTemplate;
+	@Mock private ValueOperations<String, String> valueOperations;
 
 	@InjectMocks private EmployeePurchaseOrderCancelRestorePortImpl port;
 
-	private OrdersRelActivity rollbackRel;
-	private Boolean rollbackSnapshot;
+	private final AtomicBoolean restoreClaimed = new AtomicBoolean(false);
 
 	@BeforeAll
 	static void initMybatisPlusTableMetadata() {
@@ -68,9 +71,23 @@ class EmployeePurchaseOrderCancelRestorePortImplTest {
 	@BeforeEach
 	@AfterEach
 	void clearTransactionSynchronization() {
-		rollbackRel = null;
-		rollbackSnapshot = null;
+		restoreClaimed.set(false);
 		port.setTransactionManager(rollbackAwareTransactionManager());
+		port.setCompanysRedisTemplate(companysRedisTemplate);
+		org.mockito.Mockito.lenient().when(companysRedisTemplate.opsForValue()).thenReturn(valueOperations);
+		org.mockito.Mockito.lenient()
+				.when(valueOperations.setIfAbsent(anyString(), eq("1")))
+				.thenAnswer(inv -> restoreClaimed.compareAndSet(false, true));
+		org.mockito.Mockito.lenient()
+				.when(companysRedisTemplate.hasKey(anyString()))
+				.thenAnswer(inv -> restoreClaimed.get());
+		org.mockito.Mockito.lenient()
+				.when(companysRedisTemplate.delete(anyString()))
+				.thenAnswer(
+						inv -> {
+							restoreClaimed.set(false);
+							return true;
+						});
 		completeAndClearSynchronization(
 				org.springframework.transaction.support.TransactionSynchronization.STATUS_COMMITTED);
 		if (TransactionSynchronizationManager.hasResource(
@@ -84,17 +101,8 @@ class EmployeePurchaseOrderCancelRestorePortImplTest {
 
 	@Test
 	void overlappingRestoreAttemptsRestoreAggregatesOnlyOnce() throws Exception {
-		OrdersRelActivity rel = new OrdersRelActivity();
-		rel.setOrderId(100L);
-		rel.setCompanyId(1L);
-		rel.setEnterpriseId(2L);
-		rel.setActivityId(3L);
-		rel.setUserId(9L);
-		rel.setCancelRestoreDone(false);
-		AtomicBoolean claimed = new AtomicBoolean(false);
-		when(ordersRelActivityMapper.selectById(100L)).thenAnswer(inv -> snapshot(rel, false));
-		when(ordersRelActivityMapper.update(isNull(), any()))
-				.thenAnswer(inv -> claimed.compareAndSet(false, true) ? 1 : 0);
+		OrdersRelActivity rel = baseRel();
+		when(ordersRelActivityMapper.selectById(100L)).thenAnswer(inv -> snapshot(rel));
 		when(orderNormalOrderItemsReadPort.listItems(1L, 100L))
 				.thenReturn(List.of(Map.of("item_id", 16L, "num", 1, "item_fee", 100)));
 
@@ -136,39 +144,22 @@ class EmployeePurchaseOrderCancelRestorePortImplTest {
 
 	@Test
 	void restoreOnOrderCancelIsIdempotentAcrossRequests() {
-		OrdersRelActivity rel = new OrdersRelActivity();
-		rel.setOrderId(100L);
-		rel.setCompanyId(1L);
-		rel.setEnterpriseId(2L);
-		rel.setActivityId(3L);
-		rel.setUserId(9L);
-		rel.setCancelRestoreDone(false);
+		OrdersRelActivity rel = baseRel();
 		when(ordersRelActivityMapper.selectById(100L)).thenReturn(rel);
-		stubSuccessfulClaim(rel);
 		when(orderNormalOrderItemsReadPort.listItems(1L, 100L))
 				.thenReturn(List.of(Map.of("item_id", 16L, "num", 1, "item_fee", 100)));
 
 		port.restoreOnOrderCancel(100L, 1L);
-		rel.setCancelRestoreDone(true);
 		port.restoreOnOrderCancel(100L, 1L);
 
 		verify(employeePurchaseOrderRestoreItemStoreService, times(1))
 				.restoreItemStoreAndAggregate(eq(1L), eq(rel), anyInt(), any());
-		verify(ordersRelActivityMapper, times(1)).update(isNull(), any());
 	}
 
 	@Test
 	void restoreOnOrderCancelRetriesWhenPreviousAttemptDidNotFinish() {
-		OrdersRelActivity rel = new OrdersRelActivity();
-		rel.setOrderId(100L);
-		rel.setCompanyId(1L);
-		rel.setEnterpriseId(2L);
-		rel.setActivityId(3L);
-		rel.setUserId(9L);
-		rel.setCancelRestoreDone(false);
+		OrdersRelActivity rel = baseRel();
 		when(ordersRelActivityMapper.selectById(100L)).thenReturn(rel);
-		stubSuccessfulClaim(rel);
-		rollbackRel = rel;
 		when(orderNormalOrderItemsReadPort.listItems(1L, 100L))
 				.thenReturn(List.of(Map.of("item_id", 16L, "num", 1, "item_fee", 100)));
 		org.mockito.Mockito.doThrow(new RuntimeException("restore failed"))
@@ -179,9 +170,9 @@ class EmployeePurchaseOrderCancelRestorePortImplTest {
 		try {
 			port.restoreOnOrderCancel(100L, 1L);
 		} catch (RuntimeException ignored) {
-			// first restore keeps cancel_restore_done false
+			// first restore failed, leftover retries from order cancel qty
 		}
-		org.junit.jupiter.api.Assertions.assertFalse(Boolean.TRUE.equals(rel.getCancelRestoreDone()));
+		org.junit.jupiter.api.Assertions.assertFalse(restoreClaimed.get());
 		port.restoreOnOrderCancel(100L, 1L);
 
 		verify(employeePurchaseOrderRestoreItemStoreService, times(2))
@@ -198,20 +189,12 @@ class EmployeePurchaseOrderCancelRestorePortImplTest {
 	}
 
 	@Test
-	void failedSecondRestoreStepLeavesDoneFlagFalseAndSuccessRetryDoesNotRestoreTwice() {
-		OrdersRelActivity rel = new OrdersRelActivity();
-		rel.setOrderId(100L);
-		rel.setCompanyId(1L);
-		rel.setEnterpriseId(2L);
-		rel.setActivityId(3L);
-		rel.setUserId(9L);
+	void failedSecondRestoreStepLeavesRestoreUnclaimedAndSuccessRetryDoesNotRestoreTwice() {
+		OrdersRelActivity rel = baseRel();
 		rel.setPurchaseMode("prepaid_point");
 		rel.setPrepaidPayableFee(100);
 		rel.setRestoredPrepaidFee(0);
-		rel.setCancelRestoreDone(false);
 		when(ordersRelActivityMapper.selectById(100L)).thenReturn(rel);
-		stubSuccessfulClaim(rel);
-		rollbackRel = rel;
 		when(orderNormalOrderItemsReadPort.listItems(1L, 100L))
 				.thenReturn(List.of(Map.of("item_id", 16L, "num", 1, "item_fee", 100)));
 		org.mockito.Mockito.doThrow(new RuntimeException("aggregate restore failed"))
@@ -225,13 +208,12 @@ class EmployeePurchaseOrderCancelRestorePortImplTest {
 			// second restore step failed
 		}
 
-		org.junit.jupiter.api.Assertions.assertFalse(Boolean.TRUE.equals(rel.getCancelRestoreDone()));
-		verify(ordersRelActivityMapper, times(1)).update(isNull(), any());
+		org.junit.jupiter.api.Assertions.assertFalse(restoreClaimed.get());
 		verify(employeePurchasePrepaidRestoreService, times(1)).restoreRemainingOrPartial(rel, 0);
 
 		port.restoreOnOrderCancel(100L, 1L);
 
-		org.junit.jupiter.api.Assertions.assertTrue(Boolean.TRUE.equals(rel.getCancelRestoreDone()));
+		org.junit.jupiter.api.Assertions.assertTrue(restoreClaimed.get());
 		verify(employeePurchaseOrderRestoreItemStoreService, times(2))
 				.restoreItemStoreAndAggregate(eq(1L), eq(rel), anyInt(), any());
 
@@ -244,15 +226,10 @@ class EmployeePurchaseOrderCancelRestorePortImplTest {
 
 	@Test
 	void redisPendingAfterDbRestoreRetriesQuotaReleaseWithoutRepeatingDbRestore() {
-		OrdersRelActivity rel = new OrdersRelActivity();
-		rel.setOrderId(100L);
-		rel.setCompanyId(1L);
-		rel.setEnterpriseId(2L);
-		rel.setActivityId(3L);
-		rel.setUserId(9L);
+		OrdersRelActivity rel = baseRel();
 		rel.setPurchaseMode("prepaid_point");
-		rel.setCancelRestoreDone(true);
 		rel.setParticipateQuotaOrderConsumed(true);
+		restoreClaimed.set(true);
 		when(ordersRelActivityMapper.selectById(100L)).thenReturn(rel);
 
 		org.junit.jupiter.api.Assertions.assertFalse(port.isCancelRestoreDone(1L, 100L));
@@ -267,15 +244,8 @@ class EmployeePurchaseOrderCancelRestorePortImplTest {
 
 	@Test
 	void restoreWaitsUntilCancelCommitsAndSkipsIfCancelRollsBack() {
-		OrdersRelActivity rel = new OrdersRelActivity();
-		rel.setOrderId(100L);
-		rel.setCompanyId(1L);
-		rel.setEnterpriseId(2L);
-		rel.setActivityId(3L);
-		rel.setUserId(9L);
-		rel.setCancelRestoreDone(false);
+		OrdersRelActivity rel = baseRel();
 		when(ordersRelActivityMapper.selectById(100L)).thenReturn(rel);
-		stubSuccessfulClaim(rel);
 		when(orderNormalOrderItemsReadPort.listItems(1L, 100L))
 				.thenReturn(List.of(Map.of("item_id", 16L, "num", 1, "item_fee", 100)));
 
@@ -322,15 +292,8 @@ class EmployeePurchaseOrderCancelRestorePortImplTest {
 
 	@Test
 	void restoreOnOrderCancelRunsImmediatelyWhenAlreadyInAfterCommit() {
-		OrdersRelActivity rel = new OrdersRelActivity();
-		rel.setOrderId(100L);
-		rel.setCompanyId(1L);
-		rel.setEnterpriseId(2L);
-		rel.setActivityId(3L);
-		rel.setUserId(9L);
-		rel.setCancelRestoreDone(false);
+		OrdersRelActivity rel = baseRel();
 		when(ordersRelActivityMapper.selectById(100L)).thenReturn(rel);
-		stubSuccessfulClaim(rel);
 		when(orderNormalOrderItemsReadPort.listItems(1L, 100L))
 				.thenReturn(List.of(Map.of("item_id", 16L, "num", 1, "item_fee", 100)));
 
@@ -361,16 +324,14 @@ class EmployeePurchaseOrderCancelRestorePortImplTest {
 		}
 	}
 
-	private void stubSuccessfulClaim(OrdersRelActivity rel) {
-		when(ordersRelActivityMapper.update(isNull(), any()))
-				.thenAnswer(
-						inv -> {
-							if (Boolean.TRUE.equals(rel.getCancelRestoreDone())) {
-								return 0;
-							}
-							rel.setCancelRestoreDone(true);
-							return 1;
-						});
+	private static OrdersRelActivity baseRel() {
+		OrdersRelActivity rel = new OrdersRelActivity();
+		rel.setOrderId(100L);
+		rel.setCompanyId(1L);
+		rel.setEnterpriseId(2L);
+		rel.setActivityId(3L);
+		rel.setUserId(9L);
+		return rel;
 	}
 
 	private PlatformTransactionManager rollbackAwareTransactionManager() {
@@ -394,9 +355,6 @@ class EmployeePurchaseOrderCancelRestorePortImplTest {
 				Object state = new Object();
 				((TxObject) transaction).state = state;
 				current.set(state);
-				if (rollbackRel != null) {
-					rollbackSnapshot = rollbackRel.getCancelRestoreDone();
-				}
 			}
 
 			@Override
@@ -406,9 +364,6 @@ class EmployeePurchaseOrderCancelRestorePortImplTest {
 
 			@Override
 			protected void doRollback(DefaultTransactionStatus status) {
-				if (rollbackRel != null) {
-					rollbackRel.setCancelRestoreDone(Boolean.TRUE.equals(rollbackSnapshot));
-				}
 				current.remove();
 			}
 		};
@@ -418,7 +373,7 @@ class EmployeePurchaseOrderCancelRestorePortImplTest {
 		Object state;
 	}
 
-	private static OrdersRelActivity snapshot(OrdersRelActivity source, boolean cancelRestoreDone) {
+	private static OrdersRelActivity snapshot(OrdersRelActivity source) {
 		OrdersRelActivity copy = new OrdersRelActivity();
 		copy.setOrderId(source.getOrderId());
 		copy.setCompanyId(source.getCompanyId());
@@ -427,7 +382,6 @@ class EmployeePurchaseOrderCancelRestorePortImplTest {
 		copy.setUserId(source.getUserId());
 		copy.setPurchaseMode(source.getPurchaseMode());
 		copy.setParticipateQuotaOrderConsumed(source.getParticipateQuotaOrderConsumed());
-		copy.setCancelRestoreDone(cancelRestoreDone);
 		return copy;
 	}
 

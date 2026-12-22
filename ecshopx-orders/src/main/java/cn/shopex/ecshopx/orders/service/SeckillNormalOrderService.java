@@ -123,15 +123,13 @@ public class SeckillNormalOrderService {
 				null,
 				new LambdaUpdateWrapper<NormalOrders>()
 						.eq(NormalOrders::getOrderId, orderData.getOrderId())
-						.set(NormalOrders::getOrderStatus, "CANCEL")
-						.set(NormalOrders::getCancelResourcePending, 1));
+						.set(NormalOrders::getOrderStatus, "CANCEL"));
 		orderAssociationsMapper.update(
 				null,
 				new LambdaUpdateWrapper<OrderAssociations>()
 						.eq(OrderAssociations::getOrderId, orderData.getOrderId())
 						.set(OrderAssociations::getOrderStatus, "CANCEL"));
 		orderData.setOrderStatus("CANCEL");
-		orderData.setCancelResourcePending(1);
 		try {
 			orderCancelResourceReleaseService.cancelRemainingAndRelease(orderData);
 		} catch (RuntimeException e) {

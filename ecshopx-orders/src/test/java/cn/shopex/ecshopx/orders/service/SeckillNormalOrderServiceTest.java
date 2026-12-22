@@ -108,7 +108,8 @@ class SeckillNormalOrderServiceTest {
 		String leftoverSql =
 				String.valueOf(cap.getValue().getSqlSegment())
 						+ String.valueOf(cap.getValue().getParamNameValuePairs());
-		assertThat(leftoverSql).contains("cancel_resource_pending");
+		assertThat(leftoverSql).contains("cancel_item_num");
+		assertThat(leftoverSql).doesNotContain("cancel_resource_pending");
 		assertThat(leftoverSql).contains("seckill");
 		assertThat(leftoverSql).doesNotContain("update_time");
 	}

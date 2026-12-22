@@ -334,8 +334,7 @@ public class NormalOrderCronService {
 				null,
 				new LambdaUpdateWrapper<NormalOrders>()
 						.eq(NormalOrders::getOrderId, orderId)
-						.set(NormalOrders::getOrderStatus, "CANCEL")
-						.set(NormalOrders::getCancelResourcePending, 1));
+						.set(NormalOrders::getOrderStatus, "CANCEL"));
 		orderAssociationsMapper.update(
 				null,
 				new LambdaUpdateWrapper<OrderAssociations>()
@@ -450,7 +449,6 @@ public class NormalOrderCronService {
 			return persisted;
 		}
 		order.setOrderStatus("CANCEL");
-		order.setCancelResourcePending(1);
 		return order;
 	}
 

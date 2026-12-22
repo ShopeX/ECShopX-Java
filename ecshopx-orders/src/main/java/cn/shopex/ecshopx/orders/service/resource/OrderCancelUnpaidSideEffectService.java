@@ -23,7 +23,6 @@ import cn.shopex.ecshopx.orders.mapper.NormalOrdersMapper;
 import cn.shopex.ecshopx.orders.mapper.OrderPromotionsMapper;
 import cn.shopex.ecshopx.point.service.PointMemberMinusOrderUppointsService;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
@@ -41,7 +40,7 @@ import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 /**
- * 未支付取消里不能随 DB 回滚的 Redis/积分副作用：提交后再执行，失败则保持 pending 并由 leftover 幂等重试。
+ * 未支付取消里不能随 DB 回滚的 Redis/积分副作用：提交后再执行，失败则由 leftover 按取消数量幂等重试。
  */
 @Service
 public class OrderCancelUnpaidSideEffectService {
@@ -136,7 +135,6 @@ public class OrderCancelUnpaidSideEffectService {
 							try {
 								action.run();
 							} catch (RuntimeException e) {
-								markPending(order);
 								log.error(
 										"[cancelUnpaidSideEffect] afterCommit failed, leftover will retry companyId={} orderId={}",
 										order.getCompanyId(),
@@ -204,19 +202,6 @@ public class OrderCancelUnpaidSideEffectService {
 			return;
 		}
 		companysRedisTemplate.delete(key);
-	}
-
-	private void markPending(NormalOrders order) {
-		if (normalOrdersMapper == null || order.getCompanyId() == null || order.getOrderId() == null) {
-			return;
-		}
-		normalOrdersMapper.update(
-				null,
-				new LambdaUpdateWrapper<NormalOrders>()
-						.eq(NormalOrders::getCompanyId, order.getCompanyId())
-						.eq(NormalOrders::getOrderId, order.getOrderId())
-						.set(NormalOrders::getCancelResourcePending, 1));
-		order.setCancelResourcePending(1);
 	}
 
 	private List<Long> loadActivityIds(NormalOrders order) {
