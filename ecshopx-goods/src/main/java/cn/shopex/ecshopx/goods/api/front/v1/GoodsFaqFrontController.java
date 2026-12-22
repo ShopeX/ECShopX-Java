@@ -44,7 +44,7 @@ import org.springframework.web.bind.annotation.RestController;
 		notFound = false)
 @FrontNoAuth
 @SecurityRequirements
-@Tag(name = "H5-商品FAQ", description = "商品详情页 FAQ 组件展示（仅已发布且组件勾选）")
+@Tag(name = "H5-商品FAQ", description = "商品详情页 FAQ 组件展示（仅已发布）")
 @RestController("goodsFrontV1GoodsFaq")
 @RequestMapping("/api/v1/h5app/wxapp/goods")
 public class GoodsFaqFrontController {
@@ -58,10 +58,11 @@ public class GoodsFaqFrontController {
 	@Operation(
 			summary = "商品FAQ列表（C端）",
 			description =
-					"方式B纯白名单：faq_ids 为商品组件勾选的有序列表（CSV，如 1003,1001）；未传/为空返回空列表。"
-							+ "服务端只返回同时满足已关联该 goods_id 且 status=1（已发布）的 FAQ，并按 faq_ids 顺序返回；"
-							+ "下架/未发布/已解绑/已删除自动过滤，FAQ 页新关联但商品未勾选的不展示。"
-							+ "goods_id 与 item_id 二选一，优先 goods_id；仅传 item_id 时按 SKU 反查 SPU goods_id。")
+					"仅返回 status=1（已发布）的 FAQ。"
+							+ "1) 传 goods_id/item_id + faq_ids：查该商品关联的全部已发布 FAQ，命中 faq_ids 的按其顺序排前，其余按 id 倒序排后；"
+							+ "2) 传 goods_id/item_id 且 faq_ids 为空：查该商品关联的全部已发布 FAQ，按 id 倒序排；"
+							+ "3) 只传 faq_ids：仅返回 faq_ids 查询到的已发布 FAQ，按 faq_ids 顺序排；"
+							+ "4) 均不传：返回全公司已发布 FAQ，按 id 倒序排。")
 	@GetMapping(value = "/faqs", name = "商品FAQ列表")
 	public ResponseEntity<ApiResult<Map<String, Object>>> list(
 			HttpServletRequest request,

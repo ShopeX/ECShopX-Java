@@ -74,12 +74,25 @@ public class GoodsFaqAdminService {
 			Integer status,
 			int page,
 			int pageSize) {
+		return list(companyId, question, answer, goodsId, null, status, page, pageSize);
+	}
+
+	public Map<String, Object> list(
+			long companyId,
+			String question,
+			String answer,
+			Long goodsId,
+			List<Long> faqIds,
+			Integer status,
+			int page,
+			int pageSize) {
 		int p = Math.max(1, page);
 		int ps = boundedPageSize(pageSize, DEFAULT_PAGE_SIZE);
 
 		if (status != null && !isValidStatus(status)) {
 			throw new BadRequestException("状态参数无效");
 		}
+		List<Long> cleanFaqIds = cleanFaqIds(faqIds);
 
 		Set<Long> filterFaqIds = null;
 		if (goodsId != null) {
@@ -100,12 +113,12 @@ public class GoodsFaqAdminService {
 			if (filterFaqIds.isEmpty()) {
 				return emptyPage(p, ps);
 			}
+		} else if (!cleanFaqIds.isEmpty()) {
+			filterFaqIds = new LinkedHashSet<>(cleanFaqIds);
 		}
 
 		LambdaQueryWrapper<GoodsFaq> wrapper =
-				new LambdaQueryWrapper<GoodsFaq>()
-						.eq(GoodsFaq::getCompanyId, companyId)
-						.orderByDesc(GoodsFaq::getId);
+				new LambdaQueryWrapper<GoodsFaq>().eq(GoodsFaq::getCompanyId, companyId);
 		if (status != null) {
 			wrapper.eq(GoodsFaq::getStatus, status);
 		}
@@ -117,6 +130,11 @@ public class GoodsFaqAdminService {
 		}
 		if (StringUtils.hasText(answer)) {
 			wrapper.like(GoodsFaq::getAnswer, answer.trim());
+		}
+		if (!cleanFaqIds.isEmpty()) {
+			wrapper.last(buildPriorityOrderBySql(cleanFaqIds));
+		} else {
+			wrapper.orderByDesc(GoodsFaq::getId);
 		}
 
 		Page<GoodsFaq> result = faqMapper.selectPage(new Page<>(p, ps), wrapper);
@@ -465,5 +483,28 @@ public class GoodsFaqAdminService {
 
 	private static int nowSeconds() {
 		return (int) Instant.now().getEpochSecond();
+	}
+
+	static List<Long> cleanFaqIds(List<Long> faqIds) {
+		if (faqIds == null || faqIds.isEmpty()) {
+			return List.of();
+		}
+		Set<Long> seen = new LinkedHashSet<>();
+		for (Long id : faqIds) {
+			if (id == null || id <= 0) {
+				throw new BadRequestException("faq_ids 参数无效");
+			}
+			seen.add(id);
+		}
+		return new ArrayList<>(seen);
+	}
+
+	static String buildPriorityOrderBySql(List<Long> orderedFaqIds) {
+		StringBuilder sb = new StringBuilder("ORDER BY CASE id");
+		for (int i = 0; i < orderedFaqIds.size(); i++) {
+			sb.append(" WHEN ").append(orderedFaqIds.get(i)).append(" THEN ").append(i);
+		}
+		sb.append(" ELSE ").append(orderedFaqIds.size()).append(" END ASC, id DESC");
+		return sb.toString();
 	}
 }

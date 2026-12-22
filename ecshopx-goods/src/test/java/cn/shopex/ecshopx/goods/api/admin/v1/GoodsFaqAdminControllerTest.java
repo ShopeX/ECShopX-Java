@@ -34,16 +34,24 @@ class GoodsFaqAdminControllerTest {
 	}
 
 	@Test
-	void list_supportsPageSizeAliasAndForwardsFilters() {
+	void list_forwardsFiltersWithPageSize() {
 		MockHttpServletRequest request = authedRequest(10L);
-		when(faqAdminService.list(10L, "咖啡", "滤杯", 1001L, 1, 2, 15))
+		when(faqAdminService.list(10L, "咖啡", "滤杯", 1001L, List.of(1003L, 1001L), 1, 2, 15))
 				.thenReturn(Map.of("list", List.of(), "total", 0L, "page", 2, "pageSize", 15));
 
 		ResponseEntity<ApiResult<Map<String, Object>>> resp =
-				controller.list(request, "咖啡", "滤杯", 1001L, 1, 2, null, 15);
+				controller.list(request, "咖啡", "滤杯", 1001L, "1003, 1001", 1, 2, 15);
 
 		assertEquals(200, resp.getBody().getCode());
-		verify(faqAdminService).list(10L, "咖啡", "滤杯", 1001L, 1, 2, 15);
+		verify(faqAdminService).list(10L, "咖啡", "滤杯", 1001L, List.of(1003L, 1001L), 1, 2, 15);
+	}
+
+	@Test
+	void list_rejectsNonNumericFaqIds() {
+		MockHttpServletRequest request = authedRequest(10L);
+		assertThrows(
+				BadRequestException.class,
+				() -> controller.list(request, null, null, null, "abc", null, 1, 10));
 	}
 
 	@Test

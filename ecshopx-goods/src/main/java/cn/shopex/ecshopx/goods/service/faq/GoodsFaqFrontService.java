@@ -28,18 +28,19 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import org.springframework.stereotype.Service;
 
 /**
- * C 端商品 FAQ：方式 B（纯白名单）。
+ * C 端商品 FAQ 查询服务（仅返回 status=1 已发布）。
  *
- * <p>只返回商品组件勾选的 faq_ids，且必须同时满足：已关联该 goods_id（goods_faq_rel_goods）
- * 且 status=1（已发布）。FAQ 页新关联但商品未勾选的，不自动展示；下架/未发布/已解绑/已删除
- * 的自动过滤。返回顺序严格按传入 faq_ids 顺序。
+ * <p>与管理端列表保持一致的四类传参规则：
+ * 1) goods_id + faq_ids：查该商品关联的全部已发布 FAQ，命中 faq_ids 的按其顺序排前，其余按 id 倒序排后；
+ * 2) goods_id（faq_ids 为空）：查该商品关联的全部已发布 FAQ，按 id 倒序排；
+ * 3) 仅 faq_ids（未传 goods_id/item_id）：仅查 faq_ids 命中的已发布 FAQ，按 faq_ids 顺序排；
+ * 4) 均未传：查当前公司全部已发布 FAQ，按 id 倒序排。
  */
 @Service
 public class GoodsFaqFrontService {
@@ -59,58 +60,46 @@ public class GoodsFaqFrontService {
 
 	public Map<String, Object> listForFront(
 			long companyId, Long goodsId, Long itemId, List<Long> faqIds) {
-		long resolvedGoodsId = resolveGoodsId(companyId, goodsId, itemId);
-		List<Long> cleanFaqIds = cleanFaqIds(faqIds);
+		Long resolvedGoodsId = resolveOptionalGoodsId(companyId, goodsId, itemId);
+		List<Long> cleanFaqIds = GoodsFaqAdminService.cleanFaqIds(faqIds);
 
 		Map<String, Object> out = new LinkedHashMap<>();
 		out.put("goods_id", resolvedGoodsId);
-		if (cleanFaqIds.isEmpty()) {
-			out.put("list", List.of());
-			out.put("total", 0);
-			return out;
+
+		LambdaQueryWrapper<GoodsFaq> wrapper =
+				new LambdaQueryWrapper<GoodsFaq>()
+						.eq(GoodsFaq::getCompanyId, companyId)
+						.eq(GoodsFaq::getStatus, GoodsFaqAdminService.STATUS_PUBLISHED)
+						.orderByDesc(GoodsFaq::getId);
+
+		if (resolvedGoodsId != null) {
+			List<GoodsFaqRelGoods> rels =
+					relGoodsMapper.selectList(
+							new LambdaQueryWrapper<GoodsFaqRelGoods>()
+									.select(GoodsFaqRelGoods::getFaqId)
+									.eq(GoodsFaqRelGoods::getCompanyId, companyId)
+									.eq(GoodsFaqRelGoods::getGoodsId, resolvedGoodsId));
+			Set<Long> relatedFaqIds = new HashSet<>();
+			for (GoodsFaqRelGoods rel : rels) {
+				if (rel.getFaqId() != null && rel.getFaqId() > 0) {
+					relatedFaqIds.add(rel.getFaqId());
+				}
+			}
+			if (relatedFaqIds.isEmpty()) {
+				out.put("list", List.of());
+				out.put("total", 0);
+				return out;
+			}
+			wrapper.in(GoodsFaq::getId, relatedFaqIds);
+		} else if (!cleanFaqIds.isEmpty()) {
+			wrapper.in(GoodsFaq::getId, cleanFaqIds);
 		}
 
-		// 1) 关联池过滤：faq 必须仍关联该 goods_id
-		List<GoodsFaqRelGoods> rels =
-				relGoodsMapper.selectList(
-						new LambdaQueryWrapper<GoodsFaqRelGoods>()
-								.select(GoodsFaqRelGoods::getFaqId)
-								.eq(GoodsFaqRelGoods::getCompanyId, companyId)
-								.eq(GoodsFaqRelGoods::getGoodsId, resolvedGoodsId)
-								.in(GoodsFaqRelGoods::getFaqId, cleanFaqIds));
-		Set<Long> relatedFaqIds = new HashSet<>();
-		for (GoodsFaqRelGoods rel : rels) {
-			if (rel.getFaqId() != null && rel.getFaqId() > 0) {
-				relatedFaqIds.add(rel.getFaqId());
-			}
-		}
-		if (relatedFaqIds.isEmpty()) {
-			out.put("list", List.of());
-			out.put("total", 0);
-			return out;
-		}
+		List<GoodsFaq> faqs = faqMapper.selectList(wrapper);
+		List<GoodsFaq> sorted = sortFaqs(faqs, cleanFaqIds);
 
-		// 2) 状态过滤：仅已发布
-		List<GoodsFaq> faqs =
-				faqMapper.selectList(
-						new LambdaQueryWrapper<GoodsFaq>()
-								.eq(GoodsFaq::getCompanyId, companyId)
-								.eq(GoodsFaq::getStatus, GoodsFaqAdminService.STATUS_PUBLISHED)
-								.in(GoodsFaq::getId, relatedFaqIds));
-		Map<Long, GoodsFaq> byId = new HashMap<>();
-		for (GoodsFaq faq : faqs) {
-			if (faq.getId() != null) {
-				byId.put(faq.getId(), faq);
-			}
-		}
-
-		// 3) 按组件 faq_ids 顺序保序输出
-		List<Map<String, Object>> list = new ArrayList<>();
-		for (Long faqId : cleanFaqIds) {
-			GoodsFaq faq = byId.get(faqId);
-			if (faq == null) {
-				continue;
-			}
+		List<Map<String, Object>> list = new ArrayList<>(sorted.size());
+		for (GoodsFaq faq : sorted) {
 			Map<String, Object> row = new LinkedHashMap<>();
 			row.put("id", faq.getId());
 			row.put("question", faq.getQuestion());
@@ -122,11 +111,17 @@ public class GoodsFaqFrontService {
 		return out;
 	}
 
-	private long resolveGoodsId(long companyId, Long goodsId, Long itemId) {
-		if (goodsId != null && goodsId > 0) {
+	private Long resolveOptionalGoodsId(long companyId, Long goodsId, Long itemId) {
+		if (goodsId != null) {
+			if (goodsId <= 0) {
+				throw new BadRequestException("商品ID无效");
+			}
 			return goodsId;
 		}
-		if (itemId != null && itemId > 0) {
+		if (itemId != null) {
+			if (itemId <= 0) {
+				throw new BadRequestException("商品ID无效");
+			}
 			Items item =
 					itemsMapper.selectOne(
 							new LambdaQueryWrapper<Items>()
@@ -141,19 +136,35 @@ public class GoodsFaqFrontService {
 			}
 			return itemId;
 		}
-		throw new BadRequestException("商品ID无效");
+		return null;
 	}
 
-	private static List<Long> cleanFaqIds(List<Long> faqIds) {
-		if (faqIds == null || faqIds.isEmpty()) {
+	private static List<GoodsFaq> sortFaqs(List<GoodsFaq> faqs, List<Long> orderedFaqIds) {
+		if (faqs == null || faqs.isEmpty()) {
 			return List.of();
 		}
-		Set<Long> seen = new LinkedHashSet<>();
-		for (Long id : faqIds) {
-			if (id != null && id > 0) {
-				seen.add(id);
-			}
+		Map<Long, Integer> orderIndex = new HashMap<>(orderedFaqIds.size() * 2);
+		for (int i = 0; i < orderedFaqIds.size(); i++) {
+			orderIndex.put(orderedFaqIds.get(i), i);
 		}
-		return new ArrayList<>(seen);
+		List<GoodsFaq> copy = new ArrayList<>(faqs);
+		copy.sort(
+				(a, b) -> {
+					Long idA = a.getId() != null ? a.getId() : 0L;
+					Long idB = b.getId() != null ? b.getId() : 0L;
+					Integer idxA = orderIndex.get(idA);
+					Integer idxB = orderIndex.get(idB);
+					if (idxA != null && idxB != null) {
+						return Integer.compare(idxA, idxB);
+					}
+					if (idxA != null) {
+						return -1;
+					}
+					if (idxB != null) {
+						return 1;
+					}
+					return Long.compare(idB, idA);
+				});
+		return copy;
 	}
 }

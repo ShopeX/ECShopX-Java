@@ -71,15 +71,17 @@ public class GoodsFaqAdminController {
 			@RequestParam(value = "question", required = false) String question,
 			@RequestParam(value = "answer", required = false) String answer,
 			@RequestParam(value = "goods_id", required = false) Long goodsId,
+			@RequestParam(value = "faq_ids", required = false) String faqIdsRaw,
 			@RequestParam(value = "status", required = false) Integer status,
 			@RequestParam(value = "page", defaultValue = "1") int page,
-			@RequestParam(value = "pageSize", required = false) Integer pageSize,
-			@RequestParam(value = "page_size", required = false) Integer pageSizeAlias) {
+			@RequestParam(value = "pageSize", required = false) Integer pageSize) {
 		long companyId = readCompanyId(request);
-		int resolvedPageSize = pageSize != null ? pageSize : (pageSizeAlias != null ? pageSizeAlias : 10);
+		int resolvedPageSize = pageSize != null ? pageSize : 10;
+		List<Long> faqIds = parseFaqIds(faqIdsRaw);
 		return ResponseEntity.ok(
 				ApiResult.ok(
-						faqAdminService.list(companyId, question, answer, goodsId, status, page, resolvedPageSize)));
+						faqAdminService.list(
+								companyId, question, answer, goodsId, faqIds, status, page, resolvedPageSize)));
 	}
 
 	@Operation(summary = "商品FAQ详情")
@@ -98,10 +100,9 @@ public class GoodsFaqAdminController {
 			HttpServletRequest request,
 			@PathVariable("id") long id,
 			@RequestParam(value = "page", defaultValue = "1") int page,
-			@RequestParam(value = "pageSize", required = false) Integer pageSize,
-			@RequestParam(value = "page_size", required = false) Integer pageSizeAlias) {
+			@RequestParam(value = "pageSize", required = false) Integer pageSize) {
 		long companyId = readCompanyId(request);
-		int resolvedPageSize = pageSize != null ? pageSize : (pageSizeAlias != null ? pageSizeAlias : 20);
+		int resolvedPageSize = pageSize != null ? pageSize : 20;
 		return ResponseEntity.ok(
 				ApiResult.ok(faqAdminService.listGoods(companyId, id, page, resolvedPageSize)));
 	}
@@ -211,6 +212,25 @@ public class GoodsFaqAdminController {
 		} catch (NumberFormatException ex) {
 			throw new BadRequestException(errorMessage);
 		}
+	}
+
+	private static List<Long> parseFaqIds(String raw) {
+		if (!StringUtils.hasText(raw)) {
+			return List.of();
+		}
+		List<Long> out = new ArrayList<>();
+		for (String part : raw.split(",")) {
+			String trimmed = part.trim();
+			if (!StringUtils.hasText(trimmed)) {
+				continue;
+			}
+			try {
+				out.add(Long.parseLong(trimmed));
+			} catch (NumberFormatException ex) {
+				throw new BadRequestException("faq_ids 参数无效");
+			}
+		}
+		return out;
 	}
 
 	private static List<Long> parseGoodsIds(Object raw) {

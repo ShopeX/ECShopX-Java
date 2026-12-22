@@ -145,6 +145,29 @@ class GoodsFaqAdminServiceTest {
 	}
 
 	@Test
+	void list_supportsOnlyFaqIdsWithoutQueryingRelTable() {
+		GoodsFaq faq1 = faq(1003L, 1L, "Q3", "A3", GoodsFaqAdminService.STATUS_PUBLISHED);
+		Page<GoodsFaq> page = new Page<>(1, 10, 1);
+		page.setRecords(List.of(faq1));
+		when(faqMapper.selectPage(any(), any())).thenReturn(page);
+		when(relGoodsMapper.selectList(any())).thenReturn(List.of(rel(1003L, 50L)));
+
+		Map<String, Object> out = service.list(1L, null, null, null, List.of(1003L, 1001L), null, 1, 10);
+
+		assertEquals(1L, out.get("total"));
+		assertEquals(
+				"ORDER BY CASE id WHEN 1003 THEN 0 WHEN 1001 THEN 1 ELSE 2 END ASC, id DESC",
+				GoodsFaqAdminService.buildPriorityOrderBySql(List.of(1003L, 1001L)));
+	}
+
+	@Test
+	void list_rejectsNonPositiveFaqIds() {
+		assertThrows(
+				BadRequestException.class,
+				() -> service.list(1L, null, null, null, List.of(0L), null, 1, 10));
+	}
+
+	@Test
 	void detail_returnsGoodsListPreferringDefaultSku() {
 		GoodsFaq existing = faq(1001L, 1L, "问题", "回答", GoodsFaqAdminService.STATUS_PUBLISHED);
 		when(faqMapper.selectOne(any())).thenReturn(existing);

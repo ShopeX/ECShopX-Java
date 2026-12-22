@@ -1,6 +1,7 @@
 package cn.shopex.ecshopx.goods.service.faq;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
@@ -54,57 +55,89 @@ class GoodsFaqFrontServiceTest {
 	}
 
 	@Test
-	void listForFront_returnsOnlyPublishedRelatedInFaqIdsOrder() {
-		// faq_ids 顺序 1003,1001,1002；1002 已下架(status=2)不会被 faqMapper 返回
+	void listForFront_goodsIdAndFaqIds_prioritizesFaqIdsAndAppendsRemainingByIdDesc() {
+		// 商品 50 关联 1001,1003,1005,1008；组件传入排序 faq_ids=[1003,1001]
+		// 预期：1003, 1001 置顶按传参顺序；多出来的 1008, 1005 按 id 倒序排在后面
 		when(relGoodsMapper.selectList(any()))
-				.thenReturn(List.of(rel(1003L), rel(1001L), rel(1002L)));
+				.thenReturn(List.of(rel(1001L), rel(1003L), rel(1005L), rel(1008L)));
 		when(faqMapper.selectList(any()))
 				.thenReturn(
 						List.of(
-								faq(1001L, "问题1", "回答1", GoodsFaqAdminService.STATUS_PUBLISHED),
-								faq(1003L, "问题3", "回答3", GoodsFaqAdminService.STATUS_PUBLISHED)));
+								faq(1001L, "Q1", "A1", GoodsFaqAdminService.STATUS_PUBLISHED),
+								faq(1003L, "Q3", "A3", GoodsFaqAdminService.STATUS_PUBLISHED),
+								faq(1005L, "Q5", "A5", GoodsFaqAdminService.STATUS_PUBLISHED),
+								faq(1008L, "Q8", "A8", GoodsFaqAdminService.STATUS_PUBLISHED)));
 
-		Map<String, Object> out = service.listForFront(1L, 50L, null, List.of(1003L, 1001L, 1002L));
+		Map<String, Object> out = service.listForFront(1L, 50L, null, List.of(1003L, 1001L));
+
+		assertEquals(50L, out.get("goods_id"));
+		assertEquals(4, out.get("total"));
+		@SuppressWarnings("unchecked")
+		List<Map<String, Object>> list = (List<Map<String, Object>>) out.get("list");
+		assertEquals(List.of(1003L, 1001L, 1008L, 1005L), list.stream().map(r -> r.get("id")).toList());
+	}
+
+	@Test
+	void listForFront_goodsIdWithEmptyFaqIds_returnsAllRelatedPublishedByIdDesc() {
+		when(relGoodsMapper.selectList(any())).thenReturn(List.of(rel(1001L), rel(1005L)));
+		when(faqMapper.selectList(any()))
+				.thenReturn(
+						List.of(
+								faq(1001L, "Q1", "A1", GoodsFaqAdminService.STATUS_PUBLISHED),
+								faq(1005L, "Q5", "A5", GoodsFaqAdminService.STATUS_PUBLISHED)));
+
+		Map<String, Object> out = service.listForFront(1L, 50L, null, List.of());
 
 		assertEquals(50L, out.get("goods_id"));
 		assertEquals(2, out.get("total"));
 		@SuppressWarnings("unchecked")
 		List<Map<String, Object>> list = (List<Map<String, Object>>) out.get("list");
-		assertEquals(1003L, list.get(0).get("id"));
-		assertEquals(1001L, list.get(1).get("id"));
+		assertEquals(List.of(1005L, 1001L), list.stream().map(r -> r.get("id")).toList());
 	}
 
 	@Test
-	void listForFront_emptyFaqIdsReturnsEmptyWithoutQuery() {
-		Map<String, Object> out = service.listForFront(1L, 50L, null, List.of());
-
-		assertEquals(0, out.get("total"));
-		assertEquals(List.of(), out.get("list"));
-		verify(relGoodsMapper, never()).selectList(any());
-		verify(faqMapper, never()).selectList(any());
-	}
-
-	@Test
-	void listForFront_newRelatedButNotSelectedIsNotShown() {
-		// 关联池有 1008，但组件只勾选 1001 → 只查/返回 1001（1008 不在 cleanFaqIds 内）
-		when(relGoodsMapper.selectList(any())).thenReturn(List.of(rel(1001L)));
+	void listForFront_onlyFaqIds_returnsMatchedInFaqIdsOrder() {
 		when(faqMapper.selectList(any()))
-				.thenReturn(List.of(faq(1001L, "问题1", "回答1", GoodsFaqAdminService.STATUS_PUBLISHED)));
+				.thenReturn(
+						List.of(
+								faq(1001L, "Q1", "A1", GoodsFaqAdminService.STATUS_PUBLISHED),
+								faq(1003L, "Q3", "A3", GoodsFaqAdminService.STATUS_PUBLISHED)));
+
+		Map<String, Object> out = service.listForFront(1L, null, null, List.of(1003L, 1001L, 9999L));
+
+		assertNull(out.get("goods_id"));
+		assertEquals(2, out.get("total"));
+		@SuppressWarnings("unchecked")
+		List<Map<String, Object>> list = (List<Map<String, Object>>) out.get("list");
+		assertEquals(List.of(1003L, 1001L), list.stream().map(r -> r.get("id")).toList());
+		verify(relGoodsMapper, never()).selectList(any());
+	}
+
+	@Test
+	void listForFront_neitherGoodsIdNorFaqIds_returnsCompanyPublishedByIdDesc() {
+		when(faqMapper.selectList(any()))
+				.thenReturn(
+						List.of(
+								faq(1002L, "Q2", "A2", GoodsFaqAdminService.STATUS_PUBLISHED),
+								faq(1009L, "Q9", "A9", GoodsFaqAdminService.STATUS_PUBLISHED)));
+
+		Map<String, Object> out = service.listForFront(1L, null, null, List.of());
+
+		assertNull(out.get("goods_id"));
+		assertEquals(2, out.get("total"));
+		@SuppressWarnings("unchecked")
+		List<Map<String, Object>> list = (List<Map<String, Object>>) out.get("list");
+		assertEquals(List.of(1009L, 1002L), list.stream().map(r -> r.get("id")).toList());
+		verify(relGoodsMapper, never()).selectList(any());
+	}
+
+	@Test
+	void listForFront_goodsWithNoRelations_returnsEmptyWithoutQueryingFaqTable() {
+		when(relGoodsMapper.selectList(any())).thenReturn(List.of());
 
 		Map<String, Object> out = service.listForFront(1L, 50L, null, List.of(1001L));
 
-		assertEquals(1, out.get("total"));
-		@SuppressWarnings("unchecked")
-		List<Map<String, Object>> list = (List<Map<String, Object>>) out.get("list");
-		assertEquals(1001L, list.get(0).get("id"));
-	}
-
-	@Test
-	void listForFront_unrelatedFaqIdFilteredOut() {
-		when(relGoodsMapper.selectList(any())).thenReturn(List.of());
-
-		Map<String, Object> out = service.listForFront(1L, 50L, null, List.of(9999L));
-
+		assertEquals(50L, out.get("goods_id"));
 		assertEquals(0, out.get("total"));
 		verify(faqMapper, never()).selectList(any());
 	}
@@ -127,19 +160,10 @@ class GoodsFaqFrontServiceTest {
 	}
 
 	@Test
-	void listForFront_deduplicatesFaqIds() {
-		when(relGoodsMapper.selectList(any())).thenReturn(List.of(rel(1001L)));
-		when(faqMapper.selectList(any()))
-				.thenReturn(List.of(faq(1001L, "问题1", "回答1", GoodsFaqAdminService.STATUS_PUBLISHED)));
-
-		Map<String, Object> out = service.listForFront(1L, 50L, null, List.of(1001L, 1001L));
-
-		assertEquals(1, out.get("total"));
-	}
-
-	@Test
-	void listForFront_rejectsMissingGoodsAndItem() {
-		assertThrows(BadRequestException.class, () -> service.listForFront(1L, null, null, List.of(1L)));
+	void listForFront_rejectsNonPositiveGoodsIdOrFaqIds() {
+		assertThrows(BadRequestException.class, () -> service.listForFront(1L, 0L, null, List.of()));
+		assertThrows(BadRequestException.class, () -> service.listForFront(1L, null, 0L, List.of()));
+		assertThrows(BadRequestException.class, () -> service.listForFront(1L, 50L, null, List.of(0L)));
 	}
 
 	@Test
