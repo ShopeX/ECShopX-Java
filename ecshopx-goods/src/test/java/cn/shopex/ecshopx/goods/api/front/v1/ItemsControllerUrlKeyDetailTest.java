@@ -25,7 +25,7 @@ import cn.shopex.ecshopx.goods.repository.ItemRelAttributesRepository;
 import cn.shopex.ecshopx.goods.repository.ItemsRelCatsRepository;
 import cn.shopex.ecshopx.goods.repository.ItemsRelPointAccessRepository;
 import cn.shopex.ecshopx.goods.repository.ItemsRepository;
-import cn.shopex.ecshopx.goods.service.GoodsKeywordsQueryService;
+import cn.shopex.ecshopx.goods.service.cart.WxappScanCodeAddCartService;
 import cn.shopex.ecshopx.goods.service.items.CrossBorderItemTaxDetailService;
 import cn.shopex.ecshopx.goods.service.items.DistributorItemsDetailMergeService;
 import cn.shopex.ecshopx.goods.service.items.GoodsExtConfigService;
@@ -38,10 +38,13 @@ import cn.shopex.ecshopx.goods.service.items.ItemsDetailVideoPicService;
 import cn.shopex.ecshopx.goods.service.items.ItemsMedicineService;
 import cn.shopex.ecshopx.goods.service.items.ItemsRelAttrValuesQueryService;
 import cn.shopex.ecshopx.goods.service.items.ItemsUserItemShareCheckService;
-import cn.shopex.ecshopx.goods.service.items.MemberPriceListQueryService;
 import cn.shopex.ecshopx.goods.service.items.OnlineRuleInventoryService;
 import cn.shopex.ecshopx.goods.service.items.PlatformItemsDetailCoreService;
 import cn.shopex.ecshopx.goods.service.items.SupplierItemsDetailCoreService;
+import cn.shopex.ecshopx.goods.service.items.WxappItemIntroService;
+import cn.shopex.ecshopx.goods.service.items.WxappItemsFavStatusService;
+import cn.shopex.ecshopx.goods.service.keywords.GoodsKeywordsQueryService;
+import cn.shopex.ecshopx.goods.service.memberprice.MemberPriceListQueryService;
 import cn.shopex.ecshopx.goods.service.wxapp.WxappGoodsItemShareInfoService;
 import cn.shopex.ecshopx.goods.service.wxapp.WxappGoodsItemsBatchService;
 import cn.shopex.ecshopx.goods.service.wxapp.WxappGoodsItemsDetailActivityMergeService;
@@ -54,9 +57,6 @@ import cn.shopex.ecshopx.goods.service.wxapp.WxappGoodsItemsFilterService;
 import cn.shopex.ecshopx.goods.service.wxapp.WxappGoodsItemsListService;
 import cn.shopex.ecshopx.goods.service.wxapp.WxappGoodsItemsPriceAndStoreService;
 import cn.shopex.ecshopx.goods.service.wxapp.WxappGoodsPresaleEnricher;
-import cn.shopex.ecshopx.goods.service.wxapp.WxappItemIntroService;
-import cn.shopex.ecshopx.goods.service.wxapp.WxappItemsFavStatusService;
-import cn.shopex.ecshopx.goods.service.wxapp.WxappScanCodeAddCartService;
 import cn.shopex.ecshopx.goods.service.wxapp.WxappShopItemsListService;
 import cn.shopex.ecshopx.members.service.account.MemberAccountService;
 import cn.shopex.ecshopx.orders.repository.ShippingTemplatesQueryRepository;
@@ -226,7 +226,7 @@ class ItemsControllerUrlKeyDetailTest {
 		ext.setSharePic("https://img/share.jpg");
 		ext.setShareTitle("OpenMove");
 		ext.setShareDesc("开放双耳");
-		when(goodsExtConfigRepository.getByCompanyAndGoodsId(COMPANY_ID, 101L)).thenReturn(ext);
+		when(goodsExtConfigRepository.findByCompanyAndGoodsId(COMPANY_ID, 101L)).thenReturn(ext);
 
 		ItemRelAttributesRepository relAttrRepo = mock(ItemRelAttributesRepository.class);
 		ItemsRelAttrValuesQueryService relAttrQuery = mock(ItemsRelAttrValuesQueryService.class);
@@ -238,9 +238,7 @@ class ItemsControllerUrlKeyDetailTest {
 		when(relAttrRepo.listByCompanyItemIdsAndAttributeType(COMPANY_ID, List.of(102L), "item_spec"))
 				.thenReturn(List.of());
 		when(relAttrQuery.assemble(eq(COMPANY_ID), org.mockito.ArgumentMatchers.anyList()))
-				.thenReturn(
-						new ItemsRelAttrValuesQueryService.ItemDetailAttrData(
-								Map.of(), List.of(), Map.of(), List.of(), List.of(), List.of(), Map.of()));
+				.thenReturn(new ItemsRelAttrValuesQueryService.ItemDetailAttrData());
 		PointMemberRuleReadService pointRule = mock(PointMemberRuleReadService.class);
 		when(pointRule.getPointRule(COMPANY_ID)).thenReturn(Map.of("access", "order"));
 

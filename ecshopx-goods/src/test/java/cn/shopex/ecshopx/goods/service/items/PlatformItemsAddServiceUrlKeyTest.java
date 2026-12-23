@@ -142,7 +142,7 @@ class PlatformItemsAddServiceUrlKeyTest {
 						})
 				.when(itemsRepository)
 				.insert(any(Items.class));
-		when(goodsExtConfigRepository.existsUrlKeyExcludingGoods(COMPANY_ID, "openmove", null))
+		when(goodsExtConfigRepository.existsUrlKeyExcludingGoods(COMPANY_ID, "openmove", 0L))
 				.thenReturn(false);
 		when(goodsExtConfigRepository.existsUrlKeyExcludingGoods(COMPANY_ID, "openmove", 201L))
 				.thenReturn(false);
@@ -171,7 +171,7 @@ class PlatformItemsAddServiceUrlKeyTest {
 
 	@Test
 	void addItemsTransactional_duplicateUrlKey_throwsResourceExceptionBeforeInsert() {
-		when(goodsExtConfigRepository.existsUrlKeyExcludingGoods(COMPANY_ID, "openmove", null))
+		when(goodsExtConfigRepository.existsUrlKeyExcludingGoods(COMPANY_ID, "openmove", 0L))
 				.thenReturn(true);
 
 		Map<String, Object> params = baseMultiSpecParams();

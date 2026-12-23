@@ -85,7 +85,7 @@ class GoodsExtConfigRepositoryTest {
 
 		repository.upsertPatch(1L, 101L, clearOnly);
 
-		verify(mapper, never()).insert(any());
+		verify(mapper, never()).insert(any(GoodsExtConfig.class));
 		verify(mapper, never()).update(any(), any());
 	}
 
@@ -95,7 +95,7 @@ class GoodsExtConfigRepositoryTest {
 		ExtPatch setSlug =
 				new ExtPatch(
 						true, "openmove", false, null, true, "https://cdn/s.png", true, "标题", true, "描述");
-		when(mapper.insert(any())).thenThrow(new DuplicateKeyException("uk_goods_ext_company_urlkey"));
+		when(mapper.insert(any(GoodsExtConfig.class))).thenThrow(new DuplicateKeyException("uk_goods_ext_company_urlkey"));
 
 		ResourceException ex =
 				assertThrows(ResourceException.class, () -> repository.upsertPatch(1L, 101L, setSlug));
