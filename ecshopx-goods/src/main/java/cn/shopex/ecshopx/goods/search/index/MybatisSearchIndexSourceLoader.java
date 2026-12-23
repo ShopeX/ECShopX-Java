@@ -200,9 +200,17 @@ public class MybatisSearchIndexSourceLoader implements SearchIndexSourceLoader {
 		GoodsPresaleConfig config = goodsPresaleConfigRepository.findByCompanyAndGoods(companyId, goodsId);
 		int now = (int) (System.currentTimeMillis() / 1000L);
 		boolean inPaymentWindow = GoodsListHasStockPolicy.presalePaymentInProgress(config, now);
-		long stockTotal =
-				skuRows.stream().mapToLong(it -> it.getPresaleStock() == null ? 0L : it.getPresaleStock().longValue()).sum();
+		long stockTotal = skuRows.stream().mapToLong(MybatisSearchIndexSourceLoader::availablePresaleStock).sum();
 		return new PresaleIndexSlice(inPaymentWindow, stockTotal);
+	}
+
+	private static long availablePresaleStock(Items item) {
+		if (item == null) {
+			return 0L;
+		}
+		long book = item.getPresaleStock() == null ? 0L : item.getPresaleStock().longValue();
+		long frozen = item.getPresaleStockFrozen() == null ? 0L : item.getPresaleStockFrozen().longValue();
+		return Math.max(0L, book - frozen);
 	}
 
 	private record PresaleIndexSlice(boolean paymentInProgress, long stockTotal) {}

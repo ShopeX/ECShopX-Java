@@ -23,6 +23,8 @@ import cn.shopex.ecshopx.distribution.domain.DistributorItems;
 import cn.shopex.ecshopx.distribution.mapper.DistributorItemsMapper;
 import cn.shopex.ecshopx.goods.domain.Items;
 import cn.shopex.ecshopx.goods.mapper.ItemsMapper;
+import cn.shopex.ecshopx.goods.search.DefaultItemIdResolver;
+import cn.shopex.ecshopx.goods.search.sync.GoodsSearchIndexDirtyFanout;
 import cn.shopex.ecshopx.goods.service.items.ItemStoreService;
 import cn.shopex.ecshopx.goods.service.items.OnlineRuleInventoryService;
 import cn.shopex.ecshopx.goods.service.items.SupplierItemStoreService;
@@ -38,8 +40,10 @@ import cn.shopex.ecshopx.supplier.mapper.SupplierItemsMapper;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -76,6 +80,7 @@ public class OrderStockResourcePortImpl implements OrderStockResourcePort {
 	private final SupplierItemStoreService supplierItemStoreService;
 	private final OnlineRuleInventoryService onlineRuleInventoryService;
 	private final StringRedisTemplate companysRedisTemplate;
+	private final GoodsSearchIndexDirtyFanout goodsSearchIndexDirtyFanout;
 
 	private int lastBook;
 	private int lastFrozen;
@@ -91,7 +96,8 @@ public class OrderStockResourcePortImpl implements OrderStockResourcePort {
 			ItemStoreService itemStoreService,
 			SupplierItemStoreService supplierItemStoreService,
 			OnlineRuleInventoryService onlineRuleInventoryService,
-			@Qualifier("companysRedisTemplate") StringRedisTemplate companysRedisTemplate) {
+			@Qualifier("companysRedisTemplate") StringRedisTemplate companysRedisTemplate,
+			GoodsSearchIndexDirtyFanout goodsSearchIndexDirtyFanout) {
 		this.itemsMapper = itemsMapper;
 		this.distributorItemsMapper = distributorItemsMapper;
 		this.supplierItemsMapper = supplierItemsMapper;
@@ -103,6 +109,7 @@ public class OrderStockResourcePortImpl implements OrderStockResourcePort {
 		this.supplierItemStoreService = supplierItemStoreService;
 		this.onlineRuleInventoryService = onlineRuleInventoryService;
 		this.companysRedisTemplate = companysRedisTemplate;
+		this.goodsSearchIndexDirtyFanout = goodsSearchIndexDirtyFanout;
 	}
 
 	int lastBook() {
@@ -433,6 +440,69 @@ public class OrderStockResourcePortImpl implements OrderStockResourcePort {
 			}
 			applyPlatformPool(companyId, line, action);
 		}
+		if (action != StockAction.MIGRATE_LEGACY) {
+			scheduleSearchIndexForGoodsLines(companyId, lines);
+		}
+	}
+
+	/** 账面或冻结变化后刷新商品 ES：SKU store / has_stock / 预售可售合计。 */
+	private void scheduleSearchIndexForGoodsLines(long companyId, List<OrderResourceLine> lines) {
+		if (goodsSearchIndexDirtyFanout == null || lines == null || lines.isEmpty()) {
+			return;
+		}
+		Set<Long> defaultItemIds = new LinkedHashSet<>();
+		for (OrderResourceLine line : lines) {
+			if (!affectsGoodsSearchStock(line)) {
+				continue;
+			}
+			try {
+				long defaultItemId = defaultItemIdOf(companyId, line.getItemId());
+				if (defaultItemId > 0L) {
+					defaultItemIds.add(defaultItemId);
+				}
+			} catch (RuntimeException e) {
+				log.warn(
+						"schedule search index after stock change failed companyId={} itemId={}",
+						companyId,
+						line.getItemId(),
+						e);
+			}
+		}
+		for (long defaultItemId : defaultItemIds) {
+			goodsSearchIndexDirtyFanout.scheduleUpsertForDefaultItem(companyId, defaultItemId);
+		}
+	}
+
+	private long defaultItemIdOf(long companyId, long itemId) {
+		Items row =
+				itemsMapper.selectOne(
+						new LambdaQueryWrapper<Items>()
+								.eq(Items::getCompanyId, companyId)
+								.eq(Items::getItemId, itemId)
+								.last("LIMIT 1"));
+		if (row == null) {
+			return itemId;
+		}
+		return DefaultItemIdResolver.resolve(row);
+	}
+
+	private static boolean affectsGoodsSearchStock(OrderResourceLine line) {
+		if (line == null || line.getQty() <= 0 || line.getItemId() <= 0L) {
+			return false;
+		}
+		String poolSkip = line.getPoolType() == null ? "" : line.getPoolType().trim().toUpperCase(Locale.ROOT);
+		if ("LIMIT".equals(poolSkip) || "SECKILL_QUOTA".equals(poolSkip) || "POINTSMALL".equals(poolSkip)) {
+			return false;
+		}
+		if (line.isPresale()) {
+			return true;
+		}
+		String orderClass = line.getOrderClass() == null ? "" : line.getOrderClass().toLowerCase(Locale.ROOT);
+		return !"pointsmall".equals(orderClass)
+				&& !"seckill".equals(orderClass)
+				&& !"groups".equals(orderClass)
+				&& !"employee_purchase".equals(orderClass)
+				&& !"normal_employee_purchase".equals(orderClass);
 	}
 
 	private void applyPlatformPool(long companyId, OrderResourceLine line, StockAction action) {
@@ -760,6 +830,26 @@ public class OrderStockResourcePortImpl implements OrderStockResourcePort {
 			}
 			default -> throw new IllegalStateException("unexpected action");
 		}
+		mirrorSupplierPresaleOntoPlatform(companyId, line.getItemId(), qty, action);
+	}
+
+	private void mirrorSupplierPresaleOntoPlatform(long companyId, long itemId, int qty, StockAction action) {
+		Items platform =
+				itemsMapper.selectOne(
+						new LambdaQueryWrapper<Items>()
+								.eq(Items::getCompanyId, companyId)
+								.eq(Items::getItemId, itemId)
+								.last("LIMIT 1"));
+		if (platform == null) {
+			return;
+		}
+		mutatePresaleItems(
+				companyId,
+				itemId,
+				intVal(platform.getPresaleStock()),
+				intVal(platform.getPresaleStockFrozen()),
+				qty,
+				action);
 	}
 
 	private void mutatePresaleItems(long companyId, long itemId, int book, int frozen, int qty, StockAction action) {

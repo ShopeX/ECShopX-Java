@@ -70,8 +70,56 @@ class OrderStockResourcePortImplTest {
 	@Mock
 	private HashOperations<String, Object, Object> hashOperations;
 
+	@Mock
+	private cn.shopex.ecshopx.goods.search.sync.GoodsSearchIndexDirtyFanout goodsSearchIndexDirtyFanout;
+
 	@InjectMocks
 	private OrderStockResourcePortImpl port;
+
+	@Test
+	void freezeStock_schedulesSearchIndexUpsertForPlatformItem() {
+		when(itemsMapper.selectOne(any())).thenReturn(item(16L, 10, 0));
+		when(itemsMapper.update(any(), any())).thenReturn(1);
+		port.freezeStock(1L, 100L, List.of(line(16L, 3)));
+		verify(goodsSearchIndexDirtyFanout).scheduleUpsertForDefaultItem(1L, 16L);
+	}
+
+	@Test
+	void releaseStock_schedulesSearchIndexUpsertForPlatformItem() {
+		when(itemsMapper.selectOne(any())).thenReturn(item(16L, 8, 1));
+		when(itemsMapper.update(any(), any())).thenReturn(1);
+		port.releaseStock(1L, 100L, List.of(line(16L, 1)));
+		verify(goodsSearchIndexDirtyFanout).scheduleUpsertForDefaultItem(1L, 16L);
+	}
+
+	@Test
+	void fulfillStock_schedulesSearchIndexUpsertForPlatformItem() {
+		when(itemsMapper.selectOne(any())).thenReturn(item(16L, 10, 3));
+		when(itemsMapper.update(any(), any())).thenReturn(1);
+		port.fulfillStock(1L, 100L, List.of(line(16L, 2)));
+		verify(goodsSearchIndexDirtyFanout).scheduleUpsertForDefaultItem(1L, 16L);
+	}
+
+	@Test
+	void freezeStock_doesNotScheduleSearchIndexWhenAvailableInsufficient() {
+		when(itemsMapper.selectOne(any())).thenReturn(item(16L, 10, 8));
+		assertThrows(ResourceException.class, () -> port.freezeStock(1L, 100L, List.of(line(16L, 3))));
+		verify(goodsSearchIndexDirtyFanout, never()).scheduleUpsertForDefaultItem(org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.anyLong());
+	}
+
+	@Test
+	void employeeActivityFreeze_doesNotScheduleGoodsSearchIndex() {
+		when(jdbcTemplate.queryForObject(any(String.class), eq(Integer.class), eq(1L), eq(7L), eq(16L)))
+				.thenReturn(10, 2);
+		when(jdbcTemplate.update(any(String.class), eq(3), eq(1L), eq(7L), eq(16L), eq(3))).thenReturn(1);
+		when(companysRedisTemplate.opsForHash()).thenReturn(hashOperations);
+		when(hashOperations.get("employeePurchaseActivityItemStore:1:7", "store_16")).thenReturn("8");
+		when(hashOperations.increment("employeePurchaseActivityItemStore:1:7", "store_16", -3L)).thenReturn(5L);
+		OrderResourceLine line = new OrderResourceLine(
+				1L, 16L, 3, "PLATFORM", 0L, 7L, 0, "logistics", "employee_purchase", false, false);
+		port.freezeStock(1L, 100L, List.of(line));
+		verify(goodsSearchIndexDirtyFanout, never()).scheduleUpsertForDefaultItem(org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.anyLong());
+	}
 
 	@Test
 	void freezeIncreasesFrozenAndKeepsBook() {
@@ -217,6 +265,23 @@ class OrderStockResourcePortImplTest {
 	}
 
 	@Test
+	void supplierPresaleFreeze_mirrorsFrozenOntoPlatformSku() {
+		Items platform = item(16L, 0, 0);
+		platform.setSupplierItemId(99);
+		platform.setPresaleStock(10);
+		platform.setPresaleStockFrozen(0);
+		when(itemsMapper.selectOne(any())).thenReturn(platform);
+		when(supplierItemsMapper.selectOne(any())).thenReturn(supplierPresaleItem(99L, 10, 0));
+		when(supplierItemsMapper.update(any(), any())).thenReturn(1);
+		when(itemsMapper.update(any(), any())).thenReturn(1);
+		OrderResourceLine line =
+				new OrderResourceLine(1L, 16L, 4, "SUPPLIER", 0L, 0L, 0, "logistics", "normal", true, false);
+		port.freezeStock(1L, 100L, List.of(line));
+		verify(itemsMapper).update(any(), any());
+		verify(goodsSearchIndexDirtyFanout).scheduleUpsertForDefaultItem(1L, 16L);
+	}
+
+	@Test
 	void supplierPoolFreezeUsesSupplierItems() {
 		Items platform = item(16L, 0, 0);
 		platform.setSupplierItemId(99);
@@ -255,6 +320,13 @@ class OrderStockResourcePortImplTest {
 		row.setCompanyId(1L);
 		row.setStore(store);
 		row.setStoreFrozen(frozen);
+		return row;
+	}
+
+	private static SupplierItems supplierPresaleItem(long supplierItemId, int store, int frozen) {
+		SupplierItems row = supplierItem(supplierItemId, store, frozen);
+		row.setPresaleStock(store);
+		row.setPresaleStockFrozen(frozen);
 		return row;
 	}
 

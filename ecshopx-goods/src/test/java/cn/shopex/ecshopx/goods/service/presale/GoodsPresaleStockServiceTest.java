@@ -33,12 +33,18 @@ class GoodsPresaleStockServiceTest {
 	@Mock SupplierItemsAttrListRepository supplierItemsAttrListRepository;
 	@Mock GoodsPresaleSupplierEndTargetResolver supplierEndTargetResolver;
 
+	@Mock cn.shopex.ecshopx.goods.search.sync.GoodsSearchIndexDirtyFanout goodsSearchIndexDirtyFanout;
+
 	GoodsPresaleStockService service;
 
 	@BeforeEach
 	void setUp() {
 		service = new GoodsPresaleStockService(
-				itemsRepository, supplierItemsRepository, supplierItemsAttrListRepository, supplierEndTargetResolver);
+				itemsRepository,
+				supplierItemsRepository,
+				supplierItemsAttrListRepository,
+				supplierEndTargetResolver,
+				goodsSearchIndexDirtyFanout);
 	}
 
 	/** F-205 AC-003：负数、超上限、缺失值都拒绝。 */
@@ -184,6 +190,35 @@ class GoodsPresaleStockServiceTest {
 
 		assertThat(n).isEqualTo(1);
 		verify(itemsRepository).updatePresaleStockByCompanyAndItem(COMPANY_ID, 8240L, 10);
+		verify(goodsSearchIndexDirtyFanout).scheduleUpsertForDefaultItem(COMPANY_ID, 8240L);
+	}
+
+	@Test
+	void releasePresaleStock_schedulesSearchIndexUpsert() {
+		Items sku = new Items();
+		sku.setItemId(9L);
+		sku.setCompanyId(COMPANY_ID);
+		sku.setDefaultItemId(9L);
+		when(itemsRepository.increasePresaleStock(9L, 2)).thenReturn(1);
+		when(itemsRepository.findByItemId(9L)).thenReturn(sku);
+
+		assertThat(service.release(9L, 2)).isEqualTo(1);
+		verify(goodsSearchIndexDirtyFanout).scheduleUpsertForDefaultItem(COMPANY_ID, 9L);
+	}
+
+	@Test
+	void clearByGoods_schedulesSearchIndexUpsert() {
+		when(itemsRepository.clearPresaleStockByCompanyAndGoods(COMPANY_ID, GOODS_ID)).thenReturn(2);
+		when(supplierEndTargetResolver.resolveSupplierItemIds(COMPANY_ID, GOODS_ID)).thenReturn(List.of(11L, 12L));
+		when(supplierItemsRepository.clearPresaleStockByCompanyAndItemIds(COMPANY_ID, List.of(11L, 12L)))
+				.thenReturn(3);
+		Items sku = new Items();
+		sku.setItemId(8240L);
+		sku.setDefaultItemId(8240L);
+		when(itemsRepository.listByCompanyIdAndGoodsId(COMPANY_ID, GOODS_ID, false)).thenReturn(List.of(sku));
+
+		assertThat(service.clearByGoods(COMPANY_ID, GOODS_ID)).isEqualTo(5);
+		verify(goodsSearchIndexDirtyFanout).scheduleUpsertForDefaultItem(COMPANY_ID, 8240L);
 	}
 
 	/** AC-006：清零委托仓储按商品清零。 */

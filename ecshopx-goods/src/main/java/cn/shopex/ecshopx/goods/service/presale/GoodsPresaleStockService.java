@@ -17,7 +17,10 @@
 package cn.shopex.ecshopx.goods.service.presale;
 
 import cn.shopex.ecshopx.common.exception.ResourceException;
+import cn.shopex.ecshopx.goods.domain.Items;
 import cn.shopex.ecshopx.goods.repository.ItemsRepository;
+import cn.shopex.ecshopx.goods.search.DefaultItemIdResolver;
+import cn.shopex.ecshopx.goods.search.sync.GoodsSearchIndexDirtyFanout;
 import cn.shopex.ecshopx.supplier.domain.SupplierItems;
 import cn.shopex.ecshopx.supplier.domain.SupplierItemsAttr;
 import cn.shopex.ecshopx.supplier.repository.SupplierItemsAttrListRepository;
@@ -56,16 +59,19 @@ public class GoodsPresaleStockService {
 	private final SupplierItemsRepository supplierItemsRepository;
 	private final SupplierItemsAttrListRepository supplierItemsAttrListRepository;
 	private final GoodsPresaleSupplierEndTargetResolver supplierEndTargetResolver;
+	private final GoodsSearchIndexDirtyFanout goodsSearchIndexDirtyFanout;
 
 	public GoodsPresaleStockService(
 			ItemsRepository itemsRepository,
 			SupplierItemsRepository supplierItemsRepository,
 			SupplierItemsAttrListRepository supplierItemsAttrListRepository,
-			GoodsPresaleSupplierEndTargetResolver supplierEndTargetResolver) {
+			GoodsPresaleSupplierEndTargetResolver supplierEndTargetResolver,
+			GoodsSearchIndexDirtyFanout goodsSearchIndexDirtyFanout) {
 		this.itemsRepository = itemsRepository;
 		this.supplierItemsRepository = supplierItemsRepository;
 		this.supplierItemsAttrListRepository = supplierItemsAttrListRepository;
 		this.supplierEndTargetResolver = supplierEndTargetResolver;
+		this.goodsSearchIndexDirtyFanout = goodsSearchIndexDirtyFanout;
 	}
 
 	/**
@@ -90,6 +96,7 @@ public class GoodsPresaleStockService {
 		for (Map.Entry<Long, Integer> e : stockByItemId.entrySet()) {
 			itemsRepository.updatePresaleStockByCompanyAndItem(companyId, e.getKey(), e.getValue());
 		}
+		scheduleSearchIndexForGoods(companyId, goodsId);
 	}
 
 	/**
@@ -119,6 +126,7 @@ public class GoodsPresaleStockService {
 		for (Map.Entry<Long, Integer> e : stockByItemId.entrySet()) {
 			itemsRepository.updatePresaleStockByCompanyAndItem(companyId, e.getKey(), e.getValue());
 		}
+		scheduleSearchIndexForGoods(companyId, goodsId);
 		return stockByItemId.size();
 	}
 
@@ -156,6 +164,7 @@ public class GoodsPresaleStockService {
 			}
 			n++;
 		}
+		scheduleSearchIndexForGoods(companyId, goodsId);
 		return n;
 	}
 
@@ -471,12 +480,20 @@ public class GoodsPresaleStockService {
 
 	/** 预售下单扣减，库存不足返回 false（AC-005；条件原子更新，并发下不为负）。 */
 	public boolean tryDecrease(long itemId, int qty) {
-		return itemsRepository.decreasePresaleStock(itemId, qty);
+		boolean ok = itemsRepository.decreasePresaleStock(itemId, qty);
+		if (ok) {
+			scheduleSearchIndexForItem(itemId);
+		}
+		return ok;
 	}
 
 	/** 释放/回补预售库存（超时释放、取消；不碰普通库存）。 */
 	public int release(long itemId, int qty) {
-		return itemsRepository.increasePresaleStock(itemId, qty);
+		int rows = itemsRepository.increasePresaleStock(itemId, qty);
+		if (rows > 0) {
+			scheduleSearchIndexForItem(itemId);
+		}
+		return rows;
 	}
 
 	/** 预售结束清零该商品全部 SKU 预售库存（AC-006），平台与供应商 SKU 均清零，返回受影响行数合计。 */
@@ -484,6 +501,38 @@ public class GoodsPresaleStockService {
 		int platform = itemsRepository.clearPresaleStockByCompanyAndGoods(companyId, goodsId);
 		var supplierItemIds = supplierEndTargetResolver.resolveSupplierItemIds(companyId, goodsId);
 		int supplier = supplierItemsRepository.clearPresaleStockByCompanyAndItemIds(companyId, supplierItemIds);
+		scheduleSearchIndexForGoods(companyId, goodsId);
 		return platform + supplier;
+	}
+
+	private void scheduleSearchIndexForGoods(long companyId, long goodsId) {
+		if (goodsSearchIndexDirtyFanout == null || companyId <= 0L || goodsId <= 0L) {
+			return;
+		}
+		List<Items> skus = itemsRepository.listByCompanyIdAndGoodsId(companyId, goodsId, false);
+		if (skus == null || skus.isEmpty()) {
+			return;
+		}
+		Set<Long> defaultItemIds = skus.stream()
+				.map(DefaultItemIdResolver::resolve)
+				.filter(id -> id > 0L)
+				.collect(Collectors.toCollection(java.util.LinkedHashSet::new));
+		for (long defaultItemId : defaultItemIds) {
+			goodsSearchIndexDirtyFanout.scheduleUpsertForDefaultItem(companyId, defaultItemId);
+		}
+	}
+
+	private void scheduleSearchIndexForItem(long itemId) {
+		if (goodsSearchIndexDirtyFanout == null || itemId <= 0L) {
+			return;
+		}
+		Items row = itemsRepository.findByItemId(itemId);
+		if (row == null || row.getCompanyId() == null || row.getCompanyId() <= 0L) {
+			return;
+		}
+		long defaultItemId = DefaultItemIdResolver.resolve(row);
+		if (defaultItemId > 0L) {
+			goodsSearchIndexDirtyFanout.scheduleUpsertForDefaultItem(row.getCompanyId(), defaultItemId);
+		}
 	}
 }

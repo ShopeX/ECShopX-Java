@@ -323,7 +323,8 @@ class OrderStockCancelTransactionRedisTest {
 				ItemStoreService itemStoreService,
 				SupplierItemStoreService supplierItemStoreService,
 				OnlineRuleInventoryService onlineRuleInventoryService,
-				StringRedisTemplate companysRedisTemplate) {
+				StringRedisTemplate companysRedisTemplate,
+				cn.shopex.ecshopx.goods.search.sync.GoodsSearchIndexDirtyFanout goodsSearchIndexDirtyFanout) {
 			return new OrderStockResourcePortImpl(
 					itemsMapper,
 					distributorItemsMapper,
@@ -335,7 +336,13 @@ class OrderStockCancelTransactionRedisTest {
 					itemStoreService,
 					supplierItemStoreService,
 					onlineRuleInventoryService,
-					companysRedisTemplate);
+					companysRedisTemplate,
+					goodsSearchIndexDirtyFanout);
+		}
+
+		@Bean
+		cn.shopex.ecshopx.goods.search.sync.GoodsSearchIndexDirtyFanout goodsSearchIndexDirtyFanout() {
+			return mock(cn.shopex.ecshopx.goods.search.sync.GoodsSearchIndexDirtyFanout.class);
 		}
 	}
 }

@@ -35,14 +35,17 @@ public class ItemStoreUpdatedSearchIndexDispatchListener implements DispatchList
 	private final ItemCompanyIdResolver itemCompanyIdResolver;
 	private final ItemsRepository itemsRepository;
 	private final SearchIndexSyncScheduler searchIndexSyncScheduler;
+	private final GoodsSearchIndexDirtyFanout goodsSearchIndexDirtyFanout;
 
 	public ItemStoreUpdatedSearchIndexDispatchListener(
 			ItemCompanyIdResolver itemCompanyIdResolver,
 			ItemsRepository itemsRepository,
-			SearchIndexSyncScheduler searchIndexSyncScheduler) {
+			SearchIndexSyncScheduler searchIndexSyncScheduler,
+			GoodsSearchIndexDirtyFanout goodsSearchIndexDirtyFanout) {
 		this.itemCompanyIdResolver = itemCompanyIdResolver;
 		this.itemsRepository = itemsRepository;
 		this.searchIndexSyncScheduler = searchIndexSyncScheduler;
+		this.goodsSearchIndexDirtyFanout = goodsSearchIndexDirtyFanout;
 	}
 
 	@Override
@@ -58,7 +61,11 @@ public class ItemStoreUpdatedSearchIndexDispatchListener implements DispatchList
 			if (defaultItemId <= 0) {
 				return;
 			}
-			searchIndexSyncScheduler.scheduleUpsert(companyId.get(), distributorId, defaultItemId);
+			if (distributorId <= 0L) {
+				goodsSearchIndexDirtyFanout.scheduleUpsertForDefaultItem(companyId.get(), defaultItemId);
+			} else {
+				searchIndexSyncScheduler.scheduleUpsert(companyId.get(), distributorId, defaultItemId);
+			}
 		} catch (RuntimeException e) {
 			log.warn("item store search index schedule failed payload={}", payload, e);
 		}

@@ -115,6 +115,7 @@ public class ItemStoreService {
 			redisTemplate.opsForValue().increment(redisKey, num);
 			return false;
 		}
+		itemStoreUpdatedEventBusPublisher.publish(itemId, storeInt, redisDistributorId);
 		return true;
 	}
 
