@@ -139,13 +139,15 @@ public class WxappOrderCreateService {
 
 		Map<String, Object> result = wxappOrderTypeRegistry.create(ctx);
 
-		if (epidemicPayload != null) {
-			orderEpidemicRegisterWxappAfterOrderService.run(epidemicPayload, result);
-		}
-
 		if (Boolean.FALSE.equals(result.get("order_created"))) {
 			hydrateCurrency(companyId, result);
-			return buildCheckoutOnlyCreateOrderPayResult(params, result, companyId, userId, sessionAuth);
+			LinkedHashMap<String, Object> out = buildCheckoutOnlyOrderNewResponse(companyId, params, result);
+			wxappOrderNewCreateResponsePayFieldsEnricher.enrich(companyId, out);
+			return out;
+		}
+
+		if (epidemicPayload != null) {
+			orderEpidemicRegisterWxappAfterOrderService.run(epidemicPayload, result);
 		}
 
 		publishWxappOrderCreatedOrderProcessLog(companyId, userId, result, params);
@@ -371,21 +373,6 @@ public class WxappOrderCreateService {
 		return out;
 	}
 
-	private Map<String, Object> buildCheckoutOnlyCreateOrderPayResult(
-			Map<String, Object> params,
-			Map<String, Object> result,
-			long companyId,
-			long userId,
-			Map<String, Object> sessionAuth) {
-		Map<String, Object> authInfo = buildAuthInfo(sessionAuth, userId, companyId);
-		String orderType = stringVal(params.get("order_type")).toLowerCase(Locale.ROOT);
-		Map<String, Object> data = buildCheckoutPaymentData(params, result, companyId, userId, authInfo, orderType);
-		Map<String, Object> payResult = ordersPaymentDoPaymentService.doPayment(authInfo, data, false);
-		payResult.put("team_id", result.get("team_id"));
-		payResult.put("order_created", false);
-		return payResult;
-	}
-
 	private LinkedHashMap<String, Object> buildCheckoutOnlyOrderNewResponse(
 			long companyId, Map<String, Object> params, Map<String, Object> result) {
 		LinkedHashMap<String, Object> out = new LinkedHashMap<>();
@@ -408,66 +395,6 @@ public class WxappOrderCreateService {
 		copyIfPresent(out, result, "fee_rate");
 		copyIfPresent(out, result, "fee_symbol");
 		return out;
-	}
-
-	private Map<String, Object> buildCheckoutPaymentData(
-			Map<String, Object> params,
-			Map<String, Object> result,
-			long companyId,
-			long userId,
-			Map<String, Object> authInfo,
-			String orderType) {
-		long distributorId = longVal(params.get("distributor_id"));
-		Map<String, Object> distributorInfo = Map.of();
-		if (distributorId > 0L) {
-			distributorInfo =
-					distributorGetInfoSimpleByDistributorIdPort.getInfoSimpleByDistributorId(companyId, distributorId);
-		}
-		String payType = stringVal(params.get("pay_type")).toLowerCase(Locale.ROOT);
-		if (!StringUtils.hasText(payType)) {
-			payType = stringVal(result.get("pay_type")).toLowerCase(Locale.ROOT);
-		}
-		Map<String, Object> data = new LinkedHashMap<>();
-		data.put("company_id", companyId);
-		data.put("user_id", userId);
-		data.put("total_fee", parseFeeToInt(result.get("total_fee")));
-		data.put("detail", stringVal(result.get("title")));
-		data.put("body", stringVal(result.get("title")));
-		data.put("order_id", "");
-		data.put("order_id_numeric", 0L);
-		data.put("open_id", stringVal(authInfo.get("open_id")));
-		data.put("wxa_appid", stringVal(authInfo.get("wxapp_appid")));
-		data.put("mobile", stringVal(params.get("mobile")));
-		data.put("pay_type", payType);
-		int payFee =
-				"point".equals(payType)
-						? parseFeeToInt(result.get("point"))
-						: parseFeeToInt(
-								result.get("prepaid_payable_fee") != null
-												&& parseFeeToInt(result.get("prepaid_payable_fee")) > 0
-										? result.get("prepaid_payable_fee")
-										: result.get("total_fee"));
-		data.put("pay_fee", payFee);
-		data.put("discount_fee", parseFeeToInt(result.get("discount_fee")));
-		data.put("discount_info", result.get("discount_info"));
-		data.put("fee_rate", result.get("fee_rate"));
-		data.put("fee_type", stringVal(result.get("fee_type")));
-		data.put("fee_symbol", stringVal(result.get("fee_symbol")));
-		data.put("shop_id", longVal(result.get("shop_id")));
-		data.put("distributor_id", longVal(result.get("distributor_id")));
-		data.put("trade_source_type", orderType);
-		data.put("return_url", stringVal(params.get("return_url")));
-		data.put("distributor_info", distributorInfo);
-		int pointAmt = parseFeeToInt(result.get("point"));
-		data.put("point", pointAmt);
-		data.put("point_amount", pointAmt);
-		int ps = parseFeeToInt(result.get("prescription_status"));
-		data.put("is_create_prescription_order", ps > 0 ? 1 : 0);
-		data.put("client_ip", stringVal(params.get("client_ip")));
-		data.put("pay_channel", stringVal(params.get("pay_channel")));
-		copyIfPresent(data, result, "checkout_params");
-		copyIfPresent(data, result, "checkout_order_data");
-		return data;
 	}
 
 	private static void copyIfPresent(Map<String, Object> dest, Map<String, Object> src, String key) {

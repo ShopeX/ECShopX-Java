@@ -41,6 +41,19 @@ class OrderCheckoutRestoreServiceTest {
 	}
 
 	@Test
+	void emptyGoodsFingerprintsDoNotRestoreSnapshot() {
+		OrderCheckoutSnapshot snap = new OrderCheckoutSnapshot();
+		snap.setSnapshotId(11L);
+		snap.setOrderDataJson("{}");
+		when(snapshotService.findActive(1L, 9L, OrderCheckoutSnapshotStatus.SCOPE_FRONT))
+				.thenReturn(Optional.of(snap));
+		Map<String, Object> restored =
+				restoreService.restoreFrontCheckout(1L, 9L, Map.of("total_fee", 100));
+		assertEquals(false, restored.get("restore_snapshot"));
+		assertEquals(true, restored.get("keep_old_snapshot"));
+	}
+
+	@Test
 	void changedGoodsKeepsOldSnapshotButShowsCurrentCart() {
 		OrderCheckoutSnapshot snap = new OrderCheckoutSnapshot();
 		snap.setSnapshotId(11L);

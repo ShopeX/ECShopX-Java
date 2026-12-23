@@ -33,7 +33,12 @@ public class OrderCheckoutRestoreService {
 			return Map.of("restore_snapshot", false, "checkout", currentCart);
 		}
 		OrderCheckoutSnapshot snap = active.get();
-		boolean sameGoods = goodsFingerprint(snap).equals(goodsFingerprint(currentCart));
+		String snapGoods = goodsFingerprint(snap);
+		String cartGoods = goodsFingerprint(currentCart);
+		boolean sameGoods =
+				goodsFingerprintComparable(snapGoods)
+						&& goodsFingerprintComparable(cartGoods)
+						&& snapGoods.equals(cartGoods);
 		if (sameGoods) {
 			return Map.of(
 					"restore_snapshot", true,
@@ -50,6 +55,10 @@ public class OrderCheckoutRestoreService {
 
 	static String goodsFingerprint(OrderCheckoutSnapshot snap) {
 		return goodsFingerprint(parseJsonMap(snap != null ? snap.getOrderDataJson() : null));
+	}
+
+	static boolean goodsFingerprintComparable(String fingerprint) {
+		return fingerprint != null && !fingerprint.isEmpty();
 	}
 
 	static String goodsFingerprint(Map<String, Object> source) {
