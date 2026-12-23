@@ -45,15 +45,18 @@ public class OrderCheckoutSnapshotService {
 			String paramsJson,
 			String orderDataJson) {
 		Optional<OrderCheckoutSnapshot> active = findActive(companyId, userId, scope);
-		if (active.isPresent()
-				&& OrderCheckoutSnapshotStatus.PAYING.equals(active.get().getStatus())) {
-			return active.get();
+		Optional<OrderCheckoutSnapshot> paying = activePayingSnapshot(active);
+		if (paying.isPresent()) {
+			return paying.get();
 		}
-		if (active.isPresent()
-				&& OrderCheckoutSnapshotStatus.PAID_WAIT_ORDER.equals(active.get().getStatus())) {
-			throw new ResourceException("支付处理中，请稍后查询");
-		}
+		throwIfPaidWaitOrder(active);
 		return withLock(companyId, userId, scope, () -> {
+			Optional<OrderCheckoutSnapshot> underLock = findActive(companyId, userId, scope);
+			Optional<OrderCheckoutSnapshot> payingUnderLock = activePayingSnapshot(underLock);
+			if (payingUnderLock.isPresent()) {
+				return payingUnderLock.get();
+			}
+			throwIfPaidWaitOrder(underLock);
 			long snapshotId = normalOrderNumericIdService.generate(userId);
 			long reservedOrderId = normalOrderNumericIdService.generate(userId);
 			OrderCheckoutSnapshot snap = new OrderCheckoutSnapshot();
@@ -105,7 +108,24 @@ public class OrderCheckoutSnapshotService {
 		return snap;
 	}
 
-	private <T> T withLock(long companyId, long userId, String scope, Supplier<T> action) {
+	private static Optional<OrderCheckoutSnapshot> activePayingSnapshot(
+			Optional<OrderCheckoutSnapshot> active) {
+		if (active.isPresent()
+				&& OrderCheckoutSnapshotStatus.PAYING.equals(active.get().getStatus())) {
+			return active;
+		}
+		return Optional.empty();
+	}
+
+	private static void throwIfPaidWaitOrder(Optional<OrderCheckoutSnapshot> active) {
+		if (active.isPresent()
+				&& OrderCheckoutSnapshotStatus.PAID_WAIT_ORDER.equals(active.get().getStatus())) {
+			throw new ResourceException("支付处理中，请稍后查询");
+		}
+	}
+
+	private OrderCheckoutSnapshot withLock(
+			long companyId, long userId, String scope, Supplier<OrderCheckoutSnapshot> action) {
 		String lockKey = LOCK_PREFIX + companyId + ":" + userId + ":" + scope;
 		String token = UUID.randomUUID().toString();
 		Boolean locked;
@@ -115,6 +135,11 @@ public class OrderCheckoutSnapshotService {
 			throw new ResourceException("订单处理繁忙，请稍后查询");
 		}
 		if (!Boolean.TRUE.equals(locked)) {
+			Optional<OrderCheckoutSnapshot> active = findActive(companyId, userId, scope);
+			Optional<OrderCheckoutSnapshot> paying = activePayingSnapshot(active);
+			if (paying.isPresent()) {
+				return paying.get();
+			}
 			throw new ResourceException("订单处理中，请稍后查询");
 		}
 		try {

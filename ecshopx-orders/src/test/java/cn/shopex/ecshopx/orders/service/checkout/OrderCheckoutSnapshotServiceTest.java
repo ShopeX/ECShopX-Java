@@ -5,6 +5,8 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import cn.shopex.ecshopx.common.exception.ResourceException;
@@ -37,6 +39,32 @@ class OrderCheckoutSnapshotServiceTest {
 		lenient()
 				.when(valueOps.setIfAbsent(anyString(), anyString(), any(Duration.class)))
 				.thenReturn(true);
+	}
+
+	@Test
+	void lockHeldThenExistingPayingSnapshotReturned() {
+		OrderCheckoutSnapshot existing = new OrderCheckoutSnapshot();
+		existing.setSnapshotId(11L);
+		existing.setStatus(OrderCheckoutSnapshotStatus.PAYING);
+		when(mapper.selectList(any())).thenReturn(List.of(), List.of(existing));
+		when(valueOps.setIfAbsent(anyString(), anyString(), any(Duration.class))).thenReturn(false);
+		OrderCheckoutSnapshot got = service.createPayingSnapshot(
+				1L, 2L, OrderCheckoutSnapshotStatus.SCOPE_FRONT, "wxpay", 100, 9999999999L, "{}", "{}");
+		assertEquals(11L, got.getSnapshotId());
+		verify(mapper, never()).insert(any(OrderCheckoutSnapshot.class));
+	}
+
+	@Test
+	void lockAcquiredRecheckReturnsPayingWithoutInsert() {
+		OrderCheckoutSnapshot existing = new OrderCheckoutSnapshot();
+		existing.setSnapshotId(11L);
+		existing.setStatus(OrderCheckoutSnapshotStatus.PAYING);
+		when(mapper.selectList(any())).thenReturn(List.of(), List.of(existing));
+		OrderCheckoutSnapshot got = service.createPayingSnapshot(
+				1L, 2L, OrderCheckoutSnapshotStatus.SCOPE_FRONT, "wxpay", 100, 9999999999L, "{}", "{}");
+		assertEquals(11L, got.getSnapshotId());
+		verify(mapper, never()).insert(any(OrderCheckoutSnapshot.class));
+		verify(idService, never()).generate(2L);
 	}
 
 	@Test
