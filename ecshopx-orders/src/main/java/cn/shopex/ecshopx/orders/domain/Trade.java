@@ -231,4 +231,7 @@ public class Trade {
     /** 斗拱分账手续费，以分为单位 */
     @MpField(value = "bspay_fee", columnType = "integer", nullable = true, comment = "斗拱分账手续费，以分为单位", defaultValue = "0")
     private Integer bspayFee = 0;
+
+    @MpField(value = "snapshot_id", columnType = "bigint", comment = "绑定的结算快照号")
+    private Long snapshotId;
 }
