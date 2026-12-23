@@ -10,9 +10,16 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import cn.shopex.ecshopx.orders.domain.OrderCheckoutSnapshot;
+import cn.shopex.ecshopx.orders.domain.Trade;
+import cn.shopex.ecshopx.orders.mapper.TradeMapper;
 import cn.shopex.ecshopx.orders.service.payment.OrdersPaymentDoPaymentService;
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import java.util.Map;
 import java.util.Optional;
+import org.apache.ibatis.builder.MapperBuilderAssistant;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
@@ -22,12 +29,28 @@ import org.mockito.junit.jupiter.MockitoExtension;
 @ExtendWith(MockitoExtension.class)
 class OrderCheckoutPayServiceFirstPayTest {
 
+	@BeforeAll
+	static void initMybatisPlusTableMetadata() {
+		MybatisConfiguration cfg = new MybatisConfiguration();
+		MapperBuilderAssistant assistant = new MapperBuilderAssistant(cfg, "");
+		TableInfoHelper.initTableInfo(assistant, Trade.class);
+	}
+
 	@Mock private OrderCheckoutSnapshotService snapshotService;
 	@Mock private OrderCheckoutResourceService resourceService;
 	@Mock private OrderCheckoutReplaceService replaceService;
 	@Mock private OrdersPaymentDoPaymentService paymentService;
 	@Mock private OrderCheckoutTimeoutService checkoutTimeoutService;
+	@Mock private TradeMapper tradeMapper;
+	@Mock private OrderCheckoutMaterializeService materializeService;
 	@InjectMocks private OrderCheckoutPayService service;
+
+	@BeforeEach
+	void stubTradeBindUpdate() {
+		org.mockito.Mockito.lenient()
+				.when(tradeMapper.update(org.mockito.ArgumentMatchers.isNull(), org.mockito.ArgumentMatchers.any()))
+				.thenReturn(1);
+	}
 
 	@Test
 	void occupyFailureDoesNotLaunchPayment() {
@@ -73,6 +96,37 @@ class OrderCheckoutPayServiceFirstPayTest {
 		verify(resourceService).occupy(snap);
 		verify(checkoutTimeoutService, never()).markPayFailedRetryable(any());
 		assertEquals("T9", result.get("trade_id"));
+	}
+
+	@Test
+	void localPaySuccessMaterializesCheckoutSnapshot() {
+		OrderCheckoutSnapshot snap = payingSnap();
+		when(snapshotService.findActive(anyLong(), anyLong(), any())).thenReturn(Optional.empty());
+		when(snapshotService.createPayingSnapshot(anyLong(), anyLong(), any(), any(), anyInt(), anyLong(), any(), any()))
+				.thenReturn(snap);
+		Trade trade = new Trade();
+		trade.setTradeId("T-deposit");
+		trade.setSnapshotId(11L);
+		trade.setTradeState("SUCCESS");
+		when(paymentService.doPayment(any(), any(), eq(false)))
+				.thenReturn(Map.of("pay_status", true, "trade_id", "T-deposit"));
+		when(tradeMapper.selectById("T-deposit")).thenReturn(trade);
+		service.payFrontCheckout(
+				Map.of("company_id", 1L),
+				Map.of(
+						"company_id",
+						1L,
+						"user_id",
+						9L,
+						"pay_type",
+						"deposit",
+						"total_fee",
+						100,
+						"checkout_params",
+						Map.of(),
+						"checkout_order_data",
+						Map.of()));
+		verify(materializeService).onPaidTrade(trade);
 	}
 
 	private static OrderCheckoutSnapshot payingSnap() {

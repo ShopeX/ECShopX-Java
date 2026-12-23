@@ -42,7 +42,7 @@ public class OrderCheckoutMaterializeCommitService {
 	@Transactional(propagation = Propagation.REQUIRES_NEW, rollbackFor = Exception.class)
 	public void materializeFromOccupied(OrderCheckoutSnapshot snap) {
 		persistGateway.persistReservedOrder(snap);
-		resourceService.confirmAfterOrder(snap);
+		maybeConfirmAssetsAfterMaterialize(snap);
 		snapshotService.markStatus(snap.getSnapshotId(), OrderCheckoutSnapshotStatus.ORDERED);
 	}
 
@@ -54,8 +54,16 @@ public class OrderCheckoutMaterializeCommitService {
 			throw new ResourceException("资源不足，无法完成建单");
 		}
 		persistGateway.persistReservedOrder(snap);
-		resourceService.confirmAfterOrder(snap);
+		maybeConfirmAssetsAfterMaterialize(snap);
 		snapshotService.markStatus(snap.getSnapshotId(), OrderCheckoutSnapshotStatus.ORDERED);
+	}
+
+	private void maybeConfirmAssetsAfterMaterialize(OrderCheckoutSnapshot snap) {
+		if (OrderCheckoutSnapshotPresaleSupport.shouldDeferAssetConfirmAfterMaterialize(
+				snap.getOrderDataJson())) {
+			return;
+		}
+		resourceService.confirmAfterOrder(snap);
 	}
 
 	@Transactional(propagation = Propagation.REQUIRES_NEW, rollbackFor = Exception.class)

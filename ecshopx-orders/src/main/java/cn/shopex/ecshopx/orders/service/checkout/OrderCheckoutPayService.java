@@ -30,6 +30,7 @@ public class OrderCheckoutPayService {
 	private final TradeMapper tradeMapper;
 	private final ObjectMapper objectMapper;
 	private final OrderCheckoutTimeoutService checkoutTimeoutService;
+	private final OrderCheckoutMaterializeService materializeService;
 
 	public OrderCheckoutPayService(
 			OrderCheckoutSnapshotService snapshotService,
@@ -39,7 +40,8 @@ public class OrderCheckoutPayService {
 			OrderValiditySettingRedisReadService validitySettingReadService,
 			TradeMapper tradeMapper,
 			ObjectMapper objectMapper,
-			OrderCheckoutTimeoutService checkoutTimeoutService) {
+			OrderCheckoutTimeoutService checkoutTimeoutService,
+			OrderCheckoutMaterializeService materializeService) {
 		this.snapshotService = snapshotService;
 		this.resourceService = resourceService;
 		this.replaceService = replaceService;
@@ -48,6 +50,7 @@ public class OrderCheckoutPayService {
 		this.tradeMapper = tradeMapper;
 		this.objectMapper = objectMapper;
 		this.checkoutTimeoutService = checkoutTimeoutService;
+		this.materializeService = materializeService;
 	}
 
 	public Map<String, Object> payFrontCheckout(Map<String, Object> authInfo, Map<String, Object> payData) {
@@ -148,7 +151,25 @@ public class OrderCheckoutPayService {
 			releaseOccupyAfterExplicitPayFail(snap);
 		}
 		bindTradeToSnapshot(snap, result);
+		maybeMaterializeAfterLocalPaySuccess(result);
 		return result;
+	}
+
+	private void maybeMaterializeAfterLocalPaySuccess(Map<String, Object> paymentResult) {
+		if (paymentResult == null || !Boolean.TRUE.equals(paymentResult.get("pay_status"))) {
+			return;
+		}
+		if (materializeService == null || tradeMapper == null) {
+			return;
+		}
+		String tradeId = extractTradeId(paymentResult);
+		if (!StringUtils.hasText(tradeId)) {
+			return;
+		}
+		Trade trade = tradeMapper.selectById(tradeId);
+		if (trade != null) {
+			materializeService.onPaidTrade(trade);
+		}
 	}
 
 	static boolean needsOccupyBeforePayment(

@@ -29,6 +29,7 @@ import cn.shopex.ecshopx.orders.domain.NormalOrders;
 import cn.shopex.ecshopx.orders.domain.Trade;
 import cn.shopex.ecshopx.orders.mapper.NormalOrdersMapper;
 import cn.shopex.ecshopx.orders.service.checkout.OrderCheckoutPayService;
+import cn.shopex.ecshopx.orders.service.checkout.OrderCheckoutSnapshotPresaleSupport;
 import cn.shopex.ecshopx.orders.service.checkout.OrderCheckoutTimeoutService;
 import cn.shopex.ecshopx.orders.service.setting.OrderValiditySettingRedisReadService;
 import cn.shopex.ecshopx.common.dispatch.OrdersTradeFinishDispatchPublisher;
@@ -328,6 +329,9 @@ public class OrdersPaymentDoPaymentService {
 		String nodeType = platformOrderId > 0
 				? presalePaymentStateService.resolveTradeNodeType(companyId, platformOrderId, payFee, payType)
 				: null;
+		if (nodeType == null) {
+			nodeType = OrderCheckoutSnapshotPresaleSupport.resolveTradeNodeTypeFromCheckoutData(data);
+		}
 		var match = pendingTradeMatch(companyId, orderId, payType, payFee, payChannel, tradeSourceType, nodeType);
 		if ("tail".equals(nodeType)) {
 			String depositTradeId = presalePaymentStateService.depositChannelTradeId(companyId, platformOrderId);
@@ -782,6 +786,10 @@ public class OrdersPaymentDoPaymentService {
 		row.setDetail(detail.isEmpty() ? body : detail);
 		row.setTimeStart(timeStart);
 		row.setMerchantId(merchantIdForTrade);
+		long checkoutSnapshotId = longVal(data.get("checkout_snapshot_id"));
+		if (checkoutSnapshotId > 0L) {
+			row.setSnapshotId(checkoutSnapshotId);
+		}
 		if (curFeeRate != null) {
 			row.setCurFeeRate(curFeeRate);
 			row.setCurFeeType(curFeeType != null ? curFeeType : "CNY");

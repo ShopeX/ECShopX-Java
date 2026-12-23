@@ -28,6 +28,7 @@ class OrderCheckoutPayServiceExplicitFailTest {
 	@Mock private OrderCheckoutReplaceService replaceService;
 	@Mock private OrdersPaymentDoPaymentService paymentService;
 	@Mock private OrderCheckoutTimeoutService checkoutTimeoutService;
+	@Mock private OrderCheckoutMaterializeService materializeService;
 	@InjectMocks private OrderCheckoutPayService service;
 
 	@Test

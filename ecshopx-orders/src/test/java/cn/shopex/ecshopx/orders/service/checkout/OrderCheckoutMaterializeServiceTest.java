@@ -52,6 +52,17 @@ class OrderCheckoutMaterializeServiceTest {
 	}
 
 	@Test
+	void presaleDepositPayAmountMatchesSnapshotTotalWithoutRefund() {
+		Trade trade = trade(11L, 200);
+		trade.setPayFee(200);
+		when(snapshotService.requireBySnapshotId(11L))
+				.thenReturn(snap(11L, OrderCheckoutSnapshotStatus.PAYING, 200));
+		service.onPaidTrade(trade);
+		verify(commitService).materializeFromOccupied(any());
+		verify(commitService, never()).refundTrade(any(), eq(11L), any());
+	}
+
+	@Test
 	void timedOutSnapshotReoccupiesAndMaterializes() {
 		Trade trade = trade(11L, 100);
 		OrderCheckoutSnapshot snap = snap(11L, OrderCheckoutSnapshotStatus.TIMED_OUT, 100);
