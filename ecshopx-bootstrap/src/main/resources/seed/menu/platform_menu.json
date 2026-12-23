@@ -4672,6 +4672,70 @@
     }
   },
   {
+    "shopmenu_id": 1160,
+    "company_id": 0,
+    "name": "FAQ",
+    "url": "/site/faq",
+    "sort": 5,
+    "is_menu": true,
+    "pid": 920,
+    "apis": null,
+    "icon": null,
+    "is_show": true,
+    "alias_name": "faq",
+    "version": 1,
+    "disabled": false,
+    "created": 1797923149,
+    "updated": 1797923182,
+    "level": 2,
+    "parent_name": "内容",
+    "isChildrenMenu": true,
+    "menu_type": [
+      "all"
+    ],
+    "name_lang": {
+      "zh-CN": "FAQ",
+      "en-CN": "",
+      "ar-SA": "",
+      "zh-TW": "",
+      "ja-JP": "",
+      "ru-RU": "",
+      "ko-KR": ""
+    }
+  },
+  {
+    "shopmenu_id": 1161,
+    "company_id": 0,
+    "name": "FAQ列表",
+    "url": "/site/faq/goodsfaq",
+    "sort": 1,
+    "is_menu": true,
+    "pid": 1160,
+    "apis": null,
+    "icon": null,
+    "is_show": true,
+    "alias_name": "goodsfaq",
+    "version": 1,
+    "disabled": false,
+    "created": 1797923176,
+    "updated": 1797923176,
+    "level": 3,
+    "parent_name": "FAQ",
+    "isChildrenMenu": false,
+    "menu_type": [
+      "all"
+    ],
+    "name_lang": {
+      "zh-CN": "FAQ列表",
+      "en-CN": "",
+      "ar-SA": "",
+      "zh-TW": "",
+      "ja-JP": "",
+      "ru-RU": "",
+      "ko-KR": ""
+    }
+  },
+  {
     "shopmenu_id": 934,
     "company_id": 0,
     "name": "用户评价",
