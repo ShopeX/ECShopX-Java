@@ -76,7 +76,12 @@ public final class OrderCheckoutSnapshotPresaleSupport {
 				return null;
 			}
 		}
-		JsonNode root = readRoot(json);
+		return resolveTradeNodeTypeFromOrderDataJson(json);
+	}
+
+	/** 从结账快照已保存的 {@code order_data_json} 推断预售节点类型。 */
+	public static String resolveTradeNodeTypeFromOrderDataJson(String orderDataJson) {
+		JsonNode root = readRoot(orderDataJson);
 		if (root == null || !isPresale(root)) {
 			return null;
 		}

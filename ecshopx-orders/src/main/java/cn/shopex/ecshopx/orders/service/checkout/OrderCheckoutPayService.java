@@ -74,6 +74,7 @@ public class OrderCheckoutPayService {
 		OrderCheckoutSnapshot snap;
 		long snapshotIdBeforeRepay;
 		boolean retryAfterPayFailure;
+		int snapshotPayFee = payFee;
 		if (continueAfterPaidPopup) {
 			try {
 				snap =
@@ -82,7 +83,7 @@ public class OrderCheckoutPayService {
 								userId,
 								OrderCheckoutSnapshotStatus.SCOPE_FRONT,
 								payType,
-								totalFee,
+								snapshotPayFee,
 								expireAt,
 								paramsJson,
 								orderDataJson);
@@ -99,13 +100,13 @@ public class OrderCheckoutPayService {
 		} else {
 			ResolveSnapshotResult resolved =
 					resolveOrCreateSnapshot(
-							companyId, userId, payType, totalFee, expireAt, paramsJson, orderDataJson);
+							companyId, userId, payType, snapshotPayFee, expireAt, paramsJson, orderDataJson);
 			snap = resolved.snapshot();
 			snapshotIdBeforeRepay = snap.getSnapshotId();
 			retryAfterPayFailure = resolved.retryAfterPayFailure();
 
 			Map<String, Object> currentPage =
-					buildCurrentPage(payType, totalFee, paramsJson, orderDataJson);
+					buildCurrentPage(payType, totalFee, snapshotPayFee, paramsJson, orderDataJson);
 			if (!retryAfterPayFailure
 					&& OrderCheckoutSnapshotStatus.PAYING.equals(snap.getStatus())
 					&& StringUtils.hasText(snap.getTradeId())) {
@@ -304,7 +305,13 @@ public class OrderCheckoutPayService {
 		out.put("checkout_snapshot_id", snap.getSnapshotId());
 		out.put("pay_fee", payFee);
 		out.remove("checkout_params");
-		out.remove("checkout_order_data");
+		if (StringUtils.hasText(snap.getOrderDataJson())) {
+			out.put("checkout_order_data", snap.getOrderDataJson());
+			out.put("checkout_snapshot_order_data", snap.getOrderDataJson());
+		} else {
+			out.remove("checkout_order_data");
+			out.remove("checkout_snapshot_order_data");
+		}
 		return out;
 	}
 
@@ -325,10 +332,11 @@ public class OrderCheckoutPayService {
 	}
 
 	private Map<String, Object> buildCurrentPage(
-			String payType, int totalFee, String paramsJson, String orderDataJson) {
+			String payType, int totalFee, int payFee, String paramsJson, String orderDataJson) {
 		Map<String, Object> page = new LinkedHashMap<>();
 		page.put("pay_type", payType);
 		page.put("total_fee", totalFee);
+		page.put("pay_fee", payFee);
 		Map<String, Object> checkoutParams = parseJsonObject(paramsJson);
 		if (!checkoutParams.isEmpty()) {
 			page.put("checkout_params", checkoutParams);

@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -96,6 +97,46 @@ class OrderCheckoutPayServiceFirstPayTest {
 		verify(resourceService).occupy(snap);
 		verify(checkoutTimeoutService, never()).markPayFailedRetryable(any());
 		assertEquals("T9", result.get("trade_id"));
+	}
+
+	@Test
+	void presaleDepositSnapshotUsesPayFeeNotOrderTotal() {
+		OrderCheckoutSnapshot snap = payingSnap();
+		snap.setOrderDataJson(
+				"{\"is_presale\":1,\"presale_pay_stage\":\"deposit\",\"total_fee\":1000}");
+		when(snapshotService.findActive(anyLong(), anyLong(), any())).thenReturn(Optional.empty());
+		when(snapshotService.createPayingSnapshot(
+						eq(1L),
+						eq(9L),
+						eq(OrderCheckoutSnapshotStatus.SCOPE_FRONT),
+						eq("deposit"),
+						eq(200),
+						anyLong(),
+						anyString(),
+						anyString()))
+				.thenReturn(snap);
+		when(paymentService.doPayment(any(), any(), eq(false)))
+				.thenReturn(Map.of("trade_id", "T-dep", "pay_status", true));
+		Trade trade = new Trade();
+		trade.setTradeId("T-dep");
+		trade.setSnapshotId(11L);
+		trade.setTradeState("SUCCESS");
+		when(tradeMapper.selectById("T-dep")).thenReturn(trade);
+		service.payFrontCheckout(
+				Map.of("company_id", 1L),
+				Map.of(
+						"company_id", 1L,
+						"user_id", 9L,
+						"pay_type", "deposit",
+						"total_fee", 1000,
+						"pay_fee", 200,
+						"checkout_params", Map.of(),
+						"checkout_order_data",
+								Map.of(
+										"is_presale", 1,
+										"presale_pay_stage", "deposit",
+										"total_fee", 1000)));
+		verify(materializeService).onPaidTrade(trade);
 	}
 
 	@Test

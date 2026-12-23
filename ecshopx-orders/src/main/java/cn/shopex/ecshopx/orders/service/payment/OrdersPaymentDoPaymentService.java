@@ -332,6 +332,13 @@ public class OrdersPaymentDoPaymentService {
 		if (nodeType == null) {
 			nodeType = OrderCheckoutSnapshotPresaleSupport.resolveTradeNodeTypeFromCheckoutData(data);
 		}
+		if (nodeType == null) {
+			long checkoutSnapshotId = longVal(data.get("checkout_snapshot_id"));
+			Object snapOrderData = data.get("checkout_snapshot_order_data");
+			if (checkoutSnapshotId > 0L && snapOrderData instanceof String json && StringUtils.hasText(json)) {
+				nodeType = OrderCheckoutSnapshotPresaleSupport.resolveTradeNodeTypeFromOrderDataJson(json);
+			}
+		}
 		var match = pendingTradeMatch(companyId, orderId, payType, payFee, payChannel, tradeSourceType, nodeType);
 		if ("tail".equals(nodeType)) {
 			String depositTradeId = presalePaymentStateService.depositChannelTradeId(companyId, platformOrderId);

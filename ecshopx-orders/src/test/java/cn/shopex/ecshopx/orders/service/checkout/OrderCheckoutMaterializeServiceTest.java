@@ -63,6 +63,20 @@ class OrderCheckoutMaterializeServiceTest {
 	}
 
 	@Test
+	void presaleDepositPayFeeMatchesSnapshotWhenOrderTotalHigher() {
+		Trade trade = trade(11L, 200);
+		trade.setPayFee(200);
+		trade.setTotalFee(1000);
+		OrderCheckoutSnapshot snap = snap(11L, OrderCheckoutSnapshotStatus.PAYING, 200);
+		snap.setOrderDataJson(
+				"{\"is_presale\":1,\"presale_pay_stage\":\"deposit\",\"total_fee\":1000}");
+		when(snapshotService.requireBySnapshotId(11L)).thenReturn(snap);
+		service.onPaidTrade(trade);
+		verify(commitService).materializeFromOccupied(snap);
+		verify(commitService, never()).refundTrade(any(), eq(11L), any());
+	}
+
+	@Test
 	void timedOutSnapshotReoccupiesAndMaterializes() {
 		Trade trade = trade(11L, 100);
 		OrderCheckoutSnapshot snap = snap(11L, OrderCheckoutSnapshotStatus.TIMED_OUT, 100);

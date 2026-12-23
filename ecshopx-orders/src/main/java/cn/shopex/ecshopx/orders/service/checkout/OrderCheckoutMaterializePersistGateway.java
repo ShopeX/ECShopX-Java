@@ -7,7 +7,10 @@ import cn.shopex.ecshopx.common.order.normal.OrderCreateMemberTaskExtendPort;
 import cn.shopex.ecshopx.common.order.normal.OrderCreatePersistencePort;
 import cn.shopex.ecshopx.common.order.normal.OrderCreatePostCommitPort;
 import cn.shopex.ecshopx.common.resource.OrderResourceLine;
+import cn.shopex.ecshopx.orders.domain.NormalOrders;
 import cn.shopex.ecshopx.orders.domain.OrderCheckoutSnapshot;
+import cn.shopex.ecshopx.orders.mapper.NormalOrdersMapper;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import cn.shopex.ecshopx.orders.service.checkout.OrderCheckoutMaterializeService.OrderPersistGateway;
 import cn.shopex.ecshopx.orders.service.normal.create.NormalOrderCreatePrePersistEnrichmentService;
 import cn.shopex.ecshopx.orders.service.normal.create.NormalOrderMarkdownApplyService;
@@ -36,6 +39,7 @@ public class OrderCheckoutMaterializePersistGateway implements OrderPersistGatew
 	private final OrderResourceLineFactory orderResourceLineFactory;
 	private final OrderRulePoolSplitPersister orderRulePoolSplitPersister;
 	private final ObjectMapper objectMapper;
+	private final NormalOrdersMapper normalOrdersMapper;
 
 	public OrderCheckoutMaterializePersistGateway(
 			NormalOrderPointDeductFormatter normalOrderPointDeductFormatter,
@@ -48,7 +52,8 @@ public class OrderCheckoutMaterializePersistGateway implements OrderPersistGatew
 			OrderCreatePostCommitPort orderCreatePostCommitPort,
 			OrderResourceLineFactory orderResourceLineFactory,
 			OrderRulePoolSplitPersister orderRulePoolSplitPersister,
-			ObjectMapper objectMapper) {
+			ObjectMapper objectMapper,
+			NormalOrdersMapper normalOrdersMapper) {
 		this.normalOrderPointDeductFormatter = normalOrderPointDeductFormatter;
 		this.normalOrderMarkdownApplyService = normalOrderMarkdownApplyService;
 		this.normalOrderCreatePrePersistEnrichmentService = normalOrderCreatePrePersistEnrichmentService;
@@ -60,10 +65,16 @@ public class OrderCheckoutMaterializePersistGateway implements OrderPersistGatew
 		this.orderResourceLineFactory = orderResourceLineFactory;
 		this.orderRulePoolSplitPersister = orderRulePoolSplitPersister;
 		this.objectMapper = objectMapper != null ? objectMapper : new ObjectMapper();
+		this.normalOrdersMapper = normalOrdersMapper;
 	}
 
 	@Override
 	public void persistReservedOrder(OrderCheckoutSnapshot snap) {
+		long companyId = snap.getCompanyId() == null ? 0L : snap.getCompanyId();
+		long orderId = snap.getReservedOrderId() == null ? 0L : snap.getReservedOrderId();
+		if (orderId > 0L && findNormalOrder(companyId, orderId) != null) {
+			return;
+		}
 		NormalOrderCreateParams p = paramsFromSnapshot(snap);
 		normalOrderPointDeductFormatter.applyIfNeeded(p);
 		normalOrderMarkdownApplyService.applyIfMarkdownPresent(p);
@@ -73,10 +84,16 @@ public class OrderCheckoutMaterializePersistGateway implements OrderPersistGatew
 		orderCreateGroupsExtendPort.applyAfterOrderInsert(p);
 		orderCreateEmployeePurchaseExtendPort.applyAfterOrderInsert(p);
 		List<OrderResourceLine> lines = orderResourceLineFactory.fromCreateParams(p);
-		long companyId = snap.getCompanyId() == null ? 0L : snap.getCompanyId();
-		long orderId = snap.getReservedOrderId() == null ? 0L : snap.getReservedOrderId();
 		orderRulePoolSplitPersister.persist(companyId, orderId, lines);
 		orderCreatePostCommitPort.runAfterOrderInsert(p);
+	}
+
+	private NormalOrders findNormalOrder(long companyId, long orderId) {
+		return normalOrdersMapper.selectOne(
+				new LambdaQueryWrapper<NormalOrders>()
+						.eq(NormalOrders::getCompanyId, companyId)
+						.eq(NormalOrders::getOrderId, orderId)
+						.last("LIMIT 1"));
 	}
 
 	private NormalOrderCreateParams paramsFromSnapshot(OrderCheckoutSnapshot snap) {

@@ -153,7 +153,10 @@ public class OrderCheckoutReplaceService {
 		}
 		resourceService.releaseUnconfirmed(oldSnap);
 		snapshotService.markStatus(oldSnap.getSnapshotId(), OrderCheckoutSnapshotStatus.VOIDED);
-		int totalFee = intVal(currentPage.get("total_fee"), oldSnap.getTotalFee());
+		int snapshotFee =
+				intVal(
+						currentPage.get("pay_fee"),
+						intVal(currentPage.get("total_fee"), oldSnap.getTotalFee()));
 		String payType = resolvePayType(oldSnap, currentPage);
 		String orderDataJson = toJson(mergeOrderDataMap(oldSnap.getOrderDataJson(), currentPage));
 		String scope =
@@ -171,7 +174,7 @@ public class OrderCheckoutReplaceService {
 						oldSnap.getUserId(),
 						scope,
 						payType,
-						totalFee,
+						snapshotFee,
 						expireAt,
 						paramsJson,
 						orderDataJson);
