@@ -27,6 +27,7 @@ import cn.shopex.ecshopx.goods.repository.ItemsRelCatsRepository;
 import cn.shopex.ecshopx.goods.repository.ItemsRelTypeRepository;
 import cn.shopex.ecshopx.goods.repository.ItemsRepository;
 import cn.shopex.ecshopx.goods.search.sync.GoodsSearchIndexDirtyFanout;
+import cn.shopex.ecshopx.goods.service.pcdecoration.GoodsPcDecorationAdminService;
 import cn.shopex.ecshopx.promotions.repository.MemberPriceBulkDeleteRepository;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -55,6 +56,7 @@ public class PlatformItemsDeleteService {
 	private final OperatorCartCleanupService operatorCartCleanupService;
 	private final GoodsSearchIndexDirtyFanout goodsSearchIndexDirtyFanout;
 	private final GoodsExtConfigService goodsExtConfigService;
+	private final GoodsPcDecorationAdminService goodsPcDecorationAdminService;
 
 	public PlatformItemsDeleteService(ItemsRepository itemsRepository, ItemStoreService itemStoreService,
 			ItemRelAttributesRepository itemRelAttributesRepository, ItemsRelCatsRepository itemsRelCatsRepository,
@@ -75,6 +77,31 @@ public class PlatformItemsDeleteService {
 				itemDeleteEventDispatchPublisher,
 				operatorCartCleanupService,
 				goodsSearchIndexDirtyFanout,
+				null,
+				null);
+	}
+
+	public PlatformItemsDeleteService(ItemsRepository itemsRepository, ItemStoreService itemStoreService,
+			ItemRelAttributesRepository itemRelAttributesRepository, ItemsRelCatsRepository itemsRelCatsRepository,
+			ItemsRelTypeRepository itemsRelTypeRepository, DistributorItemsRepository distributorItemsRepository,
+			MemberPriceBulkDeleteRepository memberPriceBulkDeleteRepository, ItemsBarcodeRepository itemsBarcodeRepository,
+			ItemDeleteEventDispatchPublisher itemDeleteEventDispatchPublisher,
+			OperatorCartCleanupService operatorCartCleanupService,
+			GoodsSearchIndexDirtyFanout goodsSearchIndexDirtyFanout,
+			GoodsExtConfigService goodsExtConfigService) {
+		this(
+				itemsRepository,
+				itemStoreService,
+				itemRelAttributesRepository,
+				itemsRelCatsRepository,
+				itemsRelTypeRepository,
+				distributorItemsRepository,
+				memberPriceBulkDeleteRepository,
+				itemsBarcodeRepository,
+				itemDeleteEventDispatchPublisher,
+				operatorCartCleanupService,
+				goodsSearchIndexDirtyFanout,
+				goodsExtConfigService,
 				null);
 	}
 
@@ -86,7 +113,8 @@ public class PlatformItemsDeleteService {
 			ItemDeleteEventDispatchPublisher itemDeleteEventDispatchPublisher,
 			OperatorCartCleanupService operatorCartCleanupService,
 			GoodsSearchIndexDirtyFanout goodsSearchIndexDirtyFanout,
-			GoodsExtConfigService goodsExtConfigService) {
+			@Autowired(required = false) GoodsExtConfigService goodsExtConfigService,
+			@Autowired(required = false) GoodsPcDecorationAdminService goodsPcDecorationAdminService) {
 		this.itemsRepository = itemsRepository;
 		this.itemStoreService = itemStoreService;
 		this.itemRelAttributesRepository = itemRelAttributesRepository;
@@ -99,6 +127,7 @@ public class PlatformItemsDeleteService {
 		this.operatorCartCleanupService = operatorCartCleanupService;
 		this.goodsSearchIndexDirtyFanout = goodsSearchIndexDirtyFanout;
 		this.goodsExtConfigService = goodsExtConfigService;
+		this.goodsPcDecorationAdminService = goodsPcDecorationAdminService;
 	}
 
 	@Transactional(rollbackFor = Exception.class)
@@ -164,10 +193,13 @@ public class PlatformItemsDeleteService {
 		distributorItemsRepository.deleteByCompanyIdAndDefaultItemId(companyId, defaultItemId);
 		memberPriceBulkDeleteRepository.deleteByCompanyIdAndItemIds(companyId, itemIds);
 		itemsBarcodeRepository.deleteByItemIds(companyId, itemIds);
+		long delGoodsId =
+				row.getGoodsId() != null && row.getGoodsId() > 0L ? row.getGoodsId() : defaultItemId;
 		if (goodsExtConfigService != null) {
-			long delGoodsId =
-					row.getGoodsId() != null && row.getGoodsId() > 0L ? row.getGoodsId() : defaultItemId;
 			goodsExtConfigService.deleteByCompanyAndGoodsId(companyId, delGoodsId);
+		}
+		if (goodsPcDecorationAdminService != null) {
+			goodsPcDecorationAdminService.deleteByCompanyAndGoodsId(companyId, delGoodsId);
 		}
 
 		itemDeleteEventDispatchPublisher.publishAfterCommit(eventPayload);

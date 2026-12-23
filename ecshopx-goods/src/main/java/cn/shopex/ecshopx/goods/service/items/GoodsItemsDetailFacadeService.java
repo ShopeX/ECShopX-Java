@@ -22,6 +22,7 @@ import cn.shopex.ecshopx.common.web.locale.RequestLangTag;
 import cn.shopex.ecshopx.goods.domain.Items;
 import cn.shopex.ecshopx.goods.repository.ItemsRepository;
 import cn.shopex.ecshopx.goods.service.ItemsCategoryDistributorIdResolver;
+import cn.shopex.ecshopx.goods.service.pcdecoration.GoodsPcDecorationAdminDetailEnricher;
 import cn.shopex.ecshopx.goods.service.presale.GoodsPresaleAdminDetailEnricher;
 import cn.shopex.ecshopx.goods.service.ItemsListMultiLangApplier;
 import cn.shopex.ecshopx.goods.service.SupplierItemsListMultiLangApplier;
@@ -59,6 +60,7 @@ public class GoodsItemsDetailFacadeService {
 	private final ObjectMapper objectMapper;
 	private final LangueProperties langueProperties;
 	private final GoodsPresaleAdminDetailEnricher goodsPresaleAdminDetailEnricher;
+	private final GoodsPcDecorationAdminDetailEnricher goodsPcDecorationAdminDetailEnricher;
 
 	public GoodsItemsDetailFacadeService(ItemsRepository itemsRepository, ItemsCategoryDistributorIdResolver itemsCategoryDistributorIdResolver,
 			DistributorItemsDetailMergeService distributorItemsDetailMergeService, SupplierItemsDetailCoreService supplierItemsDetailCoreService,
@@ -67,6 +69,32 @@ public class GoodsItemsDetailFacadeService {
 			ItemsDetailSpecDisplayService itemsDetailSpecDisplayService, ItemsListMultiLangApplier itemsListMultiLangApplier,
 			SupplierItemsListMultiLangApplier supplierItemsListMultiLangApplier, ObjectMapper objectMapper,
 			LangueProperties langueProperties, GoodsPresaleAdminDetailEnricher goodsPresaleAdminDetailEnricher) {
+		this(
+				itemsRepository,
+				itemsCategoryDistributorIdResolver,
+				distributorItemsDetailMergeService,
+				supplierItemsDetailCoreService,
+				platformItemsDetailCoreService,
+				itemsDetailAttributeIdsEnricher,
+				itemsDetailTagListEnricher,
+				itemsDetailSpecDisplayService,
+				itemsListMultiLangApplier,
+				supplierItemsListMultiLangApplier,
+				objectMapper,
+				langueProperties,
+				goodsPresaleAdminDetailEnricher,
+				null);
+	}
+
+	@org.springframework.beans.factory.annotation.Autowired
+	public GoodsItemsDetailFacadeService(ItemsRepository itemsRepository, ItemsCategoryDistributorIdResolver itemsCategoryDistributorIdResolver,
+			DistributorItemsDetailMergeService distributorItemsDetailMergeService, SupplierItemsDetailCoreService supplierItemsDetailCoreService,
+			PlatformItemsDetailCoreService platformItemsDetailCoreService, ItemsDetailAttributeIdsEnricher itemsDetailAttributeIdsEnricher,
+			ItemsDetailTagListEnricher itemsDetailTagListEnricher,
+			ItemsDetailSpecDisplayService itemsDetailSpecDisplayService, ItemsListMultiLangApplier itemsListMultiLangApplier,
+			SupplierItemsListMultiLangApplier supplierItemsListMultiLangApplier, ObjectMapper objectMapper,
+			LangueProperties langueProperties, GoodsPresaleAdminDetailEnricher goodsPresaleAdminDetailEnricher,
+			GoodsPcDecorationAdminDetailEnricher goodsPcDecorationAdminDetailEnricher) {
 		this.itemsRepository = itemsRepository;
 		this.itemsCategoryDistributorIdResolver = itemsCategoryDistributorIdResolver;
 		this.distributorItemsDetailMergeService = distributorItemsDetailMergeService;
@@ -80,6 +108,7 @@ public class GoodsItemsDetailFacadeService {
 		this.objectMapper = objectMapper;
 		this.langueProperties = langueProperties;
 		this.goodsPresaleAdminDetailEnricher = goodsPresaleAdminDetailEnricher;
+		this.goodsPcDecorationAdminDetailEnricher = goodsPcDecorationAdminDetailEnricher;
 	}
 
 	public Map<String, Object> getDetail(HttpServletRequest request, Map<String, Object> jwt, long itemId, String authorizerAppId) {
@@ -166,6 +195,9 @@ public class GoodsItemsDetailFacadeService {
 		}
 
 		goodsPresaleAdminDetailEnricher.applyToAdminDetail(companyId, detail);
+		if (goodsPcDecorationAdminDetailEnricher != null) {
+			goodsPcDecorationAdminDetailEnricher.applyToAdminDetail(companyId, detail);
+		}
 		parseIntroJsonIfNeeded(detail);
 		return detail;
 	}
