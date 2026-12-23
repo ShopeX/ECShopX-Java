@@ -26,6 +26,8 @@ public class TradeRateAdminListQuery {
 	private Long itemId;
 	private String orderType;
 	private String isReply;
+	private String reviewStatus;
+	private Long goodsId;
 	private Integer createdGte;
 	private Integer createdLte;
 }

@@ -20,6 +20,7 @@ import cn.shopex.ecshopx.common.util.DataMasking;
 import cn.shopex.ecshopx.members.service.account.MemberAccountService;
 import cn.shopex.ecshopx.orders.domain.TradeRate;
 import cn.shopex.ecshopx.orders.domain.TradeRateReply;
+import cn.shopex.ecshopx.orders.domain.TradeRateReviewStatus;
 import cn.shopex.ecshopx.orders.mapper.TradeRateMapper;
 import cn.shopex.ecshopx.orders.mapper.TradeRateReplyMapper;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
@@ -82,6 +83,9 @@ public class WxappTradeRateListService {
 		w.eq(TradeRate::getGoodsId, goodsId)
 				.eq(TradeRate::getCompanyId, companyId)
 				.eq(TradeRate::getDisabled, false)
+				.eq(TradeRate::getReviewStatus, TradeRateReviewStatus.PUBLISHED)
+				.orderByDesc(TradeRate::getIsTop)
+				.orderByDesc(TradeRate::getTopTime)
 				.orderByDesc(TradeRate::getCreated)
 				.orderByDesc(TradeRate::getStar)
 				.orderByDesc(TradeRate::getRatePicNum)

@@ -109,6 +109,22 @@ public class TradeRateAdminListService {
 
 		applyRateStatus(request, q);
 
+		String reviewStatus =
+				EspierAdminJwtControllerSupport.optionalTrimmedString(request.getParameter("review_status"));
+		if (reviewStatus != null
+				&& cn.shopex.ecshopx.orders.domain.TradeRateReviewStatus.isValid(reviewStatus)) {
+			q.setReviewStatus(reviewStatus);
+		}
+
+		String goodsIdRaw =
+				EspierAdminJwtControllerSupport.optionalTrimmedString(request.getParameter("goods_id"));
+		if (goodsIdRaw != null) {
+			try {
+				q.setGoodsId(Long.parseLong(goodsIdRaw));
+			} catch (NumberFormatException ignored) {
+			}
+		}
+
 		String beginRaw = EspierAdminJwtControllerSupport.optionalTrimmedString(request.getParameter("time_start_begin"));
 		if (beginRaw != null) {
 			try {
@@ -186,6 +202,17 @@ public class TradeRateAdminListService {
 		m.put("unionid", row.getUnionid());
 		m.put("item_spec_desc", row.getItemSpecDesc());
 		m.put("order_type", row.getOrderType());
+		m.put("review_status", row.getReviewStatus());
+		m.put("reject_reason", row.getRejectReason() == null ? "" : row.getRejectReason());
+		m.put("resubmit_count", row.getResubmitCount() == null ? 0 : row.getResubmitCount());
+		m.put(
+				"resubmit_exhausted",
+				cn.shopex.ecshopx.orders.domain.TradeRateReviewStatus.REJECTED.equals(row.getReviewStatus())
+						&& row.getResubmitCount() != null
+						&& row.getResubmitCount()
+								>= cn.shopex.ecshopx.orders.domain.TradeRateReviewStatus.MAX_RESUBMIT_COUNT);
+		m.put("is_top", Boolean.TRUE.equals(row.getIsTop()));
+		m.put("top_time", row.getTopTime());
 		if (row.getDistributorId() != null) {
 			m.put("distributor_id", row.getDistributorId());
 		}

@@ -18,6 +18,7 @@ package cn.shopex.ecshopx.orders.service.front.wxapp;
 
 import cn.shopex.ecshopx.common.exception.ResourceException;
 import cn.shopex.ecshopx.orders.domain.TradeRate;
+import cn.shopex.ecshopx.orders.domain.TradeRateReviewStatus;
 import cn.shopex.ecshopx.orders.mapper.TradeRateMapper;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import java.time.Instant;
@@ -70,7 +71,9 @@ public class WxappTradeRatePraiseService {
 		LambdaQueryWrapper<TradeRate> w = new LambdaQueryWrapper<>();
 		w.eq(TradeRate::getCompanyId, companyId).eq(TradeRate::getRateId, rateId);
 		TradeRate row = tradeRateMapper.selectOne(w);
-		if (row == null) {
+		if (row == null
+				|| Boolean.TRUE.equals(row.getDisabled())
+				|| !TradeRateReviewStatus.PUBLISHED.equals(row.getReviewStatus())) {
 			throw new ResourceException("评价不存在");
 		}
 

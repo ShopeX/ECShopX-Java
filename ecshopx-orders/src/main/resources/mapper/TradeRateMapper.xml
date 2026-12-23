@@ -5,7 +5,8 @@
 	<sql id="tradeRateAdminListColumns">
 		t.rate_id, t.company_id, t.item_id, t.goods_id, t.order_id, t.user_id,
 		t.rate_pic, t.rate_pic_num, t.content, t.content_len, t.is_reply, t.disabled, t.anonymous,
-		t.star, t.created, t.updated, t.unionid, t.item_spec_desc, t.order_type
+		t.star, t.created, t.updated, t.unionid, t.item_spec_desc, t.order_type,
+		t.review_status, t.reject_reason, t.resubmit_count, t.is_top, t.top_time
 	</sql>
 
 	<sql id="tradeRateAdminListWhere">
@@ -21,6 +22,12 @@
 		</if>
 		<if test="q.isReply != null">
 			AND t.is_reply = #{q.isReply}
+		</if>
+		<if test="q.reviewStatus != null">
+			AND t.review_status = #{q.reviewStatus}
+		</if>
+		<if test="q.goodsId != null">
+			AND t.goods_id = #{q.goodsId}
 		</if>
 		<if test="q.createdGte != null">
 			AND t.created &gt;= #{q.createdGte}

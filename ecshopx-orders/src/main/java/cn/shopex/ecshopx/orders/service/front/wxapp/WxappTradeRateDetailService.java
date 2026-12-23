@@ -19,6 +19,7 @@ package cn.shopex.ecshopx.orders.service.front.wxapp;
 import cn.shopex.ecshopx.members.service.account.MemberAccountService;
 import cn.shopex.ecshopx.orders.domain.TradeRate;
 import cn.shopex.ecshopx.orders.domain.TradeRateReply;
+import cn.shopex.ecshopx.orders.domain.TradeRateReviewStatus;
 import cn.shopex.ecshopx.orders.mapper.TradeRateMapper;
 import cn.shopex.ecshopx.orders.mapper.TradeRateReplyMapper;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
@@ -51,7 +52,10 @@ public class WxappTradeRateDetailService {
 
 	public Map<String, Object> getRateDetail(long companyId, long rateId) {
 		TradeRate rate = tradeRateMapper.selectById(rateId);
-		if (rate == null) {
+		if (rate == null
+				|| !Long.valueOf(companyId).equals(rate.getCompanyId())
+				|| Boolean.TRUE.equals(rate.getDisabled())
+				|| !TradeRateReviewStatus.PUBLISHED.equals(rate.getReviewStatus())) {
 			Map<String, Object> empty = new LinkedHashMap<>();
 			empty.put("avatar", "");
 			empty.put("username", "");

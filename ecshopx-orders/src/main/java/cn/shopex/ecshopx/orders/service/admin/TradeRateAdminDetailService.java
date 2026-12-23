@@ -96,6 +96,14 @@ public class TradeRateAdminDetailService {
 		rateInfo.put("disabled", Boolean.TRUE.equals(rate.getDisabled()));
 		rateInfo.put("anonymous", Boolean.TRUE.equals(rate.getAnonymous()));
 		rateInfo.put("star", rate.getStar());
+		rateInfo.put("review_status", rate.getReviewStatus());
+		rateInfo.put("reject_reason", rate.getRejectReason() == null ? "" : rate.getRejectReason());
+		rateInfo.put("resubmit_count", rate.getResubmitCount() == null ? 0 : rate.getResubmitCount());
+		rateInfo.put(
+				"resubmit_exhausted",
+				TradeRateAdminReviewService.isResubmitExhausted(rate));
+		rateInfo.put("is_top", Boolean.TRUE.equals(rate.getIsTop()));
+		rateInfo.put("top_time", rate.getTopTime());
 		rateInfo.put("username", resolveMemberUsername(rate.getUserId(), companyId));
 
 		Long orderIdLong = EspierAdminJwtControllerSupport.parseLongOrNull(rate.getOrderId());

@@ -41,5 +41,10 @@ public class TradeRateListRow {
 	private String unionid;
 	private String itemSpecDesc;
 	private String orderType;
+	private String reviewStatus;
+	private String rejectReason;
+	private Integer resubmitCount;
+	private Boolean isTop;
+	private Integer topTime;
 	private Long distributorId;
 }

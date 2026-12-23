@@ -103,4 +103,24 @@ public class TradeRate {
     /** 订单类型。可选值有 normal:普通实体订单, pointsmall:积分商城订单 */
     @MpField(value = "order_type", columnType = "string", comment = "订单类型。可选值有 normal:普通实体订单, pointsmall:积分商城订单", defaultValue = "normal")
     private String orderType = "normal";
+
+    /** 审核状态。PENDING:待审核；PUBLISHED:已发布；REJECTED:已驳回；OFFLINE:已下架 */
+    @MpField(value = "review_status", columnType = "string", length = 20, comment = "审核状态。PENDING:待审核；PUBLISHED:已发布；REJECTED:已驳回；OFFLINE:已下架", defaultValue = "PUBLISHED")
+    private String reviewStatus = "PUBLISHED";
+
+    /** 驳回理由（驳回时必填） */
+    @MpField(value = "reject_reason", columnType = "string", length = 500, nullable = true, comment = "驳回理由")
+    private String rejectReason;
+
+    /** 已重新提交次数（最多 3 次） */
+    @MpField(value = "resubmit_count", columnType = "integer", comment = "已重新提交次数", defaultValue = "0")
+    private Integer resubmitCount = 0;
+
+    /** 是否置顶：0 否，1 是（仅已发布且带图片的评价） */
+    @MpField(value = "is_top", columnType = "boolean", comment = "是否置顶。0:否；1:是", defaultValue = "0")
+    private Boolean isTop = false;
+
+    /** 置顶时间（Unix 秒） */
+    @MpField(value = "top_time", columnType = "integer", nullable = true, comment = "置顶时间")
+    private Integer topTime;
 }

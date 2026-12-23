@@ -119,6 +119,24 @@ public class OrdersTradeRateListSuccessEnvelopeDoc {
 		@Schema(description = "【条件键：platform 模式且 JWT distributor_id 可解析（JOIN 查询）】店铺 ID", example = "1")
 		public Long distributor_id;
 
+		@Schema(description = "审核状态：PENDING待审核/PUBLISHED已发布/REJECTED已驳回/OFFLINE已下架", example = "PUBLISHED")
+		public String review_status;
+
+		@Schema(description = "驳回理由（无 → 空串）", example = "")
+		public String reject_reason;
+
+		@Schema(description = "已重新提交次数（最多 3）", example = "0")
+		public Integer resubmit_count;
+
+		@Schema(description = "重提是否已终态（已驳回且次数用尽）", example = "false")
+		public Boolean resubmit_exhausted;
+
+		@Schema(description = "是否置顶（仅已发布带图评价）", example = "false")
+		public Boolean is_top;
+
+		@Schema(description = "置顶时间（Unix 秒，可 null）", example = "1700000000")
+		public Integer top_time;
+
 		@Schema(description = "会员用户名（user_id null/≤0/查无/空 → \"匿名\"）", example = "示例会员")
 		public String username;
 

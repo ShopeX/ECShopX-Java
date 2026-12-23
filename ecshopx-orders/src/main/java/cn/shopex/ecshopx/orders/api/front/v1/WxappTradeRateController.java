@@ -63,6 +63,7 @@ import cn.shopex.ecshopx.orders.service.front.wxapp.WxappTradeRatePraiseService;
 import cn.shopex.ecshopx.orders.service.front.wxapp.WxappTradeRatePraiseStatusService;
 import cn.shopex.ecshopx.orders.service.front.wxapp.WxappTradeRateReplyListService;
 import cn.shopex.ecshopx.orders.service.front.wxapp.WxappTradeRateReplyRateService;
+import cn.shopex.ecshopx.orders.service.front.wxapp.WxappTradeRateResubmitService;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -108,6 +109,7 @@ public class WxappTradeRateController {
 	private final WxappTradeRatePraiseStatusService wxappTradeRatePraiseStatusService;
 	private final WxappTradeRateReplyRateService wxappTradeRateReplyRateService;
 	private final WxappTradeRateReplyListService wxappTradeRateReplyListService;
+	private final WxappTradeRateResubmitService wxappTradeRateResubmitService;
 	private final ObjectMapper objectMapper;
 
 	public WxappTradeRateController(
@@ -121,6 +123,33 @@ public class WxappTradeRateController {
 			WxappTradeRateReplyRateService wxappTradeRateReplyRateService,
 			WxappTradeRateReplyListService wxappTradeRateReplyListService,
 			ObjectMapper objectMapper) {
+		this(
+				wxappTradeRateAddRateService,
+				wxappTradeRateDetailService,
+				wxappTradeRateListService,
+				wxappTradeRatePraiseService,
+				wxappTradeRatePraiseCheckService,
+				wxappTradeRatePraiseNumService,
+				wxappTradeRatePraiseStatusService,
+				wxappTradeRateReplyRateService,
+				wxappTradeRateReplyListService,
+				null,
+				objectMapper);
+	}
+
+	@org.springframework.beans.factory.annotation.Autowired
+	public WxappTradeRateController(
+			WxappTradeRateAddRateService wxappTradeRateAddRateService,
+			WxappTradeRateDetailService wxappTradeRateDetailService,
+			WxappTradeRateListService wxappTradeRateListService,
+			WxappTradeRatePraiseService wxappTradeRatePraiseService,
+			WxappTradeRatePraiseCheckService wxappTradeRatePraiseCheckService,
+			WxappTradeRatePraiseNumService wxappTradeRatePraiseNumService,
+			WxappTradeRatePraiseStatusService wxappTradeRatePraiseStatusService,
+			WxappTradeRateReplyRateService wxappTradeRateReplyRateService,
+			WxappTradeRateReplyListService wxappTradeRateReplyListService,
+			WxappTradeRateResubmitService wxappTradeRateResubmitService,
+			ObjectMapper objectMapper) {
 		this.wxappTradeRateAddRateService = wxappTradeRateAddRateService;
 		this.wxappTradeRateDetailService = wxappTradeRateDetailService;
 		this.wxappTradeRateListService = wxappTradeRateListService;
@@ -130,7 +159,77 @@ public class WxappTradeRateController {
 		this.wxappTradeRatePraiseStatusService = wxappTradeRatePraiseStatusService;
 		this.wxappTradeRateReplyRateService = wxappTradeRateReplyRateService;
 		this.wxappTradeRateReplyListService = wxappTradeRateReplyListService;
+		this.wxappTradeRateResubmitService = wxappTradeRateResubmitService;
 		this.objectMapper = objectMapper;
+	}
+
+	@Operation(
+			summary = "本人评价详情",
+			description = "鉴权面 front：@FrontAuth。仅本人评价，返回审核状态/驳回理由/重提次数供修改重提页使用；"
+					+ "查无/非本人 → 嵌入 422 评价不存在或无权限。",
+			operationId = "h5app.wxapp.order.rate.mine.detail")
+	@FrontAuth
+	@GetMapping(value = "/rate/mine/{rate_id}", name = "本人评价详情", produces = MediaType.APPLICATION_JSON_VALUE)
+	public ResponseEntity<ApiResult<Map<String, Object>>> getMyRate(
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @PathVariable("rate_id") String rateId) {
+		Map<String, Object> auth = readFrontAuth(request);
+		long companyId = longVal(auth.get("company_id"));
+		long userId = longVal(auth.get("user_id"));
+		if (companyId <= 0L || userId <= 0L) {
+			throw new UnauthorizedException("未登录");
+		}
+		long parsedRateId;
+		try {
+			parsedRateId = Long.parseLong(rateId == null ? "" : rateId.trim());
+		} catch (NumberFormatException e) {
+			throw new BadRequestException("rate_id 无效");
+		}
+		return ResponseEntity.ok(
+				ApiResult.ok(wxappTradeRateResubmitService.getMyRate(companyId, userId, parsedRateId)));
+	}
+
+	@Operation(
+			summary = "已驳回评价修改后重新提交",
+			description = "鉴权面 front：@FrontAuth。仅本人已驳回（REJECTED）评价，content 必填，pics/star 可选修改；"
+					+ "重新提交后回到待审核（PENDING），resubmit_count+1，最多 3 次，第 3 次重提后再驳回为终态。",
+			operationId = "h5app.wxapp.order.rate.resubmit")
+	@FrontAuth
+	@PostMapping(
+			value = "/rate/resubmit",
+			name = "已驳回评价重新提交",
+			consumes = {
+				MediaType.APPLICATION_JSON_VALUE,
+				MediaType.MULTIPART_FORM_DATA_VALUE,
+				MediaType.APPLICATION_FORM_URLENCODED_VALUE
+			},
+			produces = MediaType.APPLICATION_JSON_VALUE)
+	public ResponseEntity<ApiResult<Map<String, Object>>> resubmitRate(
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
+		Map<String, Object> auth = readFrontAuth(request);
+		long companyId = longVal(auth.get("company_id"));
+		long userId = longVal(auth.get("user_id"));
+		if (companyId <= 0L || userId <= 0L) {
+			throw new UnauthorizedException("未登录");
+		}
+		Map<String, Object> merged = new LinkedHashMap<>(FlexibleHttpServletParameterMap.toObjectMap(request));
+		if (body != null) {
+			merged.putAll(body);
+		}
+		return ResponseEntity.ok(
+				ApiResult.ok(wxappTradeRateResubmitService.resubmit(companyId, userId, merged)));
+	}
+
+	private Map<String, Object> readFrontAuth(HttpServletRequest request) {
+		Object rawAuth = request.getAttribute(WxappMemberAuthAttributes.REQUEST_ATTR);
+		if (rawAuth == null) {
+			rawAuth = request.getAttribute(H5FrontAuthAttributes.H5_AUTH_CLAIMS);
+		}
+		if (!(rawAuth instanceof Map<?, ?> authRaw)) {
+			throw new UnauthorizedException("未登录");
+		}
+		return toStringKeyMap(authRaw);
 	}
 
 	@Operation(

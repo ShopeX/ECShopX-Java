@@ -20,6 +20,7 @@ import cn.shopex.ecshopx.common.exception.ResourceException;
 import cn.shopex.ecshopx.orders.domain.NormalOrders;
 import cn.shopex.ecshopx.orders.domain.NormalOrdersItems;
 import cn.shopex.ecshopx.orders.domain.TradeRate;
+import cn.shopex.ecshopx.orders.domain.TradeRateReviewStatus;
 import cn.shopex.ecshopx.orders.mapper.NormalOrdersItemsMapper;
 import cn.shopex.ecshopx.orders.mapper.NormalOrdersMapper;
 import cn.shopex.ecshopx.orders.mapper.TradeRateMapper;
@@ -135,6 +136,9 @@ public class WxappTradeRateAddRateTxService {
 			entity.setRatePicNum(line.getPics().size());
 			entity.setIsReply(false);
 			entity.setDisabled(false);
+			entity.setReviewStatus(TradeRateReviewStatus.PENDING);
+			entity.setResubmitCount(0);
+			entity.setIsTop(false);
 			if (line.getStar() != 0) {
 				entity.setStar(line.getStar());
 			}

@@ -48,6 +48,7 @@ import cn.shopex.ecshopx.orders.service.admin.TradeRateAdminDeleteService;
 import cn.shopex.ecshopx.orders.service.admin.TradeRateAdminDetailService;
 import cn.shopex.ecshopx.orders.service.admin.TradeRateAdminListService;
 import cn.shopex.ecshopx.orders.service.admin.TradeRateAdminReplyService;
+import cn.shopex.ecshopx.orders.service.admin.TradeRateAdminReviewService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.enums.ParameterIn;
@@ -85,16 +86,19 @@ public class TradeRateController {
 	private final TradeRateAdminListService tradeRateAdminListService;
 	private final TradeRateAdminDetailService tradeRateAdminDetailService;
 	private final TradeRateAdminDeleteService tradeRateAdminDeleteService;
+	private final TradeRateAdminReviewService tradeRateAdminReviewService;
 
 	public TradeRateController(
 			TradeRateAdminReplyService tradeRateAdminReplyService,
 			TradeRateAdminListService tradeRateAdminListService,
 			TradeRateAdminDetailService tradeRateAdminDetailService,
-			TradeRateAdminDeleteService tradeRateAdminDeleteService) {
+			TradeRateAdminDeleteService tradeRateAdminDeleteService,
+			TradeRateAdminReviewService tradeRateAdminReviewService) {
 		this.tradeRateAdminReplyService = tradeRateAdminReplyService;
 		this.tradeRateAdminListService = tradeRateAdminListService;
 		this.tradeRateAdminDetailService = tradeRateAdminDetailService;
 		this.tradeRateAdminDeleteService = tradeRateAdminDeleteService;
+		this.tradeRateAdminReviewService = tradeRateAdminReviewService;
 	}
 
 	@Operation(
@@ -397,6 +401,122 @@ public class TradeRateController {
 		Map<String, Object> data =
 				tradeRateAdminReplyService.replyTradeRate(companyId, operatorIdObj, rateId, content);
 		return ApiResult.ok(data);
+	}
+
+	@Operation(
+			summary = "评价审核通过",
+			description = "待审核（PENDING）→ 已发布（PUBLISHED），前台开始展示。状态不符/查无 → 嵌入 422。",
+			operationId = "traderate.review.approve.put")
+	@Activated(routeAlias = "traderate.review.approve.put")
+	@PutMapping(value = "/rate/{rate_id}/approve", name = "评价审核通过", produces = MediaType.APPLICATION_JSON_VALUE)
+	public ApiResult<Map<String, Object>> approveTradeRate(
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @PathVariable("rate_id") String rateId) {
+		return ApiResult.ok(
+				tradeRateAdminReviewService.approve(readCompanyIdFromJwt(request), parseRateId(rateId)));
+	}
+
+	@Operation(
+			summary = "评价驳回",
+			description = "待审核（PENDING）→ 已驳回（REJECTED）。驳回理由必填（reject_reason，兼容 reason），"
+					+ "展示给用户；用户前台修改后可重新提交，最多 3 次，第 3 次重提后再驳回为终态。",
+			operationId = "traderate.review.reject.put")
+	@Activated(routeAlias = "traderate.review.reject.put")
+	@PutMapping(value = "/rate/{rate_id}/reject", name = "评价驳回", produces = MediaType.APPLICATION_JSON_VALUE)
+	public ApiResult<Map<String, Object>> rejectTradeRate(
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @PathVariable("rate_id") String rateId,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
+		Map<String, Object> merged = new LinkedHashMap<>();
+		merged.putAll(FlexibleHttpServletParameterMap.toObjectMap(request));
+		if (body != null) {
+			merged.putAll(body);
+		}
+		String reason = EspierAdminJwtControllerSupport.optionalTrimmedString(merged.get("reject_reason"));
+		if (reason == null) {
+			reason = EspierAdminJwtControllerSupport.optionalTrimmedString(merged.get("reason"));
+		}
+		return ApiResult.ok(
+				tradeRateAdminReviewService.reject(readCompanyIdFromJwt(request), parseRateId(rateId), reason));
+	}
+
+	@Operation(
+			summary = "评价下架",
+			description = "已发布（PUBLISHED）→ 已下架（OFFLINE），前台停止展示并取消置顶。状态不符/查无 → 嵌入 422。",
+			operationId = "traderate.review.offline.put")
+	@Activated(routeAlias = "traderate.review.offline.put")
+	@PutMapping(value = "/rate/{rate_id}/offline", name = "评价下架", produces = MediaType.APPLICATION_JSON_VALUE)
+	public ApiResult<Map<String, Object>> offlineTradeRate(
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @PathVariable("rate_id") String rateId) {
+		return ApiResult.ok(
+				tradeRateAdminReviewService.offline(readCompanyIdFromJwt(request), parseRateId(rateId)));
+	}
+
+	@Operation(
+			summary = "评价重新发布",
+			description = "已下架（OFFLINE）→ 已发布（PUBLISHED），直接发布，不重新审核。状态不符/查无 → 嵌入 422。",
+			operationId = "traderate.review.republish.put")
+	@Activated(routeAlias = "traderate.review.republish.put")
+	@PutMapping(value = "/rate/{rate_id}/republish", name = "评价重新发布", produces = MediaType.APPLICATION_JSON_VALUE)
+	public ApiResult<Map<String, Object>> republishTradeRate(
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @PathVariable("rate_id") String rateId) {
+		return ApiResult.ok(
+				tradeRateAdminReviewService.republish(readCompanyIdFromJwt(request), parseRateId(rateId)));
+	}
+
+	@Operation(
+			summary = "评价置顶/取消置顶",
+			description = "仅已发布评价；置顶（is_top=true）须带图片（rate_pic_num>0），前台列表置顶优先展示。",
+			operationId = "traderate.review.top.put")
+	@Activated(routeAlias = "traderate.review.top.put")
+	@PutMapping(value = "/rate/{rate_id}/top", name = "评价置顶", produces = MediaType.APPLICATION_JSON_VALUE)
+	public ApiResult<Map<String, Object>> topTradeRate(
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @PathVariable("rate_id") String rateId,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
+		Map<String, Object> merged = new LinkedHashMap<>();
+		merged.putAll(FlexibleHttpServletParameterMap.toObjectMap(request));
+		if (body != null) {
+			merged.putAll(body);
+		}
+		Object topRaw = merged.containsKey("is_top") ? merged.get("is_top") : merged.get("top");
+		boolean top = parseBooleanLoose(topRaw, true);
+		return ApiResult.ok(
+				tradeRateAdminReviewService.setTop(readCompanyIdFromJwt(request), parseRateId(rateId), top));
+	}
+
+	private static long parseRateId(String rateId) {
+		String trimmed = EspierAdminJwtControllerSupport.optionalTrimmedString(rateId);
+		if (trimmed == null) {
+			throw new ResourceException("参数缺失");
+		}
+		Long parsed = EspierAdminJwtControllerSupport.parseLongOrNull(trimmed);
+		if (parsed == null) {
+			throw new BadRequestException("参数格式错误");
+		}
+		return parsed;
+	}
+
+	private static boolean parseBooleanLoose(Object raw, boolean defaultValue) {
+		if (raw == null) {
+			return defaultValue;
+		}
+		if (raw instanceof Boolean b) {
+			return b;
+		}
+		if (raw instanceof Number n) {
+			return n.longValue() != 0L;
+		}
+		String s = String.valueOf(raw).trim();
+		if ("true".equalsIgnoreCase(s) || "1".equals(s)) {
+			return true;
+		}
+		if ("false".equalsIgnoreCase(s) || "0".equals(s)) {
+			return false;
+		}
+		return defaultValue;
 	}
 
 	@Operation(
