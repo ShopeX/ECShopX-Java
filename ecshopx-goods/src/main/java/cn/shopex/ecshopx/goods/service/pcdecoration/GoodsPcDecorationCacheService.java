@@ -20,7 +20,6 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Duration;
 import java.util.Collection;
 import java.util.List;
-import java.util.Map;
 import java.util.concurrent.ThreadLocalRandom;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -33,27 +32,27 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 import org.springframework.util.StringUtils;
 
 /**
- * 商品 PC 端装修骨架 Redis 缓存访问层：
- * 支持空哨兵防缓存穿透、TTL 随机抖动防雪崩、Redis 故障静默降级查库，以及事务提交后精准失效。
+ * 商品 PC 端装修配置 Redis 缓存访问层：
+ * 原样缓存前端透传的装修配置字符串，支持空哨兵防穿透、TTL 随机抖动防雪崩、Redis 故障静默降级查库及事务提交后失效。
  */
 @Component
 public class GoodsPcDecorationCacheService {
 
 	private static final Logger log = LoggerFactory.getLogger(GoodsPcDecorationCacheService.class);
 
-	private static final String KEY_PREFIX = "goods:pc_dec:v1:";
+	private static final String KEY_PREFIX = "goods:pc_dec:v2:";
 	private static final long BASE_TTL_SECONDS = 7200L;
 	private static final long JITTER_SECONDS = 600L;
 	private static final long EMPTY_SENTINEL_TTL_SECONDS = 300L;
 
-	public record CachedSkeleton(
+	public record CachedDecoration(
 			boolean empty,
 			boolean enabled,
 			int version,
-			List<Map<String, Object>> widgets) {
+			String config) {
 
-		public static CachedSkeleton emptySentinel() {
-			return new CachedSkeleton(true, false, 0, List.of());
+		public static CachedDecoration emptySentinel() {
+			return new CachedDecoration(true, false, 0, "");
 		}
 	}
 
@@ -68,7 +67,7 @@ public class GoodsPcDecorationCacheService {
 		this.objectMapper = objectMapper;
 	}
 
-	public CachedSkeleton get(long companyId, long goodsId, long distributorId) {
+	public CachedDecoration get(long companyId, long goodsId, long distributorId) {
 		if (redisTemplate == null || companyId <= 0L || goodsId <= 0L) {
 			return null;
 		}
@@ -78,22 +77,22 @@ public class GoodsPcDecorationCacheService {
 			if (!StringUtils.hasText(raw)) {
 				return null;
 			}
-			return objectMapper.readValue(raw, CachedSkeleton.class);
+			return objectMapper.readValue(raw, CachedDecoration.class);
 		} catch (Exception ex) {
 			log.warn("PC decoration cache read degraded, fallback to DB: key={}", key, ex);
 			return null;
 		}
 	}
 
-	public void put(long companyId, long goodsId, long distributorId, CachedSkeleton skeleton) {
-		if (redisTemplate == null || companyId <= 0L || goodsId <= 0L || skeleton == null) {
+	public void put(long companyId, long goodsId, long distributorId, CachedDecoration cached) {
+		if (redisTemplate == null || companyId <= 0L || goodsId <= 0L || cached == null) {
 			return;
 		}
 		String key = buildKey(companyId, goodsId, distributorId);
 		try {
-			String raw = objectMapper.writeValueAsString(skeleton);
+			String raw = objectMapper.writeValueAsString(cached);
 			long ttl =
-					skeleton.empty()
+					cached.empty()
 							? EMPTY_SENTINEL_TTL_SECONDS
 							: BASE_TTL_SECONDS + ThreadLocalRandom.current().nextLong(JITTER_SECONDS);
 			redisTemplate.opsForValue().set(key, raw, Duration.ofSeconds(ttl));

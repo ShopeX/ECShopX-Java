@@ -14,6 +14,8 @@ import cn.shopex.ecshopx.goods.api.admin.v1.GoodsPcDecorationAdminController;
 import cn.shopex.ecshopx.goods.api.front.v1.GoodsPcDecorationFrontController;
 import cn.shopex.ecshopx.goods.service.pcdecoration.GoodsPcDecorationAdminService;
 import cn.shopex.ecshopx.goods.service.pcdecoration.GoodsPcDecorationFrontService;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
@@ -22,8 +24,10 @@ import org.springframework.mock.web.MockHttpServletRequest;
 
 class GoodsPcDecorationControllersTest {
 
+	private final ObjectMapper objectMapper = new ObjectMapper();
+
 	@Test
-	void adminController_getAndSaveDecoration_passesCompanyAndDistributor() {
+	void adminController_getAndSaveDecoration_passesConfigOnly() throws Exception {
 		GoodsPcDecorationAdminService adminService = mock(GoodsPcDecorationAdminService.class);
 		GoodsPcDecorationAdminController controller = new GoodsPcDecorationAdminController(adminService);
 
@@ -32,17 +36,17 @@ class GoodsPcDecorationControllersTest {
 				OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA,
 				Map.of("company_id", 1L, "operator_type", "admin"));
 
+		String rawConfig = "[{\"name\":\"slider\",\"config\":{\"interval\":3000}}]";
 		when(adminService.getDecoration(1L, 1001L, 0L))
-				.thenReturn(Map.of("goods_id", 1001L, "configured", true));
+				.thenReturn(Map.of("goods_id", 1001L, "configured", true, "config", rawConfig));
 		ResponseEntity<ApiResult<Map<String, Object>>> getRes =
 				controller.getDecoration(req, 1001L, null);
 		assertThat(getRes.getBody()).isNotNull();
-		assertThat(getRes.getBody().getData()).containsEntry("configured", true);
+		assertThat(getRes.getBody().getData()).containsEntry("config", rawConfig);
 
-		Map<String, Object> saveBody =
-				Map.of("is_enabled", 1, "version", 1, "widgets", List.of(Map.of("type", "faq")));
+		JsonNode saveBody = objectMapper.readTree("{\"config\":\"[{\\\"name\\\":\\\"slider\\\"}]\"}");
 		when(adminService.saveDecoration(1L, 1001L, 0L, saveBody))
-				.thenReturn(Map.of("goods_id", 1001L, "version", 2));
+				.thenReturn(Map.of("goods_id", 1001L, "version", 2, "config", "[{\"name\":\"slider\"}]"));
 		ResponseEntity<ApiResult<Map<String, Object>>> saveRes =
 				controller.saveDecoration(req, 1001L, null, saveBody);
 		assertThat(saveRes.getBody()).isNotNull();
@@ -62,7 +66,14 @@ class GoodsPcDecorationControllersTest {
 		MockHttpServletRequest req = new MockHttpServletRequest();
 		req.setAttribute(H5FrontAuthAttributes.H5_COMPANY_ID, 1L);
 		when(frontService.getFrontDecoration(1L, "5001", null, 0L))
-				.thenReturn(Map.of("enabled", true, "goods_id", 1001L, "widgets", List.of()));
+				.thenReturn(
+						Map.of(
+								"enabled",
+								true,
+								"goods_id",
+								1001L,
+								"config",
+								List.of(Map.of("name", "slider"))));
 
 		ResponseEntity<ApiResult<Map<String, Object>>> res =
 				controller.getPcDecoration(req, "5001", null, 0L);

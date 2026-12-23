@@ -30,7 +30,6 @@ import cn.shopex.ecshopx.goods.repository.ItemsBarcodeRepository;
 import cn.shopex.ecshopx.goods.repository.ItemsRelPointAccessRepository;
 import cn.shopex.ecshopx.goods.repository.ItemsRepository;
 import cn.shopex.ecshopx.goods.search.sync.GoodsSearchIndexDirtyFanout;
-import cn.shopex.ecshopx.goods.service.pcdecoration.GoodsPcDecorationAdminService;
 import cn.shopex.ecshopx.espier.service.upload.IntroHtmlDataImageUploadService;
 import cn.shopex.ecshopx.merchant.domain.Merchant;
 import cn.shopex.ecshopx.merchant.service.MerchantQueryService;
@@ -75,7 +74,6 @@ public class PlatformItemsAddService {
 	private final ObjectMapper objectMapper;
 	private final GoodsSearchIndexDirtyFanout goodsSearchIndexDirtyFanout;
 	private final GoodsExtConfigService goodsExtConfigService;
-	private final GoodsPcDecorationAdminService goodsPcDecorationAdminService;
 
 	public PlatformItemsAddService(
 			IntroHtmlDataImageUploadService introHtmlDataImageUploadService,
@@ -121,56 +119,6 @@ public class PlatformItemsAddService {
 				itemsMultiLangWriteService,
 				objectMapper,
 				goodsSearchIndexDirtyFanout,
-				null,
-				null);
-	}
-
-	public PlatformItemsAddService(
-			IntroHtmlDataImageUploadService introHtmlDataImageUploadService,
-			PointMemberRuleReadService pointMemberRuleReadService,
-			MerchantQueryService merchantQueryService,
-			DistributorListQueryService distributorListQueryService,
-			ItemsMedicineService itemsMedicineService,
-			ItemProcessUpdateItemService itemProcessUpdateItemService,
-			ItemSpecParamsResolver itemSpecParamsResolver,
-			NormalItemTypeHandler normalItemTypeHandler,
-			ServicesItemTypeHandler servicesItemTypeHandler,
-			ItemsRepository itemsRepository,
-			ItemsBarcodeRepository itemsBarcodeRepository,
-			ItemStoreService itemStoreService,
-			ItemRelAttributesRepository itemRelAttributesRepository,
-			ItemsRelPointAccessRepository itemsRelPointAccessRepository,
-			ItemCreatePromotionGuardService itemCreatePromotionGuardService,
-			ItemsRelCatsWriteService itemsRelCatsWriteService,
-			ItemAddEventDispatchPublisher itemAddEventDispatchPublisher,
-			ItemCreateEventDispatchPublisher itemCreateEventDispatchPublisher,
-			ItemsMultiLangWriteService itemsMultiLangWriteService,
-			ObjectMapper objectMapper,
-			GoodsSearchIndexDirtyFanout goodsSearchIndexDirtyFanout,
-			GoodsExtConfigService goodsExtConfigService) {
-		this(
-				introHtmlDataImageUploadService,
-				pointMemberRuleReadService,
-				merchantQueryService,
-				distributorListQueryService,
-				itemsMedicineService,
-				itemProcessUpdateItemService,
-				itemSpecParamsResolver,
-				normalItemTypeHandler,
-				servicesItemTypeHandler,
-				itemsRepository,
-				itemsBarcodeRepository,
-				itemStoreService,
-				itemRelAttributesRepository,
-				itemsRelPointAccessRepository,
-				itemCreatePromotionGuardService,
-				itemsRelCatsWriteService,
-				itemAddEventDispatchPublisher,
-				itemCreateEventDispatchPublisher,
-				itemsMultiLangWriteService,
-				objectMapper,
-				goodsSearchIndexDirtyFanout,
-				goodsExtConfigService,
 				null);
 	}
 
@@ -197,8 +145,7 @@ public class PlatformItemsAddService {
 			ItemsMultiLangWriteService itemsMultiLangWriteService,
 			ObjectMapper objectMapper,
 			GoodsSearchIndexDirtyFanout goodsSearchIndexDirtyFanout,
-			@Autowired(required = false) GoodsExtConfigService goodsExtConfigService,
-			@Autowired(required = false) GoodsPcDecorationAdminService goodsPcDecorationAdminService) {
+			@Autowired(required = false) GoodsExtConfigService goodsExtConfigService) {
 		this.introHtmlDataImageUploadService = introHtmlDataImageUploadService;
 		this.pointMemberRuleReadService = pointMemberRuleReadService;
 		this.merchantQueryService = merchantQueryService;
@@ -221,7 +168,6 @@ public class PlatformItemsAddService {
 		this.objectMapper = objectMapper;
 		this.goodsSearchIndexDirtyFanout = goodsSearchIndexDirtyFanout;
 		this.goodsExtConfigService = goodsExtConfigService;
-		this.goodsPcDecorationAdminService = goodsPcDecorationAdminService;
 	}
 
 	@Transactional(rollbackFor = Exception.class)
@@ -342,10 +288,6 @@ public class PlatformItemsAddService {
 		}
 		if (goodsExtConfigService != null && extPatch != null && goodsId > 0L) {
 			goodsExtConfigService.applyPreparedPatch(companyId, goodsId, extPatch);
-		}
-		if (goodsPcDecorationAdminService != null && goodsId > 0L) {
-			long distId = params.get("distributor_id") != null ? toLong(params.get("distributor_id")) : 0L;
-			goodsPcDecorationAdminService.syncOnGoodsSave(companyId, goodsId, distId, params);
 		}
 
 		boolean isCreateRelData = !Boolean.FALSE.equals(params.get("isCreateRelData"));

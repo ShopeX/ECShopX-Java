@@ -42,7 +42,7 @@ import org.springframework.web.bind.annotation.RestController;
 		notFound = false)
 @FrontNoAuth
 @SecurityRequirements
-@Tag(name = "H5/PC-商品PC装修", description = "C 端商品详情 PC 装修区块聚合查询（支持 item_id 与 url_key）")
+@Tag(name = "H5/PC-商品PC装修", description = "C 端商品详情 PC 装修配置查询（支持 item_id 与 url_key，原样返回前端组件配置）")
 @RestController("goodsFrontV1GoodsPcDecoration")
 @RequestMapping("/api/v1/h5app/wxapp/goods")
 public class GoodsPcDecorationFrontController {
@@ -54,10 +54,8 @@ public class GoodsPcDecorationFrontController {
 	}
 
 	@Operation(
-			summary = "获取商品PC端装修区块（C端）",
-			description =
-					"支持路径传数字 item_id 或商品 URL 别名 url_key；"
-							+ "返回 View-Ready 挂件列表，轻挂件已注水完毕，商品评价标记 lazy=true 由前端按需加载。")
+			summary = "获取商品PC端装修配置（C端）",
+			description = "支持路径传数字 item_id 或商品 URL 别名 url_key；与详情 intro 组件式一致，原样返回前端保存的 JSON 数组/对象或字符串。")
 	@GetMapping(value = "/items/{item_id}/pc-decoration", name = "获取商品PC端装修区块")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getPcDecoration(
 			HttpServletRequest request,

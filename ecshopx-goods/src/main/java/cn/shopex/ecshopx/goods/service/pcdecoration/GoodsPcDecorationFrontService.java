@@ -24,8 +24,7 @@ import cn.shopex.ecshopx.goods.repository.GoodsPcDecorationRepository;
 import cn.shopex.ecshopx.goods.repository.ItemsRepository;
 import cn.shopex.ecshopx.goods.service.items.GoodsExtConfigService;
 import cn.shopex.ecshopx.goods.service.items.ItemsUrlKeyValidator;
-import cn.shopex.ecshopx.goods.service.pcdecoration.GoodsPcDecorationCacheService.CachedSkeleton;
-import com.fasterxml.jackson.core.type.TypeReference;
+import cn.shopex.ecshopx.goods.service.pcdecoration.GoodsPcDecorationCacheService.CachedDecoration;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -35,8 +34,9 @@ import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
 /**
- * C 端 PC 商品详情区块配置查询与组装服务：
- * 支持 {@code item_id} 与 {@code url_key} 别名双入口、Redis 骨架缓存防穿透、挂件级故障隔离。
+ * C 端 PC 商品详情装修配置查询服务：
+ * 支持 {@code item_id} 与 {@code url_key} 别名双入口、店铺无配置自动回退平台、Redis 缓存防穿透；
+ * 与 C 端商品详情 {@code intro} 一致，若配置为 JSON 数组/对象则反序列化原样返回，否则原样返回字符串。
  */
 @Service
 public class GoodsPcDecorationFrontService {
@@ -45,7 +45,6 @@ public class GoodsPcDecorationFrontService {
 	private final ItemsRepository itemsRepository;
 	private final GoodsExtConfigService goodsExtConfigService;
 	private final GoodsPcDecorationCacheService cacheService;
-	private final GoodsPcDecorationEnricher enricher;
 	private final ObjectMapper objectMapper;
 
 	@Autowired
@@ -54,13 +53,11 @@ public class GoodsPcDecorationFrontService {
 			ItemsRepository itemsRepository,
 			@Autowired(required = false) GoodsExtConfigService goodsExtConfigService,
 			GoodsPcDecorationCacheService cacheService,
-			GoodsPcDecorationEnricher enricher,
 			ObjectMapper objectMapper) {
 		this.decorationRepository = decorationRepository;
 		this.itemsRepository = itemsRepository;
 		this.goodsExtConfigService = goodsExtConfigService;
 		this.cacheService = cacheService;
-		this.enricher = enricher;
 		this.objectMapper = objectMapper;
 	}
 
@@ -72,53 +69,86 @@ public class GoodsPcDecorationFrontService {
 		ResolvedTarget target = resolveGoodsTarget(companyId, rawItemIdOrSlug, goodsIdQuery);
 		long distId = Math.max(0L, distributorId);
 
-		CachedSkeleton skeleton = loadSkeletonWithFallback(companyId, target.goodsId(), distId);
-		if ((skeleton == null || skeleton.empty()) && distId > 0L) {
-			skeleton = loadSkeletonWithFallback(companyId, target.goodsId(), 0L);
+		CachedDecoration cached = loadWithFallback(companyId, target.goodsId(), distId);
+		if ((cached == null || cached.empty() || !cached.enabled() || !StringUtils.hasText(cached.config()))
+				&& distId > 0L) {
+			cached = loadWithFallback(companyId, target.goodsId(), 0L);
 		}
 
-		if (skeleton == null
-				|| skeleton.empty()
-				|| !skeleton.enabled()
-				|| skeleton.widgets() == null
-				|| skeleton.widgets().isEmpty()) {
+		if (cached == null
+				|| cached.empty()
+				|| !cached.enabled()
+				|| !StringUtils.hasText(cached.config())) {
 			return buildDisabledResponse(target);
 		}
 
-		List<Map<String, Object>> frontWidgets =
-				enricher.buildFrontWidgets(
-						companyId,
-						target.goodsId(),
-						target.defaultItemId(),
-						skeleton.widgets());
+		Object decodedConfig = decodeConfigForFront(cached.config());
+		if (isEmptyDecodedConfig(decodedConfig)) {
+			return buildDisabledResponse(target);
+		}
 
 		Map<String, Object> out = new LinkedHashMap<>();
 		out.put("goods_id", target.goodsId());
 		out.put("default_item_id", target.defaultItemId());
 		out.put("enabled", true);
-		out.put("version", skeleton.version());
-		out.put("widgets", frontWidgets);
+		out.put("version", cached.version());
+		out.put("config", decodedConfig);
 		return out;
 	}
 
-	private CachedSkeleton loadSkeletonWithFallback(
+	private CachedDecoration loadWithFallback(
 			long companyId, long goodsId, long distributorId) {
-		CachedSkeleton cached = cacheService.get(companyId, goodsId, distributorId);
+		CachedDecoration cached = cacheService.get(companyId, goodsId, distributorId);
 		if (cached != null) {
 			return cached;
 		}
 		GoodsPcDecoration row = decorationRepository.findByKey(companyId, goodsId, distributorId);
 		if (row == null) {
-			CachedSkeleton sentinel = CachedSkeleton.emptySentinel();
+			CachedDecoration sentinel = CachedDecoration.emptySentinel();
 			cacheService.put(companyId, goodsId, distributorId, sentinel);
 			return sentinel;
 		}
 		boolean enabled = row.getIsEnabled() != null && row.getIsEnabled() == 1;
 		int version = row.getVersion() != null ? row.getVersion() : 1;
-		List<Map<String, Object>> widgets = parseWidgetsJson(row.getWidgetsJson());
-		CachedSkeleton loaded = new CachedSkeleton(false, enabled, version, widgets);
+		String config = row.getWidgetsJson() != null ? row.getWidgetsJson() : "";
+		CachedDecoration loaded = new CachedDecoration(false, enabled, version, config);
 		cacheService.put(companyId, goodsId, distributorId, loaded);
 		return loaded;
+	}
+
+	/** 与 C 端商品详情 {@code tryParseIntroJson} 保持一致：合法 JSON 数组/对象直接反序列化原样返回，否则原样返回字符串。 */
+	private Object decodeConfigForFront(String rawConfig) {
+		if (!StringUtils.hasText(rawConfig)) {
+			return "";
+		}
+		String trimmed = rawConfig.trim();
+		if (trimmed.startsWith("[") || trimmed.startsWith("{")) {
+			try {
+				Object parsed = objectMapper.readValue(trimmed, Object.class);
+				if (parsed instanceof List || parsed instanceof Map) {
+					return parsed;
+				}
+			} catch (Exception ignored) {
+				// 非 JSON 串按原字符串透传
+			}
+		}
+		return rawConfig;
+	}
+
+	private static boolean isEmptyDecodedConfig(Object decoded) {
+		if (decoded == null) {
+			return true;
+		}
+		if (decoded instanceof String s) {
+			return !StringUtils.hasText(s);
+		}
+		if (decoded instanceof List<?> list) {
+			return list.isEmpty();
+		}
+		if (decoded instanceof Map<?, ?> map) {
+			return map.isEmpty();
+		}
+		return false;
 	}
 
 	private ResolvedTarget resolveGoodsTarget(
@@ -175,7 +205,6 @@ public class GoodsPcDecorationFrontService {
 			return new ResolvedTarget(goodsId, defItemId);
 		}
 
-		// 支持商品 URL 别名（url_key）直接请求 PC 端区块装修
 		String slug = ItemsUrlKeyValidator.normalizeForLookupOrNull(trimmed);
 		if (slug == null || goodsExtConfigService == null) {
 			throw new ResourceException("商品不存在或已下架");
@@ -202,22 +231,8 @@ public class GoodsPcDecorationFrontService {
 		out.put("default_item_id", target.defaultItemId());
 		out.put("enabled", false);
 		out.put("version", 0);
-		out.put("widgets", List.of());
+		out.put("config", "");
 		return out;
-	}
-
-	private List<Map<String, Object>> parseWidgetsJson(String rawJson) {
-		if (!StringUtils.hasText(rawJson)) {
-			return List.of();
-		}
-		try {
-			List<Map<String, Object>> list =
-					objectMapper.readValue(
-							rawJson.trim(), new TypeReference<List<Map<String, Object>>>() {});
-			return list != null ? list : List.of();
-		} catch (Exception ignored) {
-			return List.of();
-		}
 	}
 
 	private record ResolvedTarget(long goodsId, long defaultItemId) {}

@@ -1,20 +1,21 @@
 package cn.shopex.ecshopx.goods.service.pcdecoration;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyInt;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyLong;
-import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import cn.shopex.ecshopx.common.exception.BadRequestException;
 import cn.shopex.ecshopx.espier.service.upload.IntroHtmlDataImageUploadService;
 import cn.shopex.ecshopx.goods.domain.Items;
 import cn.shopex.ecshopx.goods.domain.pcdecoration.GoodsPcDecoration;
 import cn.shopex.ecshopx.goods.repository.GoodsPcDecorationRepository;
 import cn.shopex.ecshopx.goods.repository.ItemsRepository;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -26,8 +27,9 @@ class GoodsPcDecorationAdminServiceTest {
 
 	private GoodsPcDecorationRepository decorationRepository;
 	private ItemsRepository itemsRepository;
-	private GoodsPcDecorationEnricher enricher;
 	private GoodsPcDecorationCacheService cacheService;
+	private IntroHtmlDataImageUploadService uploadService;
+	private ObjectMapper objectMapper;
 	private GoodsPcDecorationAdminService adminService;
 	private GoodsPcDecorationAdminDetailEnricher detailEnricher;
 
@@ -35,98 +37,112 @@ class GoodsPcDecorationAdminServiceTest {
 	void setUp() {
 		decorationRepository = mock(GoodsPcDecorationRepository.class);
 		itemsRepository = mock(ItemsRepository.class);
-		enricher = mock(GoodsPcDecorationEnricher.class);
 		cacheService = mock(GoodsPcDecorationCacheService.class);
-		ObjectMapper mapper = new ObjectMapper();
-		IntroHtmlDataImageUploadService uploadService = mock(IntroHtmlDataImageUploadService.class);
-		GoodsPcDecorationValidator validator = new GoodsPcDecorationValidator(mapper, uploadService);
+		uploadService = mock(IntroHtmlDataImageUploadService.class);
+		when(uploadService.replaceDataImageUrlsInIntro(anyString(), anyLong()))
+				.thenAnswer(
+						inv ->
+								inv.getArgument(0, String.class)
+										.replace("data:image/png;base64,AAA", "https://cdn.example.com/1.png"));
+		objectMapper = new ObjectMapper();
 
 		adminService =
 				new GoodsPcDecorationAdminService(
-						decorationRepository, itemsRepository, validator, enricher, cacheService, mapper);
+						decorationRepository, itemsRepository, cacheService, uploadService, objectMapper);
 		detailEnricher = new GoodsPcDecorationAdminDetailEnricher(decorationRepository);
 	}
 
 	@Test
-	void getDecoration_returnsRawWidgetsAndResolvedPreviewSeparately() {
+	void saveAndGetDecoration_preservesFrontendJsonStringVerbatimWithoutFilteringFields() {
 		Items defaultSku = new Items();
 		defaultSku.setItemId(5001L);
 		defaultSku.setGoodsId(1001L);
-		defaultSku.setDefaultItemId(5001L);
 		when(itemsRepository.listByCompanyIdAndGoodsId(1L, 1001L, false)).thenReturn(List.of(defaultSku));
 
-		GoodsPcDecoration row = new GoodsPcDecoration();
-		row.setCompanyId(1L);
-		row.setGoodsId(1001L);
-		row.setDistributorId(0L);
-		row.setIsEnabled(1);
-		row.setWidgetCount(2);
-		row.setVersion(3);
-		row.setUpdated(1766460000);
-		row.setWidgetsJson("[{\"id\":\"w_1\",\"type\":\"faq\",\"title\":\"FAQ\",\"visible\":true,\"config\":{},\"data\":{}}]");
-		when(decorationRepository.findByKey(1L, 1001L, 0L)).thenReturn(row);
+		String frontendJson =
+				"[{\"name\":\"slider\",\"base\":{\"outerMargin\":{\"paddedt\":32}},\"config\":{\"interval\":3000,\"dot\":true},\"data\":[{\"imgUrl\":\"https://cdn.example.com/s1.jpg\",\"overlaybuttom\":0,\"meber_tags\":[]}]},{\"name\":\"imgHotzone\",\"base\":{\"imgHeight\":312}}]";
 
-		Map<String, Object> resolvedStub = Map.of(
-				"compare_goods_map", Map.of(),
-				"faqs", List.of(Map.of("id", 15L, "question", "Q1", "answer", "A1")),
-				"item_params", List.of());
-		when(enricher.buildAdminResolvedMap(eq(1L), eq(1001L), eq(5001L), any())).thenReturn(resolvedStub);
+		GoodsPcDecoration savedEntity = new GoodsPcDecoration();
+		savedEntity.setIsEnabled(1);
+		savedEntity.setVersion(1);
+		savedEntity.setWidgetCount(2);
+		savedEntity.setUpdated(1766460000);
+		savedEntity.setWidgetsJson(frontendJson);
+		when(decorationRepository.saveWithOptimisticLock(1L, 1001L, 0L, 1, frontendJson, 2, null))
+				.thenReturn(savedEntity);
+		when(decorationRepository.findByKey(1L, 1001L, 0L)).thenReturn(savedEntity);
 
-		Map<String, Object> res = adminService.getDecoration(1L, 1001L, 0L);
+		JsonNode reqBody = objectMapper.valueToTree(Map.of("config", frontendJson));
+		Map<String, Object> saveRes = adminService.saveDecoration(1L, 1001L, 0L, reqBody);
 
-		assertThat(res.get("goods_id")).isEqualTo(1001L);
-		assertThat(res.get("configured")).isEqualTo(true);
-		assertThat(res.get("version")).isEqualTo(3);
-		assertThat(res.get("widgets")).isInstanceOf(List.class);
-		assertThat(res.get("resolved")).isEqualTo(resolvedStub);
-	}
-
-	@Test
-	void syncOnGoodsSave_togglesIsEnabledWithoutDeletingDraftWhenSwitchingIntroMode() {
-		when(decorationRepository.updateEnabledIfPresent(1L, 1001L, 0L, 0)).thenReturn(true);
-
-		Map<String, Object> richTextParams = Map.of("intro", "<p>富文本详情</p>");
-		adminService.syncOnGoodsSave(1L, 1001L, 0L, richTextParams);
-
-		verify(decorationRepository).updateEnabledIfPresent(1L, 1001L, 0L, 0);
+		assertThat(saveRes.get("configured")).isEqualTo(true);
+		assertThat(saveRes.get("widget_count")).isEqualTo(2);
+		assertThat(saveRes.get("config")).isEqualTo(frontendJson);
 		verify(cacheService).evictAfterCommit(1L, 1001L, 0L);
-		verify(decorationRepository, never()).deleteByCompanyAndGoodsId(anyLong(), anyLong());
+
+		Map<String, Object> getRes = adminService.getDecoration(1L, 1001L, 0L);
+		assertThat(getRes.get("config")).isEqualTo(frontendJson);
+		assertThat(getRes.get("version")).isEqualTo(1);
 	}
 
 	@Test
-	void detailEnricher_mountsLightweightStatusWithConfiguredFalseWhenWidgetCountIsZero() {
-		GoodsPcDecoration emptySaved = new GoodsPcDecoration();
-		emptySaved.setIsEnabled(1);
-		emptySaved.setWidgetCount(0);
-		emptySaved.setVersion(1);
-		emptySaved.setUpdated(1766460000);
-		when(decorationRepository.findStatusOnly(1L, 1001L, 0L)).thenReturn(emptySaved);
+	void saveDecoration_supportsDirectJsonArrayAndReplacesBase64DataImages() throws Exception {
+		Items defaultSku = new Items();
+		defaultSku.setItemId(5001L);
+		defaultSku.setGoodsId(1001L);
+		when(itemsRepository.listByCompanyIdAndGoodsId(1L, 1001L, false)).thenReturn(List.of(defaultSku));
+
+		JsonNode arrayConfigBody =
+				objectMapper.readTree(
+						"{\"config\":[{\"name\":\"content\",\"data\":{\"html\":\"<img src='data:image/png;base64,AAA'/>\"}}]}");
+		String expectedSavedJson =
+				"[{\"name\":\"content\",\"data\":{\"html\":\"<img src='https://cdn.example.com/1.png'/>\"}}]";
+
+		GoodsPcDecoration savedEntity = new GoodsPcDecoration();
+		savedEntity.setIsEnabled(1);
+		savedEntity.setVersion(2);
+		savedEntity.setWidgetCount(1);
+		savedEntity.setWidgetsJson(expectedSavedJson);
+		when(decorationRepository.saveWithOptimisticLock(1L, 1001L, 0L, 1, expectedSavedJson, 1, null))
+				.thenReturn(savedEntity);
+
+		Map<String, Object> res = adminService.saveDecoration(1L, 1001L, 0L, arrayConfigBody);
+		assertThat(res.get("config")).isEqualTo(expectedSavedJson);
+		assertThat(res.get("widget_count")).isEqualTo(1);
+	}
+
+	@Test
+	void saveDecoration_rejectsWhenConfigFieldMissing() throws Exception {
+		Items defaultSku = new Items();
+		defaultSku.setItemId(5001L);
+		defaultSku.setGoodsId(1001L);
+		when(itemsRepository.listByCompanyIdAndGoodsId(1L, 1001L, false)).thenReturn(List.of(defaultSku));
+
+		JsonNode legacyBody = objectMapper.readTree("{\"widgets\":[{\"name\":\"slider\"}]}");
+		assertThatThrownBy(() -> adminService.saveDecoration(1L, 1001L, 0L, legacyBody))
+				.isInstanceOf(BadRequestException.class)
+				.hasMessageContaining("config");
+	}
+
+	@Test
+	void detailEnricher_mountsLightweightStatusWithoutLoadingLargeJson() {
+		GoodsPcDecoration configured = new GoodsPcDecoration();
+		configured.setIsEnabled(1);
+		configured.setWidgetCount(3);
+		configured.setVersion(2);
+		configured.setUpdated(1766460100);
+		when(decorationRepository.findStatusOnly(1L, 1001L, 0L)).thenReturn(configured);
 
 		Map<String, Object> detail = new LinkedHashMap<>();
 		detail.put("goods_id", 1001L);
 		detail.put("distributor_id", 0L);
 
 		detailEnricher.applyToAdminDetail(1L, detail);
-
 		@SuppressWarnings("unchecked")
 		Map<String, Object> status = (Map<String, Object>) detail.get("pc_decoration_status");
 		assertThat(status).isNotNull();
-		assertThat(status.get("configured")).isEqualTo(false);
-		assertThat(status.get("widget_count")).isEqualTo(0);
-
-		GoodsPcDecoration configured = new GoodsPcDecoration();
-		configured.setIsEnabled(1);
-		configured.setWidgetCount(4);
-		configured.setVersion(2);
-		configured.setUpdated(1766460100);
-		when(decorationRepository.findStatusOnly(1L, 1001L, 0L)).thenReturn(configured);
-
-		detailEnricher.applyToAdminDetail(1L, detail);
-		@SuppressWarnings("unchecked")
-		Map<String, Object> status2 = (Map<String, Object>) detail.get("pc_decoration_status");
-		assertThat(status2.get("configured")).isEqualTo(true);
-		assertThat(status2.get("widget_count")).isEqualTo(4);
+		assertThat(status.get("configured")).isEqualTo(true);
+		assertThat(status.get("widget_count")).isEqualTo(3);
 		verify(decorationRepository, never()).findByKey(anyLong(), anyLong(), anyLong());
-		verify(decorationRepository, never()).saveWithOptimisticLock(anyLong(), anyLong(), anyLong(), anyInt(), any(), anyInt(), any());
 	}
 }

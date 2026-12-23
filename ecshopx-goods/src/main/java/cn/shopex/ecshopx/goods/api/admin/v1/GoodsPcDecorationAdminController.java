@@ -25,6 +25,7 @@ import cn.shopex.ecshopx.common.exception.UnauthorizedException;
 import cn.shopex.ecshopx.common.web.FlexibleBody;
 import cn.shopex.ecshopx.espier.security.OperatorJwtAuthenticationFilter;
 import cn.shopex.ecshopx.goods.service.pcdecoration.GoodsPcDecorationAdminService;
+import com.fasterxml.jackson.databind.JsonNode;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
@@ -33,9 +34,8 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.util.StringUtils;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
-import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestMethod;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -46,7 +46,7 @@ import org.springframework.web.bind.annotation.RestController;
 		notFound = true)
 @AdminAuth
 @ShopLog
-@Tag(name = "管理端-商品PC装修", description = "商品编辑组件式 PC 端装修区块配置回显、保存与草稿预览")
+@Tag(name = "管理端-商品PC装修", description = "商品 PC 端组件式装修配置原样存取（仅传 config，与详情 intro 及模板装修一致）")
 @RestController("goodsAdminV1GoodsPcDecoration")
 @RequestMapping("/api/v1/goods/items")
 public class GoodsPcDecorationAdminController {
@@ -57,7 +57,7 @@ public class GoodsPcDecorationAdminController {
 		this.adminService = adminService;
 	}
 
-	@Operation(summary = "获取商品PC端装修配置（返回保存态 widgets 与预览态 resolved）")
+	@Operation(summary = "获取商品PC端装修配置（原样返回前端保存的 config 字符串）")
 	@GetMapping(value = "/{goods_id}/pc-decoration", name = "获取商品PC端装修配置")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getDecoration(
 			HttpServletRequest request,
@@ -70,33 +70,23 @@ public class GoodsPcDecorationAdminController {
 				ApiResult.ok(adminService.getDecoration(companyId, goodsId, distributorId)));
 	}
 
-	@Operation(summary = "保存商品PC端装修配置（支持 version 乐观锁）")
-	@PutMapping(value = "/{goods_id}/pc-decoration", name = "保存商品PC端装修配置")
+	@Operation(
+			summary = "保存商品PC端装修配置（仅传 config，JSON 内容由前端控制，后端原样透传保存）",
+			description = "请求体仅传 {\"config\": ...}（支持 JSON 字符串或 JSON 数组/对象，清空传 \"\" 或 \"[]\"）。")
+	@RequestMapping(
+			value = "/{goods_id}/pc-decoration",
+			method = {RequestMethod.PUT, RequestMethod.POST},
+			name = "保存商品PC端装修配置")
 	public ResponseEntity<ApiResult<Map<String, Object>>> saveDecoration(
 			HttpServletRequest request,
 			@PathVariable("goods_id") long goodsId,
 			@RequestParam(value = "distributor_id", required = false) Long distributorIdParam,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+			@FlexibleBody(required = false) JsonNode body) {
 		Map<?, ?> jwt = requireOperatorJwt(request);
 		long companyId = resolveCompanyId(jwt);
 		long distributorId = resolveDistributorId(jwt, distributorIdParam);
-		if (distributorId == 0L && body != null && body.get("distributor_id") != null) {
-			distributorId = parseNonNegativeLong(body.get("distributor_id"));
-		}
 		return ResponseEntity.ok(
 				ApiResult.ok(adminService.saveDecoration(companyId, goodsId, distributorId, body)));
-	}
-
-	@Operation(summary = "预览商品PC端装修草稿（不落库，返回注水结果）")
-	@PostMapping(value = "/{goods_id}/pc-decoration/preview", name = "预览商品PC端装修草稿")
-	public ResponseEntity<ApiResult<Map<String, Object>>> previewDecoration(
-			HttpServletRequest request,
-			@PathVariable("goods_id") long goodsId,
-			@FlexibleBody(required = false) Map<String, Object> body) {
-		Map<?, ?> jwt = requireOperatorJwt(request);
-		long companyId = resolveCompanyId(jwt);
-		return ResponseEntity.ok(
-				ApiResult.ok(adminService.previewDecoration(companyId, goodsId, body)));
 	}
 
 	private static Map<?, ?> requireOperatorJwt(HttpServletRequest request) {

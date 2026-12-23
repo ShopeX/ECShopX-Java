@@ -152,25 +152,6 @@ public class GoodsPcDecorationRepository {
 		return existing;
 	}
 
-	/** 商品编辑页切换「富文本 / 组件式」时仅翻转已有记录的启用标志，保留草稿 {@code widgets_json}。 */
-	public boolean updateEnabledIfPresent(
-			long companyId, long goodsId, long distributorId, int isEnabled) {
-		if (companyId <= 0L || goodsId <= 0L) {
-			return false;
-		}
-		long distId = Math.max(0L, distributorId);
-		int normalizedEnabled = isEnabled == 0 ? 0 : 1;
-		int now = (int) Instant.now().getEpochSecond();
-		LambdaUpdateWrapper<GoodsPcDecoration> u = new LambdaUpdateWrapper<>();
-		u.eq(GoodsPcDecoration::getCompanyId, companyId)
-				.eq(GoodsPcDecoration::getGoodsId, goodsId)
-				.eq(GoodsPcDecoration::getDistributorId, distId)
-				.ne(GoodsPcDecoration::getIsEnabled, normalizedEnabled)
-				.set(GoodsPcDecoration::getIsEnabled, normalizedEnabled)
-				.set(GoodsPcDecoration::getUpdated, now);
-		return mapper.update(null, u) > 0;
-	}
-
 	public void deleteByCompanyAndGoodsId(long companyId, long goodsId) {
 		if (companyId <= 0L || goodsId <= 0L) {
 			return;

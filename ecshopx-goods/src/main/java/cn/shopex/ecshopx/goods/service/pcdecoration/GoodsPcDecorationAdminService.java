@@ -18,47 +18,50 @@ package cn.shopex.ecshopx.goods.service.pcdecoration;
 
 import cn.shopex.ecshopx.common.exception.BadRequestException;
 import cn.shopex.ecshopx.common.exception.ResourceException;
+import cn.shopex.ecshopx.espier.service.upload.IntroHtmlDataImageUploadService;
 import cn.shopex.ecshopx.goods.domain.Items;
 import cn.shopex.ecshopx.goods.domain.pcdecoration.GoodsPcDecoration;
 import cn.shopex.ecshopx.goods.repository.GoodsPcDecorationRepository;
 import cn.shopex.ecshopx.goods.repository.ItemsRepository;
-import cn.shopex.ecshopx.goods.service.pcdecoration.GoodsPcDecorationValidator.ValidatedWidgets;
-import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
 /**
- * 管理端商品 PC 端装修领域服务：回显（原始配置 + 只读预览数据分离）、保存、草稿实时预览及商品编辑模式同步。
+ * 管理端商品 PC 端装修服务：
+ * 入参仅接收 {@code config}（与商品 {@code intro} 组件式详情及模板装修保持一致，由前端控制 JSON 内容，后端原样透传存取）。
  */
 @Service
 public class GoodsPcDecorationAdminService {
 
+	public static final int MAX_CONFIG_BYTES = 2 * 1024 * 1024;
+
 	private final GoodsPcDecorationRepository decorationRepository;
 	private final ItemsRepository itemsRepository;
-	private final GoodsPcDecorationValidator validator;
-	private final GoodsPcDecorationEnricher enricher;
 	private final GoodsPcDecorationCacheService cacheService;
+	private final IntroHtmlDataImageUploadService introImageUploadService;
 	private final ObjectMapper objectMapper;
 
+	@Autowired
 	public GoodsPcDecorationAdminService(
 			GoodsPcDecorationRepository decorationRepository,
 			ItemsRepository itemsRepository,
-			GoodsPcDecorationValidator validator,
-			GoodsPcDecorationEnricher enricher,
 			GoodsPcDecorationCacheService cacheService,
+			@Autowired(required = false) IntroHtmlDataImageUploadService introImageUploadService,
 			ObjectMapper objectMapper) {
 		this.decorationRepository = decorationRepository;
 		this.itemsRepository = itemsRepository;
-		this.validator = validator;
-		this.enricher = enricher;
 		this.cacheService = cacheService;
+		this.introImageUploadService = introImageUploadService;
 		this.objectMapper = objectMapper;
 	}
 
@@ -66,137 +69,68 @@ public class GoodsPcDecorationAdminService {
 		if (goodsId <= 0L) {
 			throw new BadRequestException("goods_id 参数无效");
 		}
-		long defaultItemId = requireGoodsDefaultItemId(companyId, goodsId);
+		requireGoodsExists(companyId, goodsId);
 		long distId = Math.max(0L, distributorId);
 
 		GoodsPcDecoration row = decorationRepository.findByKey(companyId, goodsId, distId);
-		List<Map<String, Object>> widgets =
-				row != null ? parseWidgetsJson(row.getWidgetsJson()) : List.of();
-		int widgetCount = widgets.size();
+		String config = row != null && row.getWidgetsJson() != null ? row.getWidgetsJson() : "";
+		int widgetCount =
+				row != null && row.getWidgetCount() != null
+						? Math.max(0, row.getWidgetCount())
+						: countElements(config);
 		int isEnabled = row != null && row.getIsEnabled() != null ? row.getIsEnabled() : 1;
 		int version = row != null && row.getVersion() != null ? row.getVersion() : 0;
 		Integer updated = row != null ? row.getUpdated() : null;
 
-		Map<String, Object> resolved =
-				enricher.buildAdminResolvedMap(companyId, goodsId, defaultItemId, widgets);
-
 		Map<String, Object> out = new LinkedHashMap<>();
 		out.put("goods_id", goodsId);
 		out.put("distributor_id", distId);
-		out.put("configured", widgetCount > 0);
+		out.put("configured", widgetCount > 0 && StringUtils.hasText(config));
 		out.put("is_enabled", isEnabled);
 		out.put("widget_count", widgetCount);
 		out.put("version", version);
 		out.put("updated", updated);
-		out.put("widgets", widgets);
-		out.put("resolved", resolved);
+		out.put("config", config);
 		return out;
 	}
 
 	@Transactional(rollbackFor = Exception.class)
 	public Map<String, Object> saveDecoration(
-			long companyId, long goodsId, long distributorId, Map<String, Object> body) {
+			long companyId, long goodsId, long distributorId, Object rawBody) {
 		if (goodsId <= 0L) {
 			throw new BadRequestException("goods_id 参数无效");
 		}
-		requireGoodsDefaultItemId(companyId, goodsId);
-		if (body == null) {
+		requireGoodsExists(companyId, goodsId);
+		if (rawBody == null || (rawBody instanceof JsonNode jn && jn.isNull())) {
 			throw new BadRequestException("请求参数不能为空");
 		}
 
 		long distId = Math.max(0L, distributorId);
-		ValidatedWidgets validated = validator.validateAndNormalize(companyId, body.get("widgets"));
-		int isEnabled = parseEnabledDefaultOne(body.get("is_enabled"));
-		Integer expectedVersion = parseOptionalPositiveInt(body.get("version"));
+		Object rawConfig = extractRequiredConfigField(rawBody);
+		String config = normalizeRawConfig(companyId, rawConfig);
+		int widgetCount = countElements(config);
 
 		GoodsPcDecoration saved =
 				decorationRepository.saveWithOptimisticLock(
 						companyId,
 						goodsId,
 						distId,
-						isEnabled,
-						validated.json(),
-						validated.count(),
-						expectedVersion);
+						1,
+						config,
+						widgetCount,
+						null);
 		cacheService.evictAfterCommit(companyId, goodsId, distId);
 
 		Map<String, Object> out = new LinkedHashMap<>();
 		out.put("goods_id", goodsId);
 		out.put("distributor_id", distId);
-		out.put("configured", validated.count() > 0);
+		out.put("configured", widgetCount > 0 && StringUtils.hasText(config));
 		out.put("is_enabled", saved.getIsEnabled());
-		out.put("widget_count", validated.count());
+		out.put("widget_count", widgetCount);
 		out.put("version", saved.getVersion());
 		out.put("updated", saved.getUpdated());
+		out.put("config", config);
 		return out;
-	}
-
-	/** 未保存草稿实时预览：直接复用 C 端注水引擎返回 View-Ready 渲染列表。 */
-	public Map<String, Object> previewDecoration(
-			long companyId, long goodsId, Map<String, Object> body) {
-		if (goodsId <= 0L) {
-			throw new BadRequestException("goods_id 参数无效");
-		}
-		long defaultItemId = requireGoodsDefaultItemId(companyId, goodsId);
-		ValidatedWidgets validated =
-				validator.validateAndNormalize(
-						companyId, body != null ? body.get("widgets") : List.of());
-		List<Map<String, Object>> frontWidgets =
-				enricher.buildFrontWidgets(companyId, goodsId, defaultItemId, validated.widgets());
-		Map<String, Object> resolved =
-				enricher.buildAdminResolvedMap(companyId, goodsId, defaultItemId, validated.widgets());
-
-		Map<String, Object> out = new LinkedHashMap<>();
-		out.put("goods_id", goodsId);
-		out.put("widgets", frontWidgets);
-		out.put("resolved", resolved);
-		return out;
-	}
-
-	/**
-	 * 商品编辑大表单联动：
-	 * 1) 若显式传入 {@code pc_decoration} Map，同步校验并落库；
-	 * 2) 否则根据 {@code intro} 判断富文本/组件式切换，仅翻转已有记录的 {@code is_enabled}（保留历史挂件草稿）。
-	 */
-	@Transactional(rollbackFor = Exception.class)
-	public void syncOnGoodsSave(
-			long companyId, long goodsId, long distributorId, Map<String, Object> params) {
-		if (companyId <= 0L || goodsId <= 0L || params == null) {
-			return;
-		}
-		long distId = Math.max(0L, distributorId);
-		Object rawPcDec = params.get("pc_decoration");
-		if (rawPcDec instanceof Map<?, ?> m) {
-			Map<String, Object> body = new LinkedHashMap<>();
-			for (Map.Entry<?, ?> e : m.entrySet()) {
-				if (e.getKey() != null) {
-					body.put(e.getKey().toString(), e.getValue());
-				}
-			}
-			ValidatedWidgets validated =
-					validator.validateAndNormalize(companyId, body.get("widgets"));
-			int isEnabled = parseEnabledDefaultOne(body.get("is_enabled"));
-			Integer expectedVersion = parseOptionalPositiveInt(body.get("version"));
-			decorationRepository.saveWithOptimisticLock(
-					companyId,
-					goodsId,
-					distId,
-					isEnabled,
-					validated.json(),
-					validated.count(),
-					expectedVersion);
-			cacheService.evictAfterCommit(companyId, goodsId, distId);
-			return;
-		}
-
-		if (params.containsKey("intro")) {
-			boolean componentMode = isComponentModeIntro(params.get("intro"));
-			int targetEnabled = componentMode ? 1 : 0;
-			if (decorationRepository.updateEnabledIfPresent(
-					companyId, goodsId, distId, targetEnabled)) {
-				cacheService.evictAfterCommit(companyId, goodsId, distId);
-			}
-		}
 	}
 
 	@Transactional(rollbackFor = Exception.class)
@@ -204,7 +138,8 @@ public class GoodsPcDecorationAdminService {
 		if (companyId <= 0L || goodsId <= 0L) {
 			return;
 		}
-		List<Long> distIds = new ArrayList<>(decorationRepository.listDistributorIdsByGoodsId(companyId, goodsId));
+		List<Long> distIds =
+				new ArrayList<>(decorationRepository.listDistributorIdsByGoodsId(companyId, goodsId));
 		if (!distIds.contains(0L)) {
 			distIds.add(0L);
 		}
@@ -212,91 +147,90 @@ public class GoodsPcDecorationAdminService {
 		cacheService.evictBatchAfterCommit(companyId, goodsId, distIds);
 	}
 
-	private long requireGoodsDefaultItemId(long companyId, long goodsId) {
-		List<Items> skus = itemsRepository.listByCompanyIdAndGoodsId(companyId, goodsId, false);
-		if (skus != null && !skus.isEmpty()) {
-			for (Items s : skus) {
-				if (Boolean.TRUE.equals(s.getIsDefault()) && s.getItemId() != null) {
-					return s.getItemId();
-				}
+	private static Object extractRequiredConfigField(Object rawBody) {
+		if (rawBody instanceof JsonNode objNode) {
+			if (!objNode.isObject() || !objNode.has("config")) {
+				throw new BadRequestException("缺少 config 参数");
 			}
-			Items first = skus.get(0);
-			if (first.getDefaultItemId() != null && first.getDefaultItemId() > 0L) {
-				return first.getDefaultItemId();
-			}
-			if (first.getItemId() != null && first.getItemId() > 0L) {
-				return first.getItemId();
-			}
+			return objNode.get("config");
 		}
-		Items byItem = itemsRepository.getByItemIdAndCompany(goodsId, companyId);
-		if (byItem != null) {
-			return byItem.getDefaultItemId() != null && byItem.getDefaultItemId() > 0L
-					? byItem.getDefaultItemId()
-					: byItem.getItemId();
+		if (rawBody instanceof Map<?, ?> map) {
+			if (!map.containsKey("config")) {
+				throw new BadRequestException("缺少 config 参数");
+			}
+			return map.get("config");
 		}
-		throw new ResourceException("商品不存在");
+		throw new BadRequestException("缺少 config 参数");
 	}
 
-	private List<Map<String, Object>> parseWidgetsJson(String rawJson) {
-		if (!StringUtils.hasText(rawJson)) {
-			return List.of();
+	private String normalizeRawConfig(long companyId, Object rawConfig) {
+		if (rawConfig == null || (rawConfig instanceof JsonNode jn && jn.isNull())) {
+			return "";
 		}
-		try {
-			List<Map<String, Object>> list =
-					objectMapper.readValue(
-							rawJson.trim(), new TypeReference<List<Map<String, Object>>>() {});
-			return list != null ? list : List.of();
-		} catch (Exception ignored) {
-			return List.of();
-		}
-	}
-
-	private boolean isComponentModeIntro(Object intro) {
-		if (intro instanceof List<?>) {
-			return true;
-		}
-		if (intro instanceof String s) {
-			String t = s.trim();
-			if (!t.startsWith("[")) {
-				return false;
-			}
+		String serialized;
+		if (rawConfig instanceof String s) {
+			serialized = s.trim();
+		} else if (rawConfig instanceof JsonNode jn && jn.isTextual()) {
+			serialized = jn.asText("").trim();
+		} else {
 			try {
-				JsonNode n = objectMapper.readTree(t);
-				return n != null && n.isArray();
-			} catch (Exception ignored) {
-				return false;
+				serialized = objectMapper.writeValueAsString(rawConfig);
+			} catch (JsonProcessingException ex) {
+				throw new BadRequestException("装修配置 JSON 序列化失败");
 			}
 		}
-		return false;
+
+		if (serialized.isEmpty()) {
+			return "";
+		}
+		if (introImageUploadService != null && companyId > 0L && serialized.contains("data:image")) {
+			String processed = introImageUploadService.replaceDataImageUrlsInIntro(serialized, companyId);
+			if (processed != null) {
+				serialized = processed;
+			}
+		}
+		if (serialized.getBytes(StandardCharsets.UTF_8).length > MAX_CONFIG_BYTES) {
+			throw new BadRequestException("PC端装修配置内容超出大小限制");
+		}
+		return serialized;
 	}
 
-	private static int parseEnabledDefaultOne(Object raw) {
-		if (raw == null) {
-			return 1;
-		}
-		if (raw instanceof Boolean b) {
-			return b ? 1 : 0;
-		}
-		String s = raw.toString().trim();
-		if ("0".equals(s) || "false".equalsIgnoreCase(s)) {
+	private int countElements(String config) {
+		if (!StringUtils.hasText(config)) {
 			return 0;
+		}
+		String trimmed = config.trim();
+		if ("[]".equals(trimmed) || "{}".equals(trimmed)) {
+			return 0;
+		}
+		if (trimmed.startsWith("[") || trimmed.startsWith("{")) {
+			try {
+				JsonNode node = objectMapper.readTree(trimmed);
+				if (node == null || node.isNull()) {
+					return 0;
+				}
+				if (node.isArray()) {
+					return node.size();
+				}
+				if (node.isObject()) {
+					return node.isEmpty() ? 0 : 1;
+				}
+			} catch (Exception ignored) {
+				// 非 JSON 富文本字符串按 1 个内容块计
+			}
 		}
 		return 1;
 	}
 
-	private static Integer parseOptionalPositiveInt(Object raw) {
-		if (raw == null) {
-			return null;
+	private void requireGoodsExists(long companyId, long goodsId) {
+		List<Items> skus = itemsRepository.listByCompanyIdAndGoodsId(companyId, goodsId, false);
+		if (skus != null && !skus.isEmpty()) {
+			return;
 		}
-		if (raw instanceof Number n) {
-			int v = n.intValue();
-			return v > 0 ? v : null;
+		Items byItem = itemsRepository.getByItemIdAndCompany(goodsId, companyId);
+		if (byItem != null) {
+			return;
 		}
-		try {
-			int v = Integer.parseInt(raw.toString().trim());
-			return v > 0 ? v : null;
-		} catch (NumberFormatException ignored) {
-			return null;
-		}
+		throw new ResourceException("商品不存在");
 	}
 }
