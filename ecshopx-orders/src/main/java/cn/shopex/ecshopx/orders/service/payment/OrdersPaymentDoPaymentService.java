@@ -25,7 +25,11 @@ import cn.shopex.ecshopx.companys.domain.CurrencyExchangeRate;
 import cn.shopex.ecshopx.companys.service.currency.CompanyDefaultCurrencyService;
 import cn.shopex.ecshopx.deposit.service.DepositTradeConsumeService;
 import cn.shopex.ecshopx.orders.domain.DistributionDistributorPeek;
+import cn.shopex.ecshopx.orders.domain.NormalOrders;
 import cn.shopex.ecshopx.orders.domain.Trade;
+import cn.shopex.ecshopx.orders.mapper.NormalOrdersMapper;
+import cn.shopex.ecshopx.orders.service.checkout.OrderCheckoutPayService;
+import cn.shopex.ecshopx.orders.service.setting.OrderValiditySettingRedisReadService;
 import cn.shopex.ecshopx.common.dispatch.OrdersTradeFinishDispatchPublisher;
 import cn.shopex.ecshopx.orders.mapper.DistributionDistributorPeekMapper;
 import cn.shopex.ecshopx.orders.mapper.TradeMapper;
@@ -95,6 +99,9 @@ public class OrdersPaymentDoPaymentService {
 	private final ObjectProvider<VipGradeMembercardTradePaidPort> vipGradeMembercardTradePaidPort;
 	private final PaymentSubjectDistributorIdPort paymentSubjectDistributorIdPort;
 	private final OrderPresalePaymentStateService presalePaymentStateService;
+	private final ObjectProvider<OrderCheckoutPayService> checkoutPayService;
+	private final OrderValiditySettingRedisReadService validitySettingReadService;
+	private final NormalOrdersMapper normalOrdersMapper;
 
 	public OrdersPaymentDoPaymentService(
 			TradeMapper tradeMapper,
@@ -118,7 +125,10 @@ public class OrdersPaymentDoPaymentService {
 			ObjectProvider<OrdersMiniProgramHfpayPayPort> hfpayPayPort,
 			ObjectProvider<VipGradeMembercardTradePaidPort> vipGradeMembercardTradePaidPort,
 			PaymentSubjectDistributorIdPort paymentSubjectDistributorIdPort,
-			OrderPresalePaymentStateService presalePaymentStateService) {
+			OrderPresalePaymentStateService presalePaymentStateService,
+			ObjectProvider<OrderCheckoutPayService> checkoutPayService,
+			OrderValiditySettingRedisReadService validitySettingReadService,
+			NormalOrdersMapper normalOrdersMapper) {
 		this.tradeMapper = tradeMapper;
 		this.normalOrderNumericIdService = normalOrderNumericIdService;
 		this.distributionDistributorPeekMapper = distributionDistributorPeekMapper;
@@ -141,10 +151,17 @@ public class OrdersPaymentDoPaymentService {
 		this.vipGradeMembercardTradePaidPort = vipGradeMembercardTradePaidPort;
 		this.paymentSubjectDistributorIdPort = paymentSubjectDistributorIdPort;
 		this.presalePaymentStateService = presalePaymentStateService;
+		this.checkoutPayService = checkoutPayService;
+		this.validitySettingReadService = validitySettingReadService;
+		this.normalOrdersMapper = normalOrdersMapper;
 	}
 
 	public Map<String, Object> doPayment(Map<String, Object> authInfo, Map<String, Object> data, boolean unusedFalse) {
 		long companyId = longVal(data.get("company_id"));
+		OrderCheckoutPayService checkoutPay = checkoutPayService == null ? null : checkoutPayService.getIfAvailable();
+		if (checkoutPay != null && shouldDelegateToCheckoutPay(companyId, data)) {
+			return checkoutPay.payFrontCheckout(authInfo, data);
+		}
 		String orderId = str(data.get("order_id"));
 		String payTypeRaw = str(data.get("pay_type"));
 		String payType = payTypeRaw.toLowerCase(Locale.ROOT);
@@ -893,6 +910,37 @@ public class OrdersPaymentDoPaymentService {
 		} catch (NoSuchAlgorithmException e) {
 			throw new IllegalStateException("SHA-1 not available", e);
 		}
+	}
+
+	private boolean shouldDelegateToCheckoutPay(long companyId, Map<String, Object> data) {
+		if (!data.containsKey("checkout_params") || !data.containsKey("checkout_order_data")) {
+			return false;
+		}
+		if (validitySettingReadService == null || !validitySettingReadService.createOrderAfterPayEnabled(companyId)) {
+			return false;
+		}
+		String orderId = str(data.get("order_id"));
+		if (!StringUtils.hasText(orderId)) {
+			return true;
+		}
+		long orderIdLong = longVal(orderId);
+		if (orderIdLong <= 0) {
+			return true;
+		}
+		return !formalOrderExists(companyId, orderIdLong);
+	}
+
+	private boolean formalOrderExists(long companyId, long orderIdLong) {
+		if (normalOrdersMapper == null) {
+			return false;
+		}
+		NormalOrders row =
+				normalOrdersMapper.selectOne(
+						new LambdaQueryWrapper<NormalOrders>()
+								.eq(NormalOrders::getCompanyId, companyId)
+								.eq(NormalOrders::getOrderId, orderIdLong)
+								.last("LIMIT 1"));
+		return row != null;
 	}
 
 	private static Map<String, Object> buildTradeInfoMap(String orderId, String tradeId, String tradeSourceType) {

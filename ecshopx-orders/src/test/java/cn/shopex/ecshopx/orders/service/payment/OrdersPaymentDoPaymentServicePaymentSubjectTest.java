@@ -141,7 +141,19 @@ class OrdersPaymentDoPaymentServicePaymentSubjectTest {
 						hfpayPayPort,
 						vipGradeMembercardTradePaidPort,
 						paymentSubjectDistributorIdPort,
-						mock(cn.shopex.ecshopx.orders.service.normal.create.OrderPresalePaymentStateService.class));
+						mock(cn.shopex.ecshopx.orders.service.normal.create.OrderPresalePaymentStateService.class),
+						checkoutPayServiceProvider(),
+						null,
+						null);
+	}
+
+	@SuppressWarnings("unchecked")
+	private static org.springframework.beans.factory.ObjectProvider<cn.shopex.ecshopx.orders.service.checkout.OrderCheckoutPayService>
+			checkoutPayServiceProvider() {
+		org.springframework.beans.factory.ObjectProvider<cn.shopex.ecshopx.orders.service.checkout.OrderCheckoutPayService>
+				provider = mock(org.springframework.beans.factory.ObjectProvider.class);
+		lenient().when(provider.getIfAvailable()).thenReturn(null);
+		return provider;
 	}
 
 	@Test

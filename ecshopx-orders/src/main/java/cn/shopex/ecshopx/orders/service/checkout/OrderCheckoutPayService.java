@@ -1,0 +1,242 @@
+package cn.shopex.ecshopx.orders.service.checkout;
+
+import cn.shopex.ecshopx.orders.domain.OrderCheckoutSnapshot;
+import cn.shopex.ecshopx.orders.domain.Trade;
+import cn.shopex.ecshopx.orders.mapper.TradeMapper;
+import cn.shopex.ecshopx.orders.service.payment.OrdersPaymentDoPaymentService;
+import cn.shopex.ecshopx.orders.service.setting.OrderValiditySettingDefaults;
+import cn.shopex.ecshopx.orders.service.setting.OrderValiditySettingRedisReadService;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.time.Instant;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import org.springframework.stereotype.Service;
+import org.springframework.util.StringUtils;
+
+@Service
+public class OrderCheckoutPayService {
+
+	private static final ObjectMapper FALLBACK_JSON = new ObjectMapper();
+
+	private final OrderCheckoutSnapshotService snapshotService;
+	private final OrderCheckoutResourceService resourceService;
+	private final OrdersPaymentDoPaymentService paymentService;
+	private final OrderValiditySettingRedisReadService validitySettingReadService;
+	private final TradeMapper tradeMapper;
+	private final ObjectMapper objectMapper;
+
+	public OrderCheckoutPayService(
+			OrderCheckoutSnapshotService snapshotService,
+			OrderCheckoutResourceService resourceService,
+			OrdersPaymentDoPaymentService paymentService,
+			OrderValiditySettingRedisReadService validitySettingReadService,
+			TradeMapper tradeMapper,
+			ObjectMapper objectMapper) {
+		this.snapshotService = snapshotService;
+		this.resourceService = resourceService;
+		this.paymentService = paymentService;
+		this.validitySettingReadService = validitySettingReadService;
+		this.tradeMapper = tradeMapper;
+		this.objectMapper = objectMapper;
+	}
+
+	public Map<String, Object> payFrontCheckout(Map<String, Object> authInfo, Map<String, Object> payData) {
+		long companyId = longVal(payData.get("company_id"));
+		long userId = longVal(payData.get("user_id"));
+		String payType = str(payData.get("pay_type"));
+		int totalFee = intVal(payData.get("total_fee"), 0);
+		int payFee = intVal(payData.get("pay_fee"), totalFee);
+		String paramsJson = toJson(payData.get("checkout_params"));
+		String orderDataJson = toJson(payData.get("checkout_order_data"));
+		long expireAt = resolveExpireAt(companyId);
+
+		ResolveSnapshotResult resolved =
+				resolveOrCreateSnapshot(
+						companyId, userId, payType, totalFee, expireAt, paramsJson, orderDataJson);
+		OrderCheckoutSnapshot snap = resolved.snapshot();
+
+		boolean reuseExistingPayment =
+				!resolved.retryAfterPayFailure()
+						&& OrderCheckoutSnapshotStatus.PAYING.equals(snap.getStatus())
+						&& StringUtils.hasText(snap.getTradeId())
+						&& !contentSubstantiallyChanged(snap, totalFee, payType, paramsJson, orderDataJson);
+
+		if (!reuseExistingPayment) {
+			try {
+				resourceService.occupy(snap);
+			} catch (RuntimeException ex) {
+				snapshotService.markStatus(snap.getSnapshotId(), OrderCheckoutSnapshotStatus.VOIDED);
+				throw ex;
+			}
+		}
+
+		Map<String, Object> paymentData = buildPaymentData(payData, snap, payFee);
+		Map<String, Object> result = paymentService.doPayment(authInfo, paymentData, false);
+		bindTradeToSnapshot(snap, result);
+		return result;
+	}
+
+	private ResolveSnapshotResult resolveOrCreateSnapshot(
+			long companyId,
+			long userId,
+			String payType,
+			int totalFee,
+			long expireAt,
+			String paramsJson,
+			String orderDataJson) {
+		Optional<OrderCheckoutSnapshot> active =
+				snapshotService.findActive(companyId, userId, OrderCheckoutSnapshotStatus.SCOPE_FRONT);
+		if (active.isPresent()
+				&& OrderCheckoutSnapshotStatus.PAY_FAILED_RETRYABLE.equals(active.get().getStatus())) {
+			OrderCheckoutSnapshot snap = active.get();
+			snapshotService.markStatus(snap.getSnapshotId(), OrderCheckoutSnapshotStatus.PAYING);
+			snap.setStatus(OrderCheckoutSnapshotStatus.PAYING);
+			return new ResolveSnapshotResult(snap, true);
+		}
+		OrderCheckoutSnapshot snap =
+				snapshotService.createPayingSnapshot(
+						companyId,
+						userId,
+						OrderCheckoutSnapshotStatus.SCOPE_FRONT,
+						payType,
+						totalFee,
+						expireAt,
+						paramsJson,
+						orderDataJson);
+		return new ResolveSnapshotResult(snap, false);
+	}
+
+	private record ResolveSnapshotResult(OrderCheckoutSnapshot snapshot, boolean retryAfterPayFailure) {}
+
+	private void bindTradeToSnapshot(OrderCheckoutSnapshot snap, Map<String, Object> paymentResult) {
+		String tradeId = extractTradeId(paymentResult);
+		if (!StringUtils.hasText(tradeId)) {
+			return;
+		}
+		snapshotService.bindTradeId(snap.getSnapshotId(), tradeId);
+		if (tradeMapper != null) {
+			tradeMapper.update(
+					null,
+					new LambdaUpdateWrapper<Trade>()
+							.eq(Trade::getTradeId, tradeId)
+							.set(Trade::getSnapshotId, snap.getSnapshotId()));
+		}
+	}
+
+	private static String extractTradeId(Map<String, Object> paymentResult) {
+		if (paymentResult == null) {
+			return "";
+		}
+		Object direct = paymentResult.get("trade_id");
+		if (direct != null && StringUtils.hasText(String.valueOf(direct))) {
+			return String.valueOf(direct).trim();
+		}
+		Object tradeInfo = paymentResult.get("trade_info");
+		if (tradeInfo instanceof Map<?, ?> info) {
+			Object nested = info.get("trade_id");
+			if (nested != null && StringUtils.hasText(String.valueOf(nested))) {
+				return String.valueOf(nested).trim();
+			}
+		}
+		return "";
+	}
+
+	private Map<String, Object> buildPaymentData(
+			Map<String, Object> payData, OrderCheckoutSnapshot snap, int payFee) {
+		Map<String, Object> out = new LinkedHashMap<>(payData);
+		String reservedOrderId = String.valueOf(snap.getReservedOrderId());
+		out.put("order_id", reservedOrderId);
+		out.put("order_id_numeric", snap.getReservedOrderId());
+		out.put("pay_fee", payFee);
+		out.remove("checkout_params");
+		out.remove("checkout_order_data");
+		return out;
+	}
+
+	private long resolveExpireAt(long companyId) {
+		if (validitySettingReadService == null) {
+			return Instant.now().getEpochSecond() + 15 * 60L;
+		}
+		Map<String, Object> setting = validitySettingReadService.getOrderSetting(companyId);
+		Object raw =
+				setting != null
+						? setting.get("order_cancel_time")
+						: OrderValiditySettingDefaults.DEFAULTS.get("order_cancel_time");
+		int minutes = intVal(raw, 15);
+		if (minutes < 5) {
+			minutes = 5;
+		}
+		return Instant.now().getEpochSecond() + minutes * 60L;
+	}
+
+	private static boolean contentSubstantiallyChanged(
+			OrderCheckoutSnapshot snap,
+			int totalFee,
+			String payType,
+			String paramsJson,
+			String orderDataJson) {
+		if (snap.getTotalFee() != null && snap.getTotalFee() != totalFee) {
+			return true;
+		}
+		if (snap.getPayType() != null && payType != null && !snap.getPayType().equalsIgnoreCase(payType)) {
+			return true;
+		}
+		return !Objects.equals(nullToEmpty(snap.getParamsJson()), nullToEmpty(paramsJson))
+				|| !Objects.equals(nullToEmpty(snap.getOrderDataJson()), nullToEmpty(orderDataJson));
+	}
+
+	private String toJson(Object value) {
+		if (value == null) {
+			return "{}";
+		}
+		if (value instanceof String s) {
+			return s.isBlank() ? "{}" : s;
+		}
+		ObjectMapper mapper = objectMapper != null ? objectMapper : FALLBACK_JSON;
+		try {
+			return mapper.writeValueAsString(value);
+		} catch (JsonProcessingException e) {
+			throw new IllegalStateException("Invalid checkout payload", e);
+		}
+	}
+
+	private static String nullToEmpty(String s) {
+		return s == null ? "" : s;
+	}
+
+	private static long longVal(Object o) {
+		if (o == null) {
+			return 0L;
+		}
+		if (o instanceof Number n) {
+			return n.longValue();
+		}
+		try {
+			return Long.parseLong(String.valueOf(o).trim());
+		} catch (NumberFormatException e) {
+			return 0L;
+		}
+	}
+
+	private static int intVal(Object o, int defaultValue) {
+		if (o == null) {
+			return defaultValue;
+		}
+		if (o instanceof Number n) {
+			return n.intValue();
+		}
+		try {
+			return Integer.parseInt(String.valueOf(o).trim());
+		} catch (NumberFormatException e) {
+			return defaultValue;
+		}
+	}
+
+	private static String str(Object o) {
+		return o == null ? "" : String.valueOf(o).trim();
+	}
+}

@@ -287,7 +287,19 @@ class OrdersPaymentDoPaymentServiceWxappSyncTradeFinishPublishTest {
 								mock(ObjectProvider.class), mock(ObjectProvider.class),
 								mock(cn.shopex.ecshopx.common.resource.OrderCouponResourcePort.class),
 								mock(cn.shopex.ecshopx.common.resource.OrderPointResourcePort.class),
-								mock(cn.shopex.ecshopx.common.resource.OrderQuotaResourcePort.class)));
+								mock(cn.shopex.ecshopx.common.resource.OrderQuotaResourcePort.class)),
+						checkoutPayServiceProvider(),
+						null,
+						null);
+	}
+
+	@SuppressWarnings("unchecked")
+	private static org.springframework.beans.factory.ObjectProvider<cn.shopex.ecshopx.orders.service.checkout.OrderCheckoutPayService>
+			checkoutPayServiceProvider() {
+		org.springframework.beans.factory.ObjectProvider<cn.shopex.ecshopx.orders.service.checkout.OrderCheckoutPayService>
+				provider = mock(org.springframework.beans.factory.ObjectProvider.class);
+		lenient().when(provider.getIfAvailable()).thenReturn(null);
+		return provider;
 	}
 
 	@Test
