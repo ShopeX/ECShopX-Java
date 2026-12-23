@@ -63,11 +63,10 @@ public class OrderCheckoutPayService {
 		long snapshotIdBeforeRepay = snap.getSnapshotId();
 
 		Map<String, Object> currentPage =
-				buildCurrentPage(totalFee, paramsJson, orderDataJson);
+				buildCurrentPage(payType, totalFee, paramsJson, orderDataJson);
 		if (!resolved.retryAfterPayFailure()
 				&& OrderCheckoutSnapshotStatus.PAYING.equals(snap.getStatus())
-				&& StringUtils.hasText(snap.getTradeId())
-				&& replaceService != null) {
+				&& StringUtils.hasText(snap.getTradeId())) {
 			OrderCheckoutReplaceService.ReplaceResult replaced =
 					replaceService.repay(snap, currentPage);
 			if (replaced.needPopup()) {
@@ -194,8 +193,10 @@ public class OrderCheckoutPayService {
 		return Instant.now().getEpochSecond() + minutes * 60L;
 	}
 
-	private Map<String, Object> buildCurrentPage(int totalFee, String paramsJson, String orderDataJson) {
+	private Map<String, Object> buildCurrentPage(
+			String payType, int totalFee, String paramsJson, String orderDataJson) {
 		Map<String, Object> page = new LinkedHashMap<>();
+		page.put("pay_type", payType);
 		page.put("total_fee", totalFee);
 		mergeJsonInto(page, paramsJson);
 		mergeJsonInto(page, orderDataJson);

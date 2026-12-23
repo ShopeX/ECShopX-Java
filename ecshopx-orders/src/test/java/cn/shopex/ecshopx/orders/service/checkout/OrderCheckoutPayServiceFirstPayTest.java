@@ -23,6 +23,7 @@ class OrderCheckoutPayServiceFirstPayTest {
 
 	@Mock private OrderCheckoutSnapshotService snapshotService;
 	@Mock private OrderCheckoutResourceService resourceService;
+	@Mock private OrderCheckoutReplaceService replaceService;
 	@Mock private OrdersPaymentDoPaymentService paymentService;
 	@InjectMocks private OrderCheckoutPayService service;
 

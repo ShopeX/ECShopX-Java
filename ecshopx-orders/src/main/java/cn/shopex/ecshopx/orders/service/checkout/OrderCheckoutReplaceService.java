@@ -69,15 +69,17 @@ public class OrderCheckoutReplaceService {
 			}
 			if (outcome == CloseOutcome.ALREADY_PAID) {
 				Trade trade = loadTrade(oldSnap.getTradeId());
-				if (trade != null) {
-					materializeService.onPaidTrade(trade);
+				if (trade == null) {
+					throw new ResourceException("支付处理中，请稍后查询");
 				}
+				materializeService.onPaidTrade(trade);
 				return ReplaceResult.popup(oldSnap.getReservedOrderId(), oldSnap);
 			}
 		}
 		resourceService.releaseUnconfirmed(oldSnap);
 		snapshotService.markStatus(oldSnap.getSnapshotId(), OrderCheckoutSnapshotStatus.VOIDED);
 		int totalFee = intVal(currentPage.get("total_fee"), oldSnap.getTotalFee());
+		String payType = resolvePayType(oldSnap, currentPage);
 		String orderDataJson = toJson(mergeOrderDataMap(oldSnap.getOrderDataJson(), currentPage));
 		String scope =
 				StringUtils.hasText(oldSnap.getScope())
@@ -92,7 +94,7 @@ public class OrderCheckoutReplaceService {
 						oldSnap.getCompanyId(),
 						oldSnap.getUserId(),
 						scope,
-						oldSnap.getPayType(),
+						payType,
 						totalFee,
 						expireAt,
 						nullToEmpty(oldSnap.getParamsJson()),
@@ -107,6 +109,12 @@ public class OrderCheckoutReplaceService {
 	}
 
 	boolean isMaterialChange(OrderCheckoutSnapshot oldSnap, Map<String, Object> currentPage) {
+		String newPayType = str(currentPage.get("pay_type"));
+		if (StringUtils.hasText(oldSnap.getPayType())
+				&& StringUtils.hasText(newPayType)
+				&& !oldSnap.getPayType().equalsIgnoreCase(newPayType)) {
+			return true;
+		}
 		int newFee = intVal(currentPage.get("total_fee"), oldSnap.getTotalFee());
 		if (oldSnap.getTotalFee() != null && oldSnap.getTotalFee() != newFee) {
 			return true;
@@ -134,10 +142,18 @@ public class OrderCheckoutReplaceService {
 	}
 
 	private Trade loadTrade(String tradeId) {
-		if (tradeMapper == null || !StringUtils.hasText(tradeId)) {
+		if (!StringUtils.hasText(tradeId)) {
 			return null;
 		}
 		return tradeMapper.selectById(tradeId.trim());
+	}
+
+	private static String resolvePayType(OrderCheckoutSnapshot oldSnap, Map<String, Object> currentPage) {
+		String payType = str(currentPage.get("pay_type"));
+		if (StringUtils.hasText(payType)) {
+			return payType;
+		}
+		return oldSnap.getPayType();
 	}
 
 	private static String mergeOrderDataJson(String existingJson, Map<String, Object> currentPage) {

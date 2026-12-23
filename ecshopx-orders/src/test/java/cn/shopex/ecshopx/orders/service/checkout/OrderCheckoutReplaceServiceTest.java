@@ -2,16 +2,26 @@ package cn.shopex.ecshopx.orders.service.checkout;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import cn.shopex.ecshopx.common.exception.ResourceException;
 import cn.shopex.ecshopx.orders.domain.OrderCheckoutSnapshot;
+import cn.shopex.ecshopx.orders.domain.Trade;
+import cn.shopex.ecshopx.orders.mapper.TradeMapper;
 import cn.shopex.ecshopx.payment.service.orderclose.CloseOutcome;
 import cn.shopex.ecshopx.payment.service.orderclose.PaymentChannelClosePort;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentMatchers;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -23,6 +33,7 @@ class OrderCheckoutReplaceServiceTest {
 	@Mock private OrderCheckoutResourceService resourceService;
 	@Mock private OrderCheckoutSnapshotService snapshotService;
 	@Mock private OrderCheckoutMaterializeService materializeService;
+	@Mock private TradeMapper tradeMapper;
 	@InjectMocks private OrderCheckoutReplaceService service;
 
 	@Test
@@ -30,7 +41,12 @@ class OrderCheckoutReplaceServiceTest {
 		OrderCheckoutSnapshot oldSnap = snap(11L, 100, "A");
 		OrderCheckoutReplaceService.ReplaceResult result =
 				service.repay(oldSnap, Map.of("total_fee", 100, "fingerprint", "A", "receiver_address", "new"));
-		verify(closePort, never()).closeUnpaidTrade(org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
+		verify(closePort, never()).closeUnpaidTrade(anyLong(), any(), any());
+		verify(snapshotService)
+				.updateOrderDataJson(
+						eq(11L),
+						eq(
+								"{\"fingerprint\":\"A\",\"receiver_address\":\"new\",\"total_fee\":100}"));
 		assertEquals(11L, result.snapshot().getSnapshotId());
 		assertFalse(result.needPopup());
 	}
@@ -40,13 +56,77 @@ class OrderCheckoutReplaceServiceTest {
 		OrderCheckoutSnapshot oldSnap = snap(11L, 100, "A");
 		when(closePort.closeUnpaidTrade(1L, "wxpay", "T1")).thenReturn(CloseOutcome.CLOSED);
 		OrderCheckoutSnapshot neu = snap(12L, 80, "B");
-		when(snapshotService.createPayingSnapshot(org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyInt(), org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
+		when(snapshotService.createPayingSnapshot(
+						anyLong(), anyLong(), any(), any(), anyInt(), anyLong(), any(), any()))
 				.thenReturn(neu);
 		OrderCheckoutReplaceService.ReplaceResult result =
 				service.repay(oldSnap, Map.of("total_fee", 80, "fingerprint", "B"));
 		verify(resourceService).releaseUnconfirmed(oldSnap);
 		verify(snapshotService).markStatus(11L, OrderCheckoutSnapshotStatus.VOIDED);
+		verify(resourceService).occupy(neu);
 		assertEquals(12L, result.snapshot().getSnapshotId());
+	}
+
+	@Test
+	void stillUnpaidDoesNotReleaseOrVoidOldSnapshot() {
+		OrderCheckoutSnapshot oldSnap = snap(11L, 100, "A");
+		when(closePort.closeUnpaidTrade(1L, "wxpay", "T1")).thenReturn(CloseOutcome.STILL_UNPAID);
+		assertThrows(
+				ResourceException.class,
+				() -> service.repay(oldSnap, Map.of("total_fee", 80, "fingerprint", "B")));
+		verify(resourceService, never()).releaseUnconfirmed(any());
+		verify(snapshotService, never()).markStatus(anyLong(), eq(OrderCheckoutSnapshotStatus.VOIDED));
+		verify(snapshotService, never())
+				.createPayingSnapshot(
+						anyLong(), anyLong(), any(), any(), anyInt(), anyLong(), any(), any());
+	}
+
+	@Test
+	void alreadyPaidMaterializesAndReturnsPopup() {
+		OrderCheckoutSnapshot oldSnap = snap(11L, 100, "A");
+		oldSnap.setReservedOrderId(100L);
+		when(closePort.closeUnpaidTrade(1L, "wxpay", "T1")).thenReturn(CloseOutcome.ALREADY_PAID);
+		Trade trade = new Trade();
+		trade.setTradeId("T1");
+		when(tradeMapper.selectById("T1")).thenReturn(trade);
+		OrderCheckoutReplaceService.ReplaceResult result =
+				service.repay(oldSnap, Map.of("total_fee", 80, "fingerprint", "B"));
+		verify(materializeService).onPaidTrade(trade);
+		verify(resourceService, never()).releaseUnconfirmed(oldSnap);
+		assertTrue(result.needPopup());
+		assertEquals(100L, result.oldOrderId());
+	}
+
+	@Test
+	void alreadyPaidWithoutTradeFailsClosed() {
+		OrderCheckoutSnapshot oldSnap = snap(11L, 100, "A");
+		when(closePort.closeUnpaidTrade(1L, "wxpay", "T1")).thenReturn(CloseOutcome.ALREADY_PAID);
+		when(tradeMapper.selectById("T1")).thenReturn(null);
+		assertThrows(
+				ResourceException.class,
+				() -> service.repay(oldSnap, Map.of("total_fee", 80, "fingerprint", "B")));
+		verify(materializeService, never()).onPaidTrade(ArgumentMatchers.any());
+	}
+
+	@Test
+	void payTypeChangeIsMaterialAndClosesOldTrade() {
+		OrderCheckoutSnapshot oldSnap = snap(11L, 100, "A");
+		when(closePort.closeUnpaidTrade(1L, "wxpay", "T1")).thenReturn(CloseOutcome.CLOSED);
+		OrderCheckoutSnapshot neu = snap(12L, 100, "A");
+		neu.setPayType("alipay");
+		when(snapshotService.createPayingSnapshot(
+						eq(1L),
+						eq(9L),
+						any(),
+						eq("alipay"),
+						eq(100),
+						anyLong(),
+						any(),
+						any()))
+				.thenReturn(neu);
+		service.repay(oldSnap, Map.of("pay_type", "alipay", "total_fee", 100, "fingerprint", "A"));
+		verify(closePort).closeUnpaidTrade(1L, "wxpay", "T1");
+		verify(resourceService).occupy(neu);
 	}
 
 	private static OrderCheckoutSnapshot snap(long id, int fee, String fingerprint) {
