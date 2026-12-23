@@ -1,0 +1,69 @@
+package cn.shopex.ecshopx.orders.service.checkout;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.when;
+
+import cn.shopex.ecshopx.common.exception.ResourceException;
+import cn.shopex.ecshopx.orders.domain.OrderCheckoutSnapshot;
+import cn.shopex.ecshopx.orders.mapper.OrderCheckoutSnapshotMapper;
+import cn.shopex.ecshopx.orders.service.excard.NormalOrderNumericIdService;
+import java.time.Duration;
+import java.util.List;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.InjectMocks;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.ValueOperations;
+
+@ExtendWith(MockitoExtension.class)
+class OrderCheckoutSnapshotServiceTest {
+
+	@Mock private OrderCheckoutSnapshotMapper mapper;
+	@Mock private NormalOrderNumericIdService idService;
+	@Mock private StringRedisTemplate sharedStringRedisTemplate;
+	@Mock private ValueOperations<String, String> valueOps;
+	@InjectMocks private OrderCheckoutSnapshotService service;
+
+	@BeforeEach
+	void stubRedisLock() {
+		lenient().when(sharedStringRedisTemplate.opsForValue()).thenReturn(valueOps);
+		lenient()
+				.when(valueOps.setIfAbsent(anyString(), anyString(), any(Duration.class)))
+				.thenReturn(true);
+	}
+
+	@Test
+	void secondFrontPayReturnsExistingPayingSnapshot() {
+		OrderCheckoutSnapshot existing = new OrderCheckoutSnapshot();
+		existing.setSnapshotId(11L);
+		existing.setStatus(OrderCheckoutSnapshotStatus.PAYING);
+		when(mapper.selectList(any())).thenReturn(List.of(existing));
+		OrderCheckoutSnapshot got = service.createPayingSnapshot(
+				1L, 2L, OrderCheckoutSnapshotStatus.SCOPE_FRONT, "wxpay", 100, 9999999999L, "{}", "{}");
+		assertEquals(11L, got.getSnapshotId());
+	}
+
+	@Test
+	void shopadminScopeDoesNotReuseFrontSnapshot() {
+		when(mapper.selectList(any())).thenReturn(List.of());
+		when(idService.generate(2L)).thenReturn(21L, 22L);
+		when(mapper.insert(any(OrderCheckoutSnapshot.class))).thenReturn(1);
+		OrderCheckoutSnapshot created = service.createPayingSnapshot(
+				1L, 2L, OrderCheckoutSnapshotStatus.SCOPE_SHOPADMIN, "pos", 100, 9999999999L, "{}", "{}");
+		assertEquals(21L, created.getSnapshotId());
+		assertEquals(22L, created.getReservedOrderId());
+	}
+
+	@Test
+	void missingTradeSnapshotThrows() {
+		when(mapper.selectOne(any())).thenReturn(null);
+		assertThrows(ResourceException.class, () -> service.requireByTradeId("T-missing"));
+	}
+}
