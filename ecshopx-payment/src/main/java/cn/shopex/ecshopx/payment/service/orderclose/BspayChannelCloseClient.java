@@ -96,7 +96,7 @@ public class BspayChannelCloseClient {
 				if (isBsPayPaid(queryData)) {
 					return CloseOutcome.ALREADY_PAID;
 				}
-				if (closeScanpay(sysId, orgReqDate, merKey)) {
+				if (closeScanpay(sysId, orgReqDate, tradeId.trim(), transactionId, merKey)) {
 					return CloseOutcome.CLOSED;
 				}
 				Map<String, Object> afterQuery =
@@ -153,13 +153,25 @@ public class BspayChannelCloseClient {
 		return extractDataPayload(resp);
 	}
 
-	private static boolean closeScanpay(String sysId, String orgReqDate, String merKey)
-			throws BasePayException, IllegalAccessException {
+	static V2TradePaymentScanpayCloseRequest buildScanpayCloseRequest(
+			String sysId, String orgReqDate, String tradeId, String transactionId) {
 		V2TradePaymentScanpayCloseRequest req = new V2TradePaymentScanpayCloseRequest();
 		req.setHuifuId(sysId);
 		req.setOrgReqDate(orgReqDate);
 		req.setReqDate(LocalDate.now().format(DateTimeFormatter.BASIC_ISO_DATE));
 		req.setReqSeqId("cls_" + UUID.randomUUID().toString().replace("-", "").substring(0, 20));
+		req.addExtendInfo("org_req_seq_id", tradeId);
+		if (StringUtils.hasText(transactionId)) {
+			req.addExtendInfo("org_hf_seq_id", transactionId.trim());
+		}
+		return req;
+	}
+
+	private static boolean closeScanpay(
+			String sysId, String orgReqDate, String tradeId, String transactionId, String merKey)
+			throws BasePayException, IllegalAccessException {
+		V2TradePaymentScanpayCloseRequest req =
+				buildScanpayCloseRequest(sysId, orgReqDate, tradeId, transactionId);
 		Map<String, Object> resp = BasePayClient.request(req, merKey, false);
 		Map<String, Object> data = extractDataPayload(resp);
 		String respCode = Objects.toString(data.get("resp_code"), "");
