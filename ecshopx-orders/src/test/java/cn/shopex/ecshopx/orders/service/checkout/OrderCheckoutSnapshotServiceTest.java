@@ -137,6 +137,23 @@ class OrderCheckoutSnapshotServiceTest {
 	}
 
 	@Test
+	void shopadminRejectsSecondActiveSnapshotForSameMember() {
+		OrderCheckoutSnapshot other = new OrderCheckoutSnapshot();
+		other.setSnapshotId(99L);
+		other.setReservedOrderId(2000L);
+		other.setStatus(OrderCheckoutSnapshotStatus.PAYING);
+		when(mapper.selectList(any()))
+				.thenReturn(List.of())
+				.thenReturn(List.of(other));
+		assertThrows(
+				ResourceException.class,
+				() ->
+						service.createOrReuseShopadminPayingSnapshot(
+								1L, 2L, 1001L, "pos", 100, 9999999999L, "{}", "{}"));
+		verify(mapper, never()).insert(any(OrderCheckoutSnapshot.class));
+	}
+
+	@Test
 	void missingTradeSnapshotThrows() {
 		when(mapper.selectOne(any())).thenReturn(null);
 		assertThrows(ResourceException.class, () -> service.requireByTradeId("T-missing"));

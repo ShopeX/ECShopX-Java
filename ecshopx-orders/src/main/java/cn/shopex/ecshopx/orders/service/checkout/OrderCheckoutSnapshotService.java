@@ -124,6 +124,7 @@ public class OrderCheckoutSnapshotService {
 		if (existing.isPresent()) {
 			return reuseShopadminSnapshot(existing.get());
 		}
+		throwIfConflictingShopadminActive(companyId, userId, reservedOrderId);
 		return withLock(
 				companyId,
 				userId,
@@ -134,6 +135,7 @@ public class OrderCheckoutSnapshotService {
 					if (underLock.isPresent()) {
 						return reuseShopadminSnapshot(underLock.get());
 					}
+					throwIfConflictingShopadminActive(companyId, userId, reservedOrderId);
 					return insertPayingSnapshot(
 							companyId,
 							userId,
@@ -152,7 +154,8 @@ public class OrderCheckoutSnapshotService {
 		if (OrderCheckoutSnapshotStatus.PAID_WAIT_ORDER.equals(snap.getStatus())) {
 			throw new ResourceException("支付处理中，请稍后查询");
 		}
-		if (OrderCheckoutSnapshotStatus.PAY_FAILED_RETRYABLE.equals(snap.getStatus())) {
+		if (OrderCheckoutSnapshotStatus.PAY_FAILED_RETRYABLE.equals(snap.getStatus())
+				|| OrderCheckoutSnapshotStatus.TIMED_OUT.equals(snap.getStatus())) {
 			markStatus(snap.getSnapshotId(), OrderCheckoutSnapshotStatus.PAYING);
 			snap.setStatus(OrderCheckoutSnapshotStatus.PAYING);
 		}
@@ -304,6 +307,18 @@ public class OrderCheckoutSnapshotService {
 			Thread.currentThread().interrupt();
 			throw new ResourceException("订单处理中，请稍后查询");
 		}
+	}
+
+	private void throwIfConflictingShopadminActive(long companyId, long userId, long reservedOrderId) {
+		Optional<OrderCheckoutSnapshot> active = findActive(companyId, userId, OrderCheckoutSnapshotStatus.SCOPE_SHOPADMIN);
+		if (active.isEmpty()) {
+			return;
+		}
+		Long existingReserved = active.get().getReservedOrderId();
+		if (existingReserved != null && existingReserved == reservedOrderId) {
+			return;
+		}
+		throw new ResourceException("支付处理中，请稍后查询");
 	}
 
 	private static void throwIfPaidWaitOrder(Optional<OrderCheckoutSnapshot> active) {

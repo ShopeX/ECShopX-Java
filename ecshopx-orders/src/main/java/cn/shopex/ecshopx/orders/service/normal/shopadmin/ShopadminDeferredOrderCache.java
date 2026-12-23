@@ -90,8 +90,16 @@ public class ShopadminDeferredOrderCache {
 		}
 	}
 
+	/** Serializes occupy/pay/materialize for one shopadmin reserved order id. */
+	public <T> T withCollectLock(long companyId, long reservedOrderId, java.util.function.Supplier<T> action) {
+		return runWithLock(LOCK_PREFIX + "collect:" + companyId + ":" + reservedOrderId, action);
+	}
+
 	public <T> T withLock(long orderId, java.util.function.Supplier<T> action) {
-		String lockKey = LOCK_PREFIX + orderId;
+		return runWithLock(LOCK_PREFIX + orderId, action);
+	}
+
+	private <T> T runWithLock(String lockKey, java.util.function.Supplier<T> action) {
 		String token = UUID.randomUUID().toString();
 		Boolean locked;
 		try {

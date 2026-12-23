@@ -1,13 +1,17 @@
 package cn.shopex.ecshopx.orders.service.normal.shopadmin;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import cn.shopex.ecshopx.common.dispatch.NormalOrderAddDispatchPublisher;
+import cn.shopex.ecshopx.common.exception.ResourceException;
 import cn.shopex.ecshopx.common.payment.PaymentSubjectDistributorIdPort;
+import cn.shopex.ecshopx.orders.domain.NormalOrders;
 import cn.shopex.ecshopx.orders.domain.OrderCheckoutSnapshot;
 import cn.shopex.ecshopx.orders.domain.Trade;
 import cn.shopex.ecshopx.orders.mapper.NormalOrdersMapper;
@@ -26,16 +30,19 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Optional;
+import java.util.function.Supplier;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.mockito.stubbing.Answer;
 
 @ExtendWith(MockitoExtension.class)
 class ShopadminDeferredOrderServiceTest {
 
+	@Mock private ShopadminDeferredOrderCache deferredOrderCache;
 	@Mock private OrderCheckoutSnapshotService snapshotService;
 	@Mock private OrderCheckoutResourceService resourceService;
 	@Mock private OrderCheckoutTimeoutService timeoutService;
@@ -56,6 +63,7 @@ class ShopadminDeferredOrderServiceTest {
 	void setUp() {
 		service =
 				new ShopadminDeferredOrderService(
+						deferredOrderCache,
 						snapshotService,
 						resourceService,
 						timeoutService,
@@ -70,6 +78,7 @@ class ShopadminDeferredOrderServiceTest {
 						aliRefund,
 						paymentSubjectDistributorIdPort,
 						new ObjectMapper());
+		stubCollectLockPassthrough();
 	}
 
 	@Test
@@ -97,7 +106,28 @@ class ShopadminDeferredOrderServiceTest {
 	}
 
 	@Test
-	void explicitPayFail_releasesOccupy() {
+	void payDataIncludesCheckoutSnapshotId() {
+		long companyId = 9L;
+		long orderId = 1001L;
+		OrderCheckoutSnapshot snap = shopadminSnap(orderId);
+		when(snapshotService.findShopadminByReservedOrderId(companyId, orderId)).thenReturn(Optional.of(snap));
+		when(normalOrdersMapper.selectOne(any())).thenReturn(null);
+		when(tradeMapper.selectOne(any())).thenReturn(null);
+
+		Map<String, Object> payResult = new LinkedHashMap<>();
+		payResult.put("pay_status", false);
+		payResult.put("status", "USERPAYING");
+		when(paymentService.doPayment(any(), any(), eq(false))).thenReturn(payResult);
+
+		ArgumentCaptor<Map<String, Object>> dataCaptor = ArgumentCaptor.forClass(Map.class);
+		service.payDeferredOrder(companyId, auth(), null, payMerged(orderId));
+
+		verify(paymentService).doPayment(any(), dataCaptor.capture(), eq(false));
+		assertEquals(55L, dataCaptor.getValue().get("checkout_snapshot_id"));
+	}
+
+	@Test
+	void explicitPayFail_doesNotDoubleMarkRetryable() {
 		long companyId = 9L;
 		long orderId = 1001L;
 		OrderCheckoutSnapshot snap = shopadminSnap(orderId);
@@ -113,7 +143,7 @@ class ShopadminDeferredOrderServiceTest {
 		service.payDeferredOrder(companyId, auth(), null, payMerged(orderId));
 
 		verify(resourceService).occupy(snap);
-		verify(timeoutService).markPayFailedRetryable(snap);
+		verify(timeoutService, never()).markPayFailedRetryable(snap);
 	}
 
 	@Test
@@ -166,6 +196,92 @@ class ShopadminDeferredOrderServiceTest {
 
 		verify(snapshotService).markStatus(snap.getSnapshotId(), OrderCheckoutSnapshotStatus.PAYING);
 		verify(resourceService).occupy(snap);
+	}
+
+	@Test
+	void timedOutRetry_occupyAgain() {
+		long companyId = 9L;
+		long orderId = 1001L;
+		OrderCheckoutSnapshot snap = shopadminSnap(orderId);
+		snap.setStatus(OrderCheckoutSnapshotStatus.TIMED_OUT);
+		snap.setTradeId("T-old");
+		when(snapshotService.findShopadminByReservedOrderId(companyId, orderId)).thenReturn(Optional.of(snap));
+		when(normalOrdersMapper.selectOne(any())).thenReturn(null);
+		when(tradeMapper.selectOne(any())).thenReturn(null);
+
+		Map<String, Object> payResult = new LinkedHashMap<>();
+		payResult.put("pay_status", false);
+		payResult.put("status", "USERPAYING");
+		when(paymentService.doPayment(any(), any(), eq(false))).thenReturn(payResult);
+
+		service.payDeferredOrder(companyId, auth(), null, payMerged(orderId));
+
+		verify(snapshotService).markStatus(snap.getSnapshotId(), OrderCheckoutSnapshotStatus.PAYING);
+		verify(resourceService).occupy(snap);
+	}
+
+	@Test
+	void businessPersistFailure_releasesOccupyOnRefund() {
+		long companyId = 9L;
+		long orderId = 1001L;
+		OrderCheckoutSnapshot snap = shopadminSnap(orderId);
+		when(snapshotService.findShopadminByReservedOrderId(companyId, orderId)).thenReturn(Optional.of(snap));
+		when(normalOrdersMapper.selectOne(any())).thenReturn(null);
+		when(tradeMapper.selectOne(any())).thenReturn(null);
+
+		Map<String, Object> payResult = new LinkedHashMap<>();
+		payResult.put("pay_status", true);
+		Map<String, Object> tradeInfo = new LinkedHashMap<>();
+		tradeInfo.put("trade_id", "T-1");
+		payResult.put("trade_info", tradeInfo);
+		when(paymentService.doPayment(any(), any(), eq(false))).thenReturn(payResult);
+
+		Trade trade = new Trade();
+		trade.setTradeId("T-1");
+		trade.setTradeState("SUCCESS");
+		trade.setPayType("pos");
+		when(tradeMapper.selectById("T-1")).thenReturn(trade);
+		when(tradeMapper.update(any(), any())).thenReturn(1);
+		doThrow(new ResourceException("库存不足")).when(runner).persistPreparedSnapshot(any(), eq(true));
+
+		org.junit.jupiter.api.Assertions.assertThrows(
+				ResourceException.class,
+				() -> service.payDeferredOrder(companyId, auth(), null, payMerged(orderId)));
+
+		verify(resourceService).releaseUnconfirmed(snap);
+		verify(snapshotService).markStatus(snap.getSnapshotId(), OrderCheckoutSnapshotStatus.REFUNDED);
+	}
+
+	@Test
+	void existingOrder_retriesConfirmWhenSnapshotNotOrdered() {
+		long companyId = 9L;
+		long orderId = 1001L;
+		OrderCheckoutSnapshot snap = shopadminSnap(orderId);
+		snap.setStatus(OrderCheckoutSnapshotStatus.PAID_WAIT_ORDER);
+		when(snapshotService.findShopadminByReservedOrderId(companyId, orderId)).thenReturn(Optional.of(snap));
+
+		NormalOrders order = new NormalOrders();
+		order.setOrderId(orderId);
+		order.setCompanyId(companyId);
+		order.setPayType("pos");
+		when(normalOrdersMapper.selectOne(any())).thenReturn(order);
+
+		service.payDeferredOrder(companyId, auth(), null, payMerged(orderId));
+
+		verify(resourceService).confirmAfterOrder(snap);
+		verify(snapshotService).markStatus(snap.getSnapshotId(), OrderCheckoutSnapshotStatus.ORDERED);
+		verify(runner, never()).persistPreparedSnapshot(any(), any(Boolean.class));
+	}
+
+	private void stubCollectLockPassthrough() {
+		when(deferredOrderCache.withCollectLock(any(Long.class), any(Long.class), any()))
+				.thenAnswer(
+						(Answer<Object>)
+								invocation -> {
+									@SuppressWarnings("unchecked")
+									Supplier<Object> action = invocation.getArgument(2);
+									return action.get();
+								});
 	}
 
 	private static OrderCheckoutSnapshot shopadminSnap(long orderId) {
