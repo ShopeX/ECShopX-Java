@@ -87,6 +87,7 @@ public class OrderCheckoutPayService {
 				}
 				throw ex;
 			}
+			voidSupersededTimedOut(companyId, userId, OrderCheckoutSnapshotStatus.SCOPE_FRONT, snap.getSnapshotId());
 			snapshotIdBeforeRepay = -1L;
 			retryAfterPayFailure = false;
 		} else {
@@ -184,7 +185,12 @@ public class OrderCheckoutPayService {
 						expireAt,
 						paramsJson,
 						orderDataJson);
+		voidSupersededTimedOut(companyId, userId, OrderCheckoutSnapshotStatus.SCOPE_FRONT, snap.getSnapshotId());
 		return new ResolveSnapshotResult(snap, false);
+	}
+
+	private void voidSupersededTimedOut(long companyId, long userId, String scope, long newSnapshotId) {
+		snapshotService.voidTimedOutExcept(companyId, userId, scope, newSnapshotId);
 	}
 
 	private record ResolveSnapshotResult(OrderCheckoutSnapshot snapshot, boolean retryAfterPayFailure) {}

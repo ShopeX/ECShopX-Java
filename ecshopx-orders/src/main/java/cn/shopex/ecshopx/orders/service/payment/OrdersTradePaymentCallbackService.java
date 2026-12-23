@@ -24,6 +24,7 @@ import cn.shopex.ecshopx.common.exception.ResourceException;
 import cn.shopex.ecshopx.common.order.port.VipGradeMembercardTradePaidPort;
 import cn.shopex.ecshopx.orders.domain.Trade;
 import cn.shopex.ecshopx.orders.mapper.TradeMapper;
+import cn.shopex.ecshopx.orders.service.checkout.OrderCheckoutTimeoutService;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -53,6 +54,7 @@ public class OrdersTradePaymentCallbackService {
 	private final OrdersTradeFinishDispatchPublisher ordersTradeFinishDispatchPublisher;
 	private final WdtErpTradeFinishDispatchPublisher wdtErpTradeFinishDispatchPublisher;
 	private final ObjectProvider<VipGradeMembercardTradePaidPort> vipGradeMembercardTradePaidPort;
+	private final ObjectProvider<OrderCheckoutTimeoutService> checkoutTimeoutService;
 
 	public OrdersTradePaymentCallbackService(
 			TradeMapper tradeMapper,
@@ -62,6 +64,26 @@ public class OrdersTradePaymentCallbackService {
 			OrdersTradeFinishDispatchPublisher ordersTradeFinishDispatchPublisher,
 			WdtErpTradeFinishDispatchPublisher wdtErpTradeFinishDispatchPublisher,
 			ObjectProvider<VipGradeMembercardTradePaidPort> vipGradeMembercardTradePaidPort) {
+		this(
+				tradeMapper,
+				objectMapper,
+				redisTemplate,
+				jushuitanTradeFinishDispatchPublisher,
+				ordersTradeFinishDispatchPublisher,
+				wdtErpTradeFinishDispatchPublisher,
+				vipGradeMembercardTradePaidPort,
+				null);
+	}
+
+	public OrdersTradePaymentCallbackService(
+			TradeMapper tradeMapper,
+			ObjectMapper objectMapper,
+			@Qualifier("sharedStringRedisTemplate") StringRedisTemplate redisTemplate,
+			JushuitanTradeFinishDispatchPublisher jushuitanTradeFinishDispatchPublisher,
+			OrdersTradeFinishDispatchPublisher ordersTradeFinishDispatchPublisher,
+			WdtErpTradeFinishDispatchPublisher wdtErpTradeFinishDispatchPublisher,
+			ObjectProvider<VipGradeMembercardTradePaidPort> vipGradeMembercardTradePaidPort,
+			ObjectProvider<OrderCheckoutTimeoutService> checkoutTimeoutService) {
 		this.tradeMapper = tradeMapper;
 		this.objectMapper = objectMapper;
 		this.redisTemplate = redisTemplate;
@@ -69,6 +91,7 @@ public class OrdersTradePaymentCallbackService {
 		this.ordersTradeFinishDispatchPublisher = ordersTradeFinishDispatchPublisher;
 		this.wdtErpTradeFinishDispatchPublisher = wdtErpTradeFinishDispatchPublisher;
 		this.vipGradeMembercardTradePaidPort = vipGradeMembercardTradePaidPort;
+		this.checkoutTimeoutService = checkoutTimeoutService;
 	}
 
 	public void applyTradePaymentNotify(String outTradeNo, String status, Map<String, Object> options) {
@@ -131,6 +154,23 @@ public class OrdersTradePaymentCallbackService {
 		}
 		if ("SUCCESS".equals(status)) {
 			publishSystemLinkTradeFinishAfterSuccess(outTradeNo);
+		} else if (OrderCheckoutTimeoutService.isExplicitChannelPayFailure(status)) {
+			maybeMarkCheckoutSnapshotPayFailed(trade);
+		}
+	}
+
+	private void maybeMarkCheckoutSnapshotPayFailed(Trade trade) {
+		if (checkoutTimeoutService == null) {
+			return;
+		}
+		OrderCheckoutTimeoutService timeout = checkoutTimeoutService.getIfAvailable();
+		if (timeout == null) {
+			return;
+		}
+		try {
+			timeout.markPayFailedRetryableForTrade(trade);
+		} catch (RuntimeException ex) {
+			// Pay-fail notify must still persist trade_state; snapshot cleanup is best-effort.
 		}
 	}
 

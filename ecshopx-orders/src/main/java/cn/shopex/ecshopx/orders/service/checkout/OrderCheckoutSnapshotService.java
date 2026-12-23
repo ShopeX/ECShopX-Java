@@ -134,6 +134,22 @@ public class OrderCheckoutSnapshotService {
 		return snap;
 	}
 
+	/** Voids other timed-out rows in the same scope so late pay on them refunds instead of re-materializing. */
+	public void voidTimedOutExcept(long companyId, long userId, String scope, long keepSnapshotId) {
+		List<OrderCheckoutSnapshot> rows =
+				mapper.selectList(new LambdaQueryWrapper<OrderCheckoutSnapshot>()
+						.eq(OrderCheckoutSnapshot::getCompanyId, companyId)
+						.eq(OrderCheckoutSnapshot::getUserId, userId)
+						.eq(OrderCheckoutSnapshot::getScope, scope)
+						.eq(OrderCheckoutSnapshot::getStatus, OrderCheckoutSnapshotStatus.TIMED_OUT));
+		for (OrderCheckoutSnapshot row : rows) {
+			if (row.getSnapshotId() == null || row.getSnapshotId() == keepSnapshotId) {
+				continue;
+			}
+			markStatus(row.getSnapshotId(), OrderCheckoutSnapshotStatus.VOIDED);
+		}
+	}
+
 	private static Optional<OrderCheckoutSnapshot> activePayingSnapshot(
 			Optional<OrderCheckoutSnapshot> active) {
 		if (active.isPresent()
