@@ -20,6 +20,7 @@ import cn.shopex.ecshopx.common.annotation.DingoResponse;
 import cn.shopex.ecshopx.common.annotation.FrontAuth;
 import cn.shopex.ecshopx.common.annotation.FrontNoAuth;
 import cn.shopex.ecshopx.common.core.domain.ApiResult;
+import cn.shopex.ecshopx.common.exception.BadRequestException;
 import cn.shopex.ecshopx.common.exception.ResourceException;
 import cn.shopex.ecshopx.common.exception.UnauthorizedException;
 import cn.shopex.ecshopx.common.web.FlexibleBody;
@@ -1052,7 +1053,6 @@ public class PostController {
 			@RequestParam(value = "pageSize", defaultValue = "30") int pageSize,
 			@RequestParam(value = "source", required = false) String source,
 			@RequestParam(value = "content", required = false) String content,
-			@RequestParam(value = "topics", required = false) List<Long> topicIds,
 			@RequestParam(value = "user_id", required = false) String profileUserIdRaw,
 			@RequestParam(value = "is_draft", required = false) String isDraftRaw,
 			@RequestParam(value = "searchType", required = false) String searchType,
@@ -1078,6 +1078,7 @@ public class PostController {
 		}
 
 		final String langTag = "zh-CN";
+		List<Long> topicIds = collectTopicIdsFlexible(request);
 		Optional<Map<String, Object>> bodyOpt =
 				frontUgcPostListService.buildH5List(
 						companyId,
@@ -1255,6 +1256,65 @@ public class PostController {
 		set.addAll(collectFormLongsH5(request, "post_id"));
 		set.addAll(collectFormLongsH5(request, "post_id[]"));
 		return new ArrayList<>(set);
+	}
+
+	/**
+	 * ECX-11786：兼容旧 PHP 前端三种数组传参格式。
+	 * qs indices 序列化产生 topics[0]=3&topics[1]=7；PHP 风格为 topics[]=3 或 topics=3&topics=7。
+	 * 原声明 @RequestParam("topics") List<Long> 只按参数名 topics 精确取值，
+	 * topics[0] 被当成另一个参数名，绑定结果为 null，话题过滤被静默跳过。
+	 * 这里合并 topics / topics[] / topics[N] 全部值；元素非数字时与原 List<Long>
+	 * 绑定的 400 行为对齐，抛 BadRequestException("参数类型错误: topics")（真实 HTTP 400）。
+	 */
+	private static List<Long> collectTopicIdsFlexible(HttpServletRequest request) {
+		Set<String> raws = new LinkedHashSet<>();
+		collectParamValues(request, "topics", raws);
+		collectParamValues(request, "topics[]", raws);
+		for (Map.Entry<String, String[]> e : request.getParameterMap().entrySet()) {
+			String name = e.getKey();
+			if (name.length() > "topics".length() + 2 && name.startsWith("topics[") && name.endsWith("]")) {
+				String inner = name.substring("topics".length() + 1, name.length() - 1);
+				boolean digitsOnly = !inner.isEmpty();
+				for (char c : inner.toCharArray()) {
+					if (c < '0' || c > '9') {
+						digitsOnly = false;
+						break;
+					}
+				}
+				if (digitsOnly) {
+					for (String v : e.getValue()) {
+						if (v != null) {
+							raws.add(v);
+						}
+					}
+				}
+			}
+		}
+		raws.removeIf(v -> !StringUtils.hasText(v));
+		if (raws.isEmpty()) {
+			return List.of();
+		}
+		Set<Long> ids = new LinkedHashSet<>();
+		for (String raw : raws) {
+			try {
+					ids.add(Long.parseLong(raw.trim()));
+			} catch (NumberFormatException ex) {
+				throw new BadRequestException("参数类型错误: topics");
+			}
+		}
+		return new ArrayList<>(ids);
+	}
+
+	private static void collectParamValues(HttpServletRequest request, String name, Set<String> into) {
+		String[] vals = request.getParameterValues(name);
+		if (vals == null) {
+			return;
+		}
+		for (String v : vals) {
+			if (v != null) {
+				into.add(v);
+			}
+		}
 	}
 
 	private static List<Long> collectFormLongsH5(HttpServletRequest request, String paramName) {
