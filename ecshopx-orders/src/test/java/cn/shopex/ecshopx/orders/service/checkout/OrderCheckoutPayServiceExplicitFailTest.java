@@ -5,6 +5,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -41,13 +42,34 @@ class OrderCheckoutPayServiceExplicitFailTest {
 	}
 
 	@Test
-	void syncPayStatusFalseReleasesOccupy() {
+	void userPayingBarcodeDoesNotReleaseOccupy() {
 		OrderCheckoutSnapshot snap = payingSnap();
 		when(snapshotService.findActive(anyLong(), anyLong(), any())).thenReturn(Optional.empty());
 		when(snapshotService.createPayingSnapshot(anyLong(), anyLong(), any(), any(), anyInt(), anyLong(), any(), any()))
 				.thenReturn(snap);
 		when(paymentService.doPayment(any(), any(), eq(false)))
-				.thenReturn(Map.of("pay_status", false, "trade_id", "T1"));
+				.thenReturn(
+						Map.of(
+								"pay_status",
+								false,
+								"status",
+								"USERPAYING",
+								"trade_id",
+								"T1",
+								"msg",
+								"支付处理中"));
+		service.payFrontCheckout(Map.of("company_id", 1L), checkoutPayData());
+		verify(checkoutTimeoutService, never()).markPayFailedRetryable(any());
+	}
+
+	@Test
+	void terminalSyncStatusReleasesOccupy() {
+		OrderCheckoutSnapshot snap = payingSnap();
+		when(snapshotService.findActive(anyLong(), anyLong(), any())).thenReturn(Optional.empty());
+		when(snapshotService.createPayingSnapshot(anyLong(), anyLong(), any(), any(), anyInt(), anyLong(), any(), any()))
+				.thenReturn(snap);
+		when(paymentService.doPayment(any(), any(), eq(false)))
+				.thenReturn(Map.of("pay_status", false, "status", "PAYERROR", "trade_id", "T1"));
 		service.payFrontCheckout(Map.of("company_id", 1L), checkoutPayData());
 		verify(checkoutTimeoutService).markPayFailedRetryable(snap);
 	}

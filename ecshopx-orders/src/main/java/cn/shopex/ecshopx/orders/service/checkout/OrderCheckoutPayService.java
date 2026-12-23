@@ -159,7 +159,14 @@ public class OrderCheckoutPayService {
 	}
 
 	public static boolean isExplicitSyncPayFailure(Map<String, Object> paymentResult) {
-		return paymentResult != null && Boolean.FALSE.equals(paymentResult.get("pay_status"));
+		if (paymentResult == null) {
+			return false;
+		}
+		String status = str(paymentResult.get("status")).toUpperCase(java.util.Locale.ROOT);
+		if ("USERPAYING".equals(status)) {
+			return false;
+		}
+		return OrderCheckoutTimeoutService.isExplicitChannelPayFailure(status);
 	}
 
 	private void releaseOccupyAfterExplicitPayFail(OrderCheckoutSnapshot snap) {

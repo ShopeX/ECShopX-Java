@@ -37,7 +37,7 @@ class OrderCheckoutPayServiceRetryAfterFailTest {
 		when(snapshotService.findActive(1L, 9L, OrderCheckoutSnapshotStatus.SCOPE_FRONT))
 				.thenReturn(Optional.of(snap));
 		when(paymentService.doPayment(any(), any(), eq(false)))
-				.thenReturn(Map.of("pay_status", false, "trade_id", "T-new"));
+				.thenReturn(Map.of("trade_id", "T-new", "code_url", "weixin://wxpay/bizpayurl"));
 		service.payFrontCheckout(Map.of("company_id", 1L), checkoutPayData());
 		verify(snapshotService).markStatus(11L, OrderCheckoutSnapshotStatus.PAYING);
 		verify(resourceService).occupy(snap);

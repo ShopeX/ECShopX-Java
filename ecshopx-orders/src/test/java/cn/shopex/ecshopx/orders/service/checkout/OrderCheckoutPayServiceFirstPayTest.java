@@ -50,10 +50,10 @@ class OrderCheckoutPayServiceFirstPayTest {
 		when(snapshotService.createPayingSnapshot(anyLong(), anyLong(), any(), any(), anyInt(), anyLong(), any(), any()))
 				.thenReturn(snap);
 		when(paymentService.doPayment(any(), any(), eq(false)))
-				.thenReturn(Map.of("pay_status", false, "trade_id", "T9"));
+				.thenReturn(Map.of("trade_id", "T9", "appId", "wx-app", "package", "prepay_id=wx"));
 		Map<String, Object> result = service.payFrontCheckout(Map.of("company_id", 1L), checkoutPayData());
 		verify(resourceService).occupy(snap);
-		verify(checkoutTimeoutService).markPayFailedRetryable(snap);
+		verify(checkoutTimeoutService, never()).markPayFailedRetryable(any());
 		assertEquals("T9", result.get("trade_id"));
 	}
 
