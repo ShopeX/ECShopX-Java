@@ -61,7 +61,7 @@ public class OrderCheckoutMaterializeRefundGateway implements RefundGateway {
 		Map<String, Object> row = new LinkedHashMap<>();
 		row.put("trade_id", trade.getTradeId());
 		row.put("pay_type", trade.getPayType());
-		row.put("pay_fee", trade.getPayFee());
+		row.put("pay_fee", OrderCheckoutMaterializeService.paidAmount(trade));
 		row.put("fee_type", trade.getFeeType());
 		row.put("cur_fee_type", trade.getCurFeeType());
 		row.put("cur_fee_rate", trade.getCurFeeRate());

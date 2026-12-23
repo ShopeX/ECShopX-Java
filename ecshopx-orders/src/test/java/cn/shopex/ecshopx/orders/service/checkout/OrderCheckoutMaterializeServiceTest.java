@@ -1,5 +1,7 @@
 package cn.shopex.ecshopx.orders.service.checkout;
 
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -16,9 +18,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 class OrderCheckoutMaterializeServiceTest {
 
 	@Mock private OrderCheckoutSnapshotService snapshotService;
-	@Mock private OrderCheckoutResourceService resourceService;
-	@Mock private OrderCheckoutMaterializeService.OrderPersistGateway persistGateway;
-	@Mock private OrderCheckoutMaterializeService.RefundGateway refundGateway;
+	@Mock private OrderCheckoutMaterializeCommitService commitService;
 	@InjectMocks private OrderCheckoutMaterializeService service;
 
 	@Test
@@ -27,9 +27,7 @@ class OrderCheckoutMaterializeServiceTest {
 		OrderCheckoutSnapshot snap = snap(11L, OrderCheckoutSnapshotStatus.PAYING, 100);
 		when(snapshotService.requireBySnapshotId(11L)).thenReturn(snap);
 		service.onPaidTrade(trade);
-		verify(persistGateway).persistReservedOrder(snap);
-		verify(resourceService).confirmAfterOrder(snap);
-		verify(snapshotService).markStatus(11L, OrderCheckoutSnapshotStatus.ORDERED);
+		verify(commitService).materializeFromOccupied(snap);
 	}
 
 	@Test
@@ -38,8 +36,29 @@ class OrderCheckoutMaterializeServiceTest {
 		when(snapshotService.requireBySnapshotId(11L))
 				.thenReturn(snap(11L, OrderCheckoutSnapshotStatus.VOIDED, 100));
 		service.onPaidTrade(trade);
-		verify(persistGateway, never()).persistReservedOrder(org.mockito.ArgumentMatchers.any());
-		verify(refundGateway).refund(trade);
+		verify(commitService, never()).materializeFromOccupied(any());
+		verify(commitService).refundTrade(trade, 11L, OrderCheckoutSnapshotStatus.REFUNDED);
+	}
+
+	@Test
+	void amountMismatchRefundsWithoutMaterializing() {
+		Trade trade = trade(11L, 100);
+		trade.setPayFee(80);
+		when(snapshotService.requireBySnapshotId(11L))
+				.thenReturn(snap(11L, OrderCheckoutSnapshotStatus.PAYING, 100));
+		service.onPaidTrade(trade);
+		verify(commitService).refundTrade(trade, 11L, OrderCheckoutSnapshotStatus.REFUNDED);
+		verify(commitService, never()).materializeFromOccupied(any());
+	}
+
+	@Test
+	void timedOutSnapshotReoccupiesAndMaterializes() {
+		Trade trade = trade(11L, 100);
+		OrderCheckoutSnapshot snap = snap(11L, OrderCheckoutSnapshotStatus.TIMED_OUT, 100);
+		when(snapshotService.requireBySnapshotId(11L)).thenReturn(snap);
+		service.onPaidTrade(trade);
+		verify(commitService).materializeAfterReoccupy(snap);
+		verify(commitService, never()).refundTrade(eq(trade), eq(11L), any());
 	}
 
 	private static Trade trade(long snapshotId, int fee) {

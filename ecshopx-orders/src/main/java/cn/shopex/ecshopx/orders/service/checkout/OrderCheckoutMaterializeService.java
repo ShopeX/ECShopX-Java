@@ -13,19 +13,13 @@ public class OrderCheckoutMaterializeService {
 	private static final Logger log = LoggerFactory.getLogger(OrderCheckoutMaterializeService.class);
 
 	private final OrderCheckoutSnapshotService snapshotService;
-	private final OrderCheckoutResourceService resourceService;
-	private final OrderPersistGateway persistGateway;
-	private final RefundGateway refundGateway;
+	private final OrderCheckoutMaterializeCommitService commitService;
 
 	public OrderCheckoutMaterializeService(
 			OrderCheckoutSnapshotService snapshotService,
-			OrderCheckoutResourceService resourceService,
-			OrderPersistGateway persistGateway,
-			RefundGateway refundGateway) {
+			OrderCheckoutMaterializeCommitService commitService) {
 		this.snapshotService = snapshotService;
-		this.resourceService = resourceService;
-		this.persistGateway = persistGateway;
-		this.refundGateway = refundGateway;
+		this.commitService = commitService;
 	}
 
 	public void onPaidTrade(Trade trade) {
@@ -40,64 +34,47 @@ public class OrderCheckoutMaterializeService {
 			return;
 		}
 		if (!amountMatches(trade, snap)) {
-			refundAndMark(trade, snap, OrderCheckoutSnapshotStatus.REFUNDED);
+			commitService.refundTrade(trade, snap.getSnapshotId(), OrderCheckoutSnapshotStatus.REFUNDED);
 			return;
 		}
 		String status = trim(snap.getStatus());
 		try {
 			switch (status) {
 				case OrderCheckoutSnapshotStatus.PAYING, OrderCheckoutSnapshotStatus.PAY_FAILED_RETRYABLE ->
-						materializeFromOccupied(snap);
-				case OrderCheckoutSnapshotStatus.PAID_WAIT_ORDER -> materializeFromOccupied(snap);
-				case OrderCheckoutSnapshotStatus.TIMED_OUT -> materializeAfterReoccupy(snap);
-				case OrderCheckoutSnapshotStatus.VOIDED -> refundAndMark(trade, snap, OrderCheckoutSnapshotStatus.REFUNDED);
-				default -> log.debug("checkout materialize ignored snapshotId={} status={}", snap.getSnapshotId(), status);
+						commitService.materializeFromOccupied(snap);
+				case OrderCheckoutSnapshotStatus.PAID_WAIT_ORDER -> commitService.materializeFromOccupied(snap);
+				case OrderCheckoutSnapshotStatus.TIMED_OUT -> commitService.materializeAfterReoccupy(snap);
+				case OrderCheckoutSnapshotStatus.VOIDED ->
+						commitService.refundTrade(trade, snap.getSnapshotId(), OrderCheckoutSnapshotStatus.REFUNDED);
+				default ->
+						log.debug(
+								"checkout materialize ignored snapshotId={} status={}",
+								snap.getSnapshotId(),
+								status);
 			}
 		} catch (ResourceException ex) {
-			refundWithResourceFailure(trade, snap);
-			throw ex;
+			commitService.refundTrade(trade, snap.getSnapshotId(), OrderCheckoutSnapshotStatus.REFUNDED);
+			log.warn(
+					"checkout materialize resource failure snapshotId={} tradeId={}",
+					snap.getSnapshotId(),
+					trade.getTradeId(),
+					ex);
 		} catch (RuntimeException ex) {
 			if (OrderCheckoutSnapshotStatus.PAID_WAIT_ORDER.equals(status)) {
-				refundWithResourceFailure(trade, snap);
+				commitService.refundTrade(trade, snap.getSnapshotId(), OrderCheckoutSnapshotStatus.REFUNDED);
+				log.warn(
+						"checkout materialize retry failed snapshotId={} tradeId={}",
+						snap.getSnapshotId(),
+						trade.getTradeId(),
+						ex);
 			} else {
-				snapshotService.markStatus(snap.getSnapshotId(), OrderCheckoutSnapshotStatus.PAID_WAIT_ORDER);
+				commitService.markStatus(snap.getSnapshotId(), OrderCheckoutSnapshotStatus.PAID_WAIT_ORDER);
+				log.warn(
+						"checkout materialize deferred snapshotId={} tradeId={}",
+						snap.getSnapshotId(),
+						trade.getTradeId(),
+						ex);
 			}
-			throw ex;
-		}
-	}
-
-	private void materializeAfterReoccupy(OrderCheckoutSnapshot snap) {
-		try {
-			resourceService.occupy(snap);
-		} catch (RuntimeException ex) {
-			throw new ResourceException("资源不足，无法完成建单");
-		}
-		materializeFromOccupied(snap);
-	}
-
-	private void materializeFromOccupied(OrderCheckoutSnapshot snap) {
-		persistGateway.persistReservedOrder(snap);
-		resourceService.confirmAfterOrder(snap);
-		snapshotService.markStatus(snap.getSnapshotId(), OrderCheckoutSnapshotStatus.ORDERED);
-	}
-
-	private void refundWithResourceFailure(Trade trade, OrderCheckoutSnapshot snap) {
-		try {
-			refundGateway.refund(trade);
-			snapshotService.markStatus(snap.getSnapshotId(), OrderCheckoutSnapshotStatus.REFUNDED);
-		} catch (RuntimeException refundEx) {
-			snapshotService.markStatus(snap.getSnapshotId(), OrderCheckoutSnapshotStatus.REFUND_FAILED);
-			throw refundEx;
-		}
-	}
-
-	private void refundAndMark(Trade trade, OrderCheckoutSnapshot snap, String successStatus) {
-		try {
-			refundGateway.refund(trade);
-			snapshotService.markStatus(snap.getSnapshotId(), successStatus);
-		} catch (RuntimeException refundEx) {
-			snapshotService.markStatus(snap.getSnapshotId(), OrderCheckoutSnapshotStatus.REFUND_FAILED);
-			throw refundEx;
 		}
 	}
 
