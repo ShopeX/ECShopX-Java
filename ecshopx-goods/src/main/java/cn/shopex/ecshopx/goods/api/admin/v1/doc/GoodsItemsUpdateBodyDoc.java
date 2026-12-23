@@ -43,8 +43,20 @@ public class GoodsItemsUpdateBodyDoc {
 	@Schema(description = "商品名称（必填；非空白，否则 HTTP 200 data.status_code=422「商品名称必填」）", example = "口罩")
 	public String item_name;
 
-	@Schema(description = "商品 URL 别名（可选三态：不传键保持原值并在默认 SKU 切换时自动迁移；传 null/空串显式清空为 NULL；传非空串校验 [a-z0-9-]、非纯数字、长度 1..100、非保留词且同公司唯一后写入默认 SKU 行；非法/重复 → 422）", example = "openmove")
+	@Schema(description = "商品 URL 别名（可选三态：不传键保持原值；传 null/空串显式清空为 NULL；传非空串校验 [a-z0-9-]、非纯数字、长度 1..100、非保留词且同公司唯一后写入 goods_ext_config；非法/重复 → 422）", example = "openmove")
 	public String url_key;
+
+	@Schema(description = "商品描述列表（可选三态：不传键保持原值；传 null/空数组 [] 清空为 NULL；传非空数组校验 ≤20 项且每项 pic/desc 不同时为空后覆盖写入 goods_ext_config；非法/超限 → 422）")
+	public java.util.List<GoodsItemsCreateBodyDoc.GoodsItemsDescriptionRowDoc> item_descriptions;
+
+	@Schema(description = "分享图 URL（可选三态：不传键保持原值；传 null/空串置 NULL；非空 ≤500 字符写入 goods_ext_config；超长 → 422）", example = "https://img/share.jpg")
+	public String share_pic;
+
+	@Schema(description = "分享标题（可选三态：不传键保持原值；传 null/空串置 NULL；非空 ≤255 字符写入 goods_ext_config；超长 → 422）", example = "OpenMove 骨传导运动耳机")
+	public String share_title;
+
+	@Schema(description = "分享描述（可选三态：不传键保持原值；传 null/空串置 NULL；非空 ≤500 字符写入 goods_ext_config；超长 → 422）", example = "轻量舒适，开放双耳")
+	public String share_desc;
 
 	@Schema(description = "商品图片（必填；JSON 数组或字符串；缺失/空白 → 422「请上传商品图片」）", example = "[\"https://img/1.jpg\"]")
 	public Object pics;

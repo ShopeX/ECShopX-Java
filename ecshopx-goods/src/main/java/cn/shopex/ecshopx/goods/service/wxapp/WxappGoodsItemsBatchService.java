@@ -21,6 +21,7 @@ import cn.shopex.ecshopx.goods.repository.ItemsRepository;
 import cn.shopex.ecshopx.goods.service.ItemsCategoryDistributorIdResolver;
 import cn.shopex.ecshopx.goods.service.ItemsListMultiLangApplier;
 import cn.shopex.ecshopx.goods.service.cart.salesperson.SalespersonCartDistributorSkuReplaceService;
+import cn.shopex.ecshopx.goods.service.items.GoodsExtConfigService;
 import cn.shopex.ecshopx.goods.service.items.GoodsItemsListRowMapper;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -28,6 +29,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
@@ -42,6 +44,7 @@ public class WxappGoodsItemsBatchService {
 	private final WxappGoodsPresaleEnricher wxappGoodsPresaleEnricher;
 	private final ItemsCategoryDistributorIdResolver itemsCategoryDistributorIdResolver;
 	private final SalespersonCartDistributorSkuReplaceService salespersonCartDistributorSkuReplaceService;
+	private final GoodsExtConfigService goodsExtConfigService;
 
 	public WxappGoodsItemsBatchService(
 			ItemsRepository itemsRepository,
@@ -49,11 +52,29 @@ public class WxappGoodsItemsBatchService {
 			WxappGoodsPresaleEnricher wxappGoodsPresaleEnricher,
 			ItemsCategoryDistributorIdResolver itemsCategoryDistributorIdResolver,
 			SalespersonCartDistributorSkuReplaceService salespersonCartDistributorSkuReplaceService) {
+		this(
+				itemsRepository,
+				itemsListMultiLangApplier,
+				wxappGoodsPresaleEnricher,
+				itemsCategoryDistributorIdResolver,
+				salespersonCartDistributorSkuReplaceService,
+				null);
+	}
+
+	@Autowired
+	public WxappGoodsItemsBatchService(
+			ItemsRepository itemsRepository,
+			ItemsListMultiLangApplier itemsListMultiLangApplier,
+			WxappGoodsPresaleEnricher wxappGoodsPresaleEnricher,
+			ItemsCategoryDistributorIdResolver itemsCategoryDistributorIdResolver,
+			SalespersonCartDistributorSkuReplaceService salespersonCartDistributorSkuReplaceService,
+			GoodsExtConfigService goodsExtConfigService) {
 		this.itemsRepository = itemsRepository;
 		this.itemsListMultiLangApplier = itemsListMultiLangApplier;
 		this.wxappGoodsPresaleEnricher = wxappGoodsPresaleEnricher;
 		this.itemsCategoryDistributorIdResolver = itemsCategoryDistributorIdResolver;
 		this.salespersonCartDistributorSkuReplaceService = salespersonCartDistributorSkuReplaceService;
+		this.goodsExtConfigService = goodsExtConfigService;
 	}
 
 	public List<Map<String, Object>> execute(long companyId, String itemIdsStr, String countryCode, long distributorId) {
@@ -68,6 +89,9 @@ public class WxappGoodsItemsBatchService {
 		List<Map<String, Object>> rows = new ArrayList<>(loaded.size());
 		for (Items it : loaded) {
 			rows.add(toBatchRow(it));
+		}
+		if (goodsExtConfigService != null) {
+			goodsExtConfigService.enrichListUrlKeys(companyId, rows);
 		}
 		itemsListMultiLangApplier.applyToRows(companyId, countryCode, rows);
 		for (Map<String, Object> row : rows) {
@@ -108,9 +132,6 @@ public class WxappGoodsItemsBatchService {
 		}
 		if (it.getSupplierId() != null && it.getSupplierId() > 0) {
 			m.put("supplier_id", it.getSupplierId());
-		}
-		if (StringUtils.hasText(it.getUrlKey())) {
-			m.put("url_key", it.getUrlKey().trim());
 		}
 		m.put("item_name", it.getItemName());
 		m.put("itemName", it.getItemName());

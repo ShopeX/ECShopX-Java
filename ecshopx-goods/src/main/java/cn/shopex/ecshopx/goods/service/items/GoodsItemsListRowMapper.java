@@ -168,9 +168,6 @@ public final class GoodsItemsListRowMapper {
 		m.put("audit_status", listAuditStatusForResponse(it.getAuditStatus()));
 		m.put("audit_reason", it.getAuditReason());
 		m.put("item_bn", it.getItemBn());
-		if (StringUtils.hasText(it.getUrlKey())) {
-			m.put("url_key", it.getUrlKey().trim());
-		}
 		m.put("barcode", it.getBarcode());
 		m.put("brief", it.getBrief());
 		m.put("is_default", it.getIsDefault());

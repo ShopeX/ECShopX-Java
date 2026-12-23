@@ -22,7 +22,7 @@ import java.util.Map;
 import java.util.regex.Pattern;
 
 /**
- * 商品 URL 别名（{@code items.url_key}）校验与三态写入语义解析。
+ * 商品 URL 别名（{@code goods_ext_config.url_key}）校验与三态写入语义解析。
  *
  * <ul>
  *   <li>格式：{@code ^(?!\d+$)[a-z0-9]+(-[a-z0-9]+)*$}，长度 {@code 1..100}（禁止纯数字、首尾或连续连字符、大写字母）。</li>

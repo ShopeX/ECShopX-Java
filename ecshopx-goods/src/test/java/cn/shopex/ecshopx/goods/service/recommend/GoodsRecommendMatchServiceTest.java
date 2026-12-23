@@ -12,7 +12,10 @@ import cn.shopex.ecshopx.goods.domain.recommend.GoodsRecommendRuleRecommendItem;
 import cn.shopex.ecshopx.goods.mapper.ItemsMapper;
 import cn.shopex.ecshopx.goods.mapper.recommend.GoodsRecommendRuleMainItemMapper;
 import cn.shopex.ecshopx.goods.mapper.recommend.GoodsRecommendRuleRecommendItemMapper;
+import cn.shopex.ecshopx.goods.repository.GoodsExtConfigRepository;
+import cn.shopex.ecshopx.goods.service.items.GoodsExtConfigService;
 import cn.shopex.ecshopx.goods.service.wxapp.WxappGoodsItemsListMemberPriceApplyService;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -43,6 +46,9 @@ class GoodsRecommendMatchServiceTest {
 	@Mock
 	private WxappGoodsItemsListMemberPriceApplyService wxappGoodsItemsListMemberPriceApplyService;
 
+	@Mock
+	private GoodsExtConfigRepository goodsExtConfigRepository;
+
 	private GoodsRecommendGoodsIdResolver goodsIdResolver;
 
 	private GoodsRecommendMatchService matchService;
@@ -50,6 +56,7 @@ class GoodsRecommendMatchServiceTest {
 	@BeforeEach
 	void setUp() {
 		goodsIdResolver = new GoodsRecommendGoodsIdResolver(itemsMapper);
+		var extService = new GoodsExtConfigService(goodsExtConfigRepository, new ObjectMapper());
 		matchService =
 				new GoodsRecommendMatchService(
 						displaySettingService,
@@ -58,7 +65,8 @@ class GoodsRecommendMatchServiceTest {
 						itemsMapper,
 						salabilityResolver,
 						goodsIdResolver,
-						wxappGoodsItemsListMemberPriceApplyService);
+						wxappGoodsItemsListMemberPriceApplyService,
+						extService);
 	}
 
 	@Test
@@ -121,9 +129,8 @@ class GoodsRecommendMatchServiceTest {
 		Map<?, ?> firstRow = (Map<?, ?>) ((List<?>) withoutSlug.get("items")).get(0);
 		org.junit.jupiter.api.Assertions.assertFalse(firstRow.containsKey("url_key"));
 
-		Items defSku = item(200L, 200L);
-		defSku.setUrlKey("openmove");
-		when(salabilityResolver.loadDefaultSkus(eq(1L), any())).thenReturn(Map.of(200L, defSku));
+		when(goodsExtConfigRepository.mapUrlKeyByCompanyAndGoodsIds(eq(1L), eq(List.of(200L))))
+				.thenReturn(Map.of(200L, "openmove"));
 		Map<String, Object> withSlug =
 				matchService.match(1L, GoodsRecommendScene.CART, List.of(100L), 0L, List.of(), 0L, null);
 		Map<?, ?> slugRow = (Map<?, ?>) ((List<?>) withSlug.get("items")).get(0);

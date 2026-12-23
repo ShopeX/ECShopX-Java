@@ -57,6 +57,7 @@ public class PlatformItemsDetailCoreService {
 	private final ShippingTemplatesQueryRepository shippingTemplatesQueryRepository;
 	private final ItemsMedicineService itemsMedicineService;
 	private final ItemDetailScalarHelper itemDetailScalarHelper;
+	private final GoodsExtConfigService goodsExtConfigService;
 
 	public PlatformItemsDetailCoreService(ItemsRepository itemsRepository, ItemRelAttributesRepository itemRelAttributesRepository,
 			ItemsRelAttrValuesQueryService itemsRelAttrValuesQueryService, ItemsRelCatsRepository itemsRelCatsRepository,
@@ -67,6 +68,35 @@ public class PlatformItemsDetailCoreService {
 			OriginCountryMapper originCountryMapper, CrossBorderItemTaxDetailService crossBorderItemTaxDetailService,
 			ShippingTemplatesQueryRepository shippingTemplatesQueryRepository, ItemsMedicineService itemsMedicineService,
 			ItemDetailScalarHelper itemDetailScalarHelper) {
+		this(
+				itemsRepository,
+				itemRelAttributesRepository,
+				itemsRelAttrValuesQueryService,
+				itemsRelCatsRepository,
+				itemsRelPointAccessRepository,
+				pointMemberRuleReadService,
+				itemsCategoryPathByItemService,
+				itemsDetailIntroArticleService,
+				itemsDetailVideoPicService,
+				adminOrderDetailDistributionSupportPort,
+				originCountryMapper,
+				crossBorderItemTaxDetailService,
+				shippingTemplatesQueryRepository,
+				itemsMedicineService,
+				itemDetailScalarHelper,
+				null);
+	}
+
+	@org.springframework.beans.factory.annotation.Autowired
+	public PlatformItemsDetailCoreService(ItemsRepository itemsRepository, ItemRelAttributesRepository itemRelAttributesRepository,
+			ItemsRelAttrValuesQueryService itemsRelAttrValuesQueryService, ItemsRelCatsRepository itemsRelCatsRepository,
+			ItemsRelPointAccessRepository itemsRelPointAccessRepository, PointMemberRuleReadService pointMemberRuleReadService,
+			ItemsCategoryPathByItemService itemsCategoryPathByItemService, ItemsDetailIntroArticleService itemsDetailIntroArticleService,
+			ItemsDetailVideoPicService itemsDetailVideoPicService,
+			AdminOrderDetailDistributionSupportPort adminOrderDetailDistributionSupportPort,
+			OriginCountryMapper originCountryMapper, CrossBorderItemTaxDetailService crossBorderItemTaxDetailService,
+			ShippingTemplatesQueryRepository shippingTemplatesQueryRepository, ItemsMedicineService itemsMedicineService,
+			ItemDetailScalarHelper itemDetailScalarHelper, GoodsExtConfigService goodsExtConfigService) {
 		this.itemsRepository = itemsRepository;
 		this.itemRelAttributesRepository = itemRelAttributesRepository;
 		this.itemsRelAttrValuesQueryService = itemsRelAttrValuesQueryService;
@@ -82,6 +112,7 @@ public class PlatformItemsDetailCoreService {
 		this.shippingTemplatesQueryRepository = shippingTemplatesQueryRepository;
 		this.itemsMedicineService = itemsMedicineService;
 		this.itemDetailScalarHelper = itemDetailScalarHelper;
+		this.goodsExtConfigService = goodsExtConfigService;
 	}
 
 	public Map<String, Object> build(long companyId, long itemId, String authorizerAppId) {
@@ -106,6 +137,10 @@ public class PlatformItemsDetailCoreService {
 			applyCategoryAndPaths(companyId, detail);
 			finishCommonEnrichments(detail, entity, companyId, authorizerAppId);
 			itemsMedicineService.applyMedicineDataToRows(companyId, List.of(detail));
+			if (goodsExtConfigService != null) {
+				goodsExtConfigService.enrichDetail(
+						companyId, GoodsExtConfigService.resolveEntityGoodsId(entity), detail);
+			}
 			return detail;
 		}
 
@@ -115,17 +150,6 @@ public class PlatformItemsDetailCoreService {
 		if (multiSpec) {
 			long def = entity.getDefaultItemId() != null ? entity.getDefaultItemId() : itemId;
 			skuRows = itemsRepository.listByDefaultItemIdAndCompany(def, companyId);
-			if (!detail.containsKey("url_key") && skuRows != null) {
-				for (Items skuRow : skuRows) {
-					if (skuRow != null
-							&& skuRow.getItemId() != null
-							&& skuRow.getItemId().equals(def)
-							&& StringUtils.hasText(skuRow.getUrlKey())) {
-						detail.put("url_key", skuRow.getUrlKey().trim());
-						break;
-					}
-				}
-			}
 			skuRows = filterSkuRowsByLimitItemIds(skuRows, limitItemIds);
 			skuIds = skuRows.stream().map(Items::getItemId).collect(Collectors.toList());
 		}
@@ -168,6 +192,10 @@ public class PlatformItemsDetailCoreService {
 		applyCategoryAndPaths(companyId, detail);
 		finishCommonEnrichments(detail, entity, companyId, authorizerAppId);
 		itemsMedicineService.applyMedicineDataToRows(companyId, List.of(detail));
+		if (goodsExtConfigService != null) {
+			goodsExtConfigService.enrichDetail(
+					companyId, GoodsExtConfigService.resolveEntityGoodsId(entity), detail);
+		}
 		return detail;
 	}
 

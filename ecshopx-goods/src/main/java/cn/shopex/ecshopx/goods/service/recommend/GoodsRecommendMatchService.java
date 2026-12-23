@@ -24,6 +24,7 @@ import cn.shopex.ecshopx.goods.domain.recommend.GoodsRecommendRuleRecommendItem;
 import cn.shopex.ecshopx.goods.mapper.ItemsMapper;
 import cn.shopex.ecshopx.goods.mapper.recommend.GoodsRecommendRuleMainItemMapper;
 import cn.shopex.ecshopx.goods.mapper.recommend.GoodsRecommendRuleRecommendItemMapper;
+import cn.shopex.ecshopx.goods.service.items.GoodsExtConfigService;
 import cn.shopex.ecshopx.goods.service.items.GoodsItemsListRowMapper;
 import cn.shopex.ecshopx.goods.service.wxapp.WxappGoodsItemsListMemberPriceApplyService;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
@@ -57,6 +58,8 @@ public class GoodsRecommendMatchService {
 
 	private final WxappGoodsItemsListMemberPriceApplyService wxappGoodsItemsListMemberPriceApplyService;
 
+	private final GoodsExtConfigService goodsExtConfigService;
+
 	public GoodsRecommendMatchService(
 			GoodsRecommendDisplaySettingService displaySettingService,
 			GoodsRecommendRuleMainItemMapper mainItemMapper,
@@ -65,6 +68,27 @@ public class GoodsRecommendMatchService {
 			GoodsRecommendSalabilityResolver salabilityResolver,
 			GoodsRecommendGoodsIdResolver goodsIdResolver,
 			WxappGoodsItemsListMemberPriceApplyService wxappGoodsItemsListMemberPriceApplyService) {
+		this(
+				displaySettingService,
+				mainItemMapper,
+				recommendItemMapper,
+				itemsMapper,
+				salabilityResolver,
+				goodsIdResolver,
+				wxappGoodsItemsListMemberPriceApplyService,
+				null);
+	}
+
+	@org.springframework.beans.factory.annotation.Autowired
+	public GoodsRecommendMatchService(
+			GoodsRecommendDisplaySettingService displaySettingService,
+			GoodsRecommendRuleMainItemMapper mainItemMapper,
+			GoodsRecommendRuleRecommendItemMapper recommendItemMapper,
+			ItemsMapper itemsMapper,
+			GoodsRecommendSalabilityResolver salabilityResolver,
+			GoodsRecommendGoodsIdResolver goodsIdResolver,
+			WxappGoodsItemsListMemberPriceApplyService wxappGoodsItemsListMemberPriceApplyService,
+			GoodsExtConfigService goodsExtConfigService) {
 		this.displaySettingService = displaySettingService;
 		this.mainItemMapper = mainItemMapper;
 		this.recommendItemMapper = recommendItemMapper;
@@ -72,6 +96,7 @@ public class GoodsRecommendMatchService {
 		this.salabilityResolver = salabilityResolver;
 		this.goodsIdResolver = goodsIdResolver;
 		this.wxappGoodsItemsListMemberPriceApplyService = wxappGoodsItemsListMemberPriceApplyService;
+		this.goodsExtConfigService = goodsExtConfigService;
 	}
 
 	public Map<String, Object> emptyMatchResult() {
@@ -181,9 +206,25 @@ public class GoodsRecommendMatchService {
 			resolved = resolved.subList(0, config.limit());
 		}
 
+		Map<Long, String> urlKeyByGoodsId =
+				goodsExtConfigService != null && !resolved.isEmpty()
+						? goodsExtConfigService.mapUrlKeyByGoodsIds(
+								companyId,
+								resolved.stream()
+										.map(r -> goodsIdResolver.resolveGoodsId(r.item()))
+										.filter(gid -> gid > 0L)
+										.toList())
+						: Map.of();
+
 		List<Map<String, Object>> items = new ArrayList<>();
 		for (ResolvedMatch row : resolved) {
-			items.add(toItemView(row, defaultSkuBySpuId, maxSkuStoreBySpuId, distributorStoreBySpuId));
+			items.add(
+					toItemView(
+							row,
+							defaultSkuBySpuId,
+							maxSkuStoreBySpuId,
+							distributorStoreBySpuId,
+							urlKeyByGoodsId));
 		}
 		if (!items.isEmpty()) {
 			wxappGoodsItemsListMemberPriceApplyService.applyForRows(
@@ -222,7 +263,8 @@ public class GoodsRecommendMatchService {
 			ResolvedMatch row,
 			Map<Long, Items> defaultSkuBySpuId,
 			Map<Long, Integer> maxSkuStoreBySpuId,
-			Map<Long, Integer> distributorStoreBySpuId) {
+			Map<Long, Integer> distributorStoreBySpuId,
+			Map<Long, String> urlKeyByGoodsId) {
 		Items item = row.item();
 		DistributorItems di = row.distributorRow();
 		Map<String, Object> view = new LinkedHashMap<>();
@@ -239,13 +281,8 @@ public class GoodsRecommendMatchService {
 				salabilityResolver.resolveStore(
 						item, di, defaultSkuBySpuId, maxSkuStoreBySpuId, distributorStoreBySpuId));
 		view.put("matched_main_item_id", row.mainItemId());
-		String urlKey = item.getUrlKey();
-		if ((urlKey == null || urlKey.isBlank()) && defaultSkuBySpuId != null) {
-			Items defSku = defaultSkuBySpuId.get(goodsIdResolver.resolveGoodsId(item));
-			if (defSku != null) {
-				urlKey = defSku.getUrlKey();
-			}
-		}
+		String urlKey =
+				urlKeyByGoodsId != null ? urlKeyByGoodsId.get(goodsIdResolver.resolveGoodsId(item)) : null;
 		if (urlKey != null && !urlKey.isBlank()) {
 			view.put("url_key", urlKey.trim());
 		}

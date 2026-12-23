@@ -10,10 +10,13 @@ import static org.mockito.Mockito.when;
 import cn.shopex.ecshopx.distribution.domain.DistributorItems;
 import cn.shopex.ecshopx.distribution.repository.DistributorItemsRepository;
 import cn.shopex.ecshopx.goods.domain.Items;
+import cn.shopex.ecshopx.goods.repository.GoodsExtConfigRepository;
 import cn.shopex.ecshopx.goods.repository.ItemsRepository;
 import cn.shopex.ecshopx.goods.service.ItemsCategoryDistributorIdResolver;
 import cn.shopex.ecshopx.goods.service.ItemsListMultiLangApplier;
 import cn.shopex.ecshopx.goods.service.cart.salesperson.SalespersonCartDistributorSkuReplaceService;
+import cn.shopex.ecshopx.goods.service.items.GoodsExtConfigService;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
@@ -39,19 +42,23 @@ class WxappGoodsItemsBatchServiceTest {
 	private ItemsCategoryDistributorIdResolver itemsCategoryDistributorIdResolver;
 	@Mock
 	private DistributorItemsRepository distributorItemsRepository;
+	@Mock
+	private GoodsExtConfigRepository goodsExtConfigRepository;
 
 	private WxappGoodsItemsBatchService sut;
 
 	@BeforeEach
 	void setUp() {
 		var skuReplace = new SalespersonCartDistributorSkuReplaceService(distributorItemsRepository, org.mockito.Mockito.mock(cn.shopex.ecshopx.goods.service.ItemsCategoryDistributorIdResolver.class));
+		var extService = new GoodsExtConfigService(goodsExtConfigRepository, new ObjectMapper());
 		sut =
 				new WxappGoodsItemsBatchService(
 						itemsRepository,
 						itemsListMultiLangApplier,
 						wxappGoodsPresaleEnricher,
 						itemsCategoryDistributorIdResolver,
-						skuReplace);
+						skuReplace,
+						extService);
 	}
 
 	@Test
@@ -118,9 +125,11 @@ class WxappGoodsItemsBatchServiceTest {
 	void execute_withUrlKey_outputsUrlKeyAndRetainsAfterDistributorFilter() {
 		when(itemsCategoryDistributorIdResolver.resolveProductModel(COMPANY_ID)).thenReturn("standard");
 		Items item = item(6670L, "OpenMove", 320000, "[]");
-		item.setUrlKey("openmove");
+		item.setGoodsId(6670L);
 		when(itemsRepository.listByCompanyAndItemIdsPreservingOrder(COMPANY_ID, List.of(6670L)))
 				.thenReturn(List.of(item));
+		when(goodsExtConfigRepository.mapUrlKeyByCompanyAndGoodsIds(COMPANY_ID, List.of(6670L)))
+				.thenReturn(Map.of(6670L, "openmove"));
 		DistributorItems di = new DistributorItems();
 		di.setItemId(6670L);
 		di.setPrice(420000L);

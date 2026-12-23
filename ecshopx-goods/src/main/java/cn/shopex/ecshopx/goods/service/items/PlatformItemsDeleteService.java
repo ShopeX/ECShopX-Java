@@ -33,6 +33,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -53,6 +54,7 @@ public class PlatformItemsDeleteService {
 	private final ItemDeleteEventDispatchPublisher itemDeleteEventDispatchPublisher;
 	private final OperatorCartCleanupService operatorCartCleanupService;
 	private final GoodsSearchIndexDirtyFanout goodsSearchIndexDirtyFanout;
+	private final GoodsExtConfigService goodsExtConfigService;
 
 	public PlatformItemsDeleteService(ItemsRepository itemsRepository, ItemStoreService itemStoreService,
 			ItemRelAttributesRepository itemRelAttributesRepository, ItemsRelCatsRepository itemsRelCatsRepository,
@@ -61,6 +63,30 @@ public class PlatformItemsDeleteService {
 			ItemDeleteEventDispatchPublisher itemDeleteEventDispatchPublisher,
 			OperatorCartCleanupService operatorCartCleanupService,
 			GoodsSearchIndexDirtyFanout goodsSearchIndexDirtyFanout) {
+		this(
+				itemsRepository,
+				itemStoreService,
+				itemRelAttributesRepository,
+				itemsRelCatsRepository,
+				itemsRelTypeRepository,
+				distributorItemsRepository,
+				memberPriceBulkDeleteRepository,
+				itemsBarcodeRepository,
+				itemDeleteEventDispatchPublisher,
+				operatorCartCleanupService,
+				goodsSearchIndexDirtyFanout,
+				null);
+	}
+
+	@Autowired
+	public PlatformItemsDeleteService(ItemsRepository itemsRepository, ItemStoreService itemStoreService,
+			ItemRelAttributesRepository itemRelAttributesRepository, ItemsRelCatsRepository itemsRelCatsRepository,
+			ItemsRelTypeRepository itemsRelTypeRepository, DistributorItemsRepository distributorItemsRepository,
+			MemberPriceBulkDeleteRepository memberPriceBulkDeleteRepository, ItemsBarcodeRepository itemsBarcodeRepository,
+			ItemDeleteEventDispatchPublisher itemDeleteEventDispatchPublisher,
+			OperatorCartCleanupService operatorCartCleanupService,
+			GoodsSearchIndexDirtyFanout goodsSearchIndexDirtyFanout,
+			GoodsExtConfigService goodsExtConfigService) {
 		this.itemsRepository = itemsRepository;
 		this.itemStoreService = itemStoreService;
 		this.itemRelAttributesRepository = itemRelAttributesRepository;
@@ -72,6 +98,7 @@ public class PlatformItemsDeleteService {
 		this.itemDeleteEventDispatchPublisher = itemDeleteEventDispatchPublisher;
 		this.operatorCartCleanupService = operatorCartCleanupService;
 		this.goodsSearchIndexDirtyFanout = goodsSearchIndexDirtyFanout;
+		this.goodsExtConfigService = goodsExtConfigService;
 	}
 
 	@Transactional(rollbackFor = Exception.class)
@@ -137,6 +164,11 @@ public class PlatformItemsDeleteService {
 		distributorItemsRepository.deleteByCompanyIdAndDefaultItemId(companyId, defaultItemId);
 		memberPriceBulkDeleteRepository.deleteByCompanyIdAndItemIds(companyId, itemIds);
 		itemsBarcodeRepository.deleteByItemIds(companyId, itemIds);
+		if (goodsExtConfigService != null) {
+			long delGoodsId =
+					row.getGoodsId() != null && row.getGoodsId() > 0L ? row.getGoodsId() : defaultItemId;
+			goodsExtConfigService.deleteByCompanyAndGoodsId(companyId, delGoodsId);
+		}
 
 		itemDeleteEventDispatchPublisher.publishAfterCommit(eventPayload);
 	}

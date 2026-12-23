@@ -31,7 +31,7 @@ public class GoodsFrontShareInfoSuccessEnvelopeDoc {
 	@Schema(description = "提示文案，成功固定 success", example = "success")
 	public String msg;
 
-	@Schema(description = "分享信息 data（5 固定键）")
+	@Schema(description = "分享信息 data（基础 5 键 + 分享配置 3 键 + 条件键 url_key）")
 	public GoodsFrontShareInfoData data;
 
 	@Schema(name = "GoodsFrontShareInfoData", description = "分享商品信息")
@@ -51,5 +51,17 @@ public class GoodsFrontShareInfoSuccessEnvelopeDoc {
 
 		@Schema(description = "分享图列表（url+isCode 2 键；无图 []）")
 		public java.util.List<GoodsFrontSharePicDoc> pics;
+
+		@Schema(description = "自定义分享图 URL（goods_ext_config.share_pic；未配置为 \"\"）", example = "https://img/share.jpg")
+		public String share_pic;
+
+		@Schema(description = "自定义分享标题（goods_ext_config.share_title；未配置为 \"\"）", example = "OpenMove 骨传导运动耳机")
+		public String share_title;
+
+		@Schema(description = "自定义分享描述（goods_ext_config.share_desc；未配置为 \"\"）", example = "轻量舒适，开放双耳")
+		public String share_desc;
+
+		@Schema(description = "商品 URL 别名（条件键：goods_ext_config.url_key 非空时下发）", example = "openmove")
+		public String url_key;
 	}
 }

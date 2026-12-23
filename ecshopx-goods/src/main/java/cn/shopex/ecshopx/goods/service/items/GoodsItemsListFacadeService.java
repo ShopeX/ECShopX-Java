@@ -80,6 +80,7 @@ public class GoodsItemsListFacadeService {
 	private final DistributorItemsRelListCoreService distributorItemsRelListCoreService;
 	private final InventoryRuleOverrideService inventoryRuleOverrideService;
 	private final LangueProperties langueProperties;
+	private final GoodsExtConfigService goodsExtConfigService;
 
 	public GoodsItemsListFacadeService(ItemsListQueryRepository itemsListQueryRepository,
 			SupplierItemsListQueryRepository supplierItemsListQueryRepository, ItemsRepository itemsRepository,
@@ -98,6 +99,52 @@ public class GoodsItemsListFacadeService {
 			DistributorItemsRelListCoreService distributorItemsRelListCoreService,
 			InventoryRuleOverrideService inventoryRuleOverrideService,
 			LangueProperties langueProperties) {
+		this(
+				itemsListQueryRepository,
+				supplierItemsListQueryRepository,
+				itemsRepository,
+				companyPopularizeConfigReadService,
+				distributorListQueryService,
+				itemsCategoryItemIdResolver,
+				itemStoreService,
+				itemsRelTagsRepository,
+				supplierOperatorQueryRepository,
+				itemsSkuListAssembler,
+				goodsItemsListEnrichmentService,
+				itemsListMultiLangApplier,
+				itemsMedicineService,
+				supplierItemsAttrListRepository,
+				itemsCategoryDistributorIdResolver,
+				distributorOnsaleSkuListRepository,
+				distributorItemsListSkuSpecApplier,
+				itemLogisticsStoreEnricher,
+				goodsItemsListPresaleMarkerEnricher,
+				distributorPlatformStoreBuyGateService,
+				distributorItemsRelListCoreService,
+				inventoryRuleOverrideService,
+				langueProperties,
+				null);
+	}
+
+	@org.springframework.beans.factory.annotation.Autowired
+	public GoodsItemsListFacadeService(ItemsListQueryRepository itemsListQueryRepository,
+			SupplierItemsListQueryRepository supplierItemsListQueryRepository, ItemsRepository itemsRepository,
+			CompanyPopularizeConfigReadService companyPopularizeConfigReadService, DistributorListQueryService distributorListQueryService,
+			ItemsCategoryItemIdResolver itemsCategoryItemIdResolver, ItemStoreService itemStoreService,
+			ItemsRelTagsRepository itemsRelTagsRepository, SupplierOperatorQueryRepository supplierOperatorQueryRepository,
+			ItemsSkuListAssembler itemsSkuListAssembler, GoodsItemsListEnrichmentService goodsItemsListEnrichmentService,
+			ItemsListMultiLangApplier itemsListMultiLangApplier, ItemsMedicineService itemsMedicineService,
+			SupplierItemsAttrListRepository supplierItemsAttrListRepository,
+			ItemsCategoryDistributorIdResolver itemsCategoryDistributorIdResolver,
+			DistributorOnsaleSkuListRepository distributorOnsaleSkuListRepository,
+			DistributorItemsListSkuSpecApplier distributorItemsListSkuSpecApplier,
+			ItemLogisticsStoreEnricher itemLogisticsStoreEnricher,
+			GoodsItemsListPresaleMarkerEnricher goodsItemsListPresaleMarkerEnricher,
+			DistributorPlatformStoreBuyGateService distributorPlatformStoreBuyGateService,
+			DistributorItemsRelListCoreService distributorItemsRelListCoreService,
+			InventoryRuleOverrideService inventoryRuleOverrideService,
+			LangueProperties langueProperties,
+			GoodsExtConfigService goodsExtConfigService) {
 		this.itemsListQueryRepository = itemsListQueryRepository;
 		this.supplierItemsListQueryRepository = supplierItemsListQueryRepository;
 		this.itemsRepository = itemsRepository;
@@ -121,6 +168,7 @@ public class GoodsItemsListFacadeService {
 		this.distributorItemsRelListCoreService = distributorItemsRelListCoreService;
 		this.inventoryRuleOverrideService = inventoryRuleOverrideService;
 		this.langueProperties = langueProperties;
+		this.goodsExtConfigService = goodsExtConfigService;
 	}
 
 	private void applyReplaceSkuSpecForPlatformItemRows(long companyId, List<Map<String, Object>> rows) {
@@ -285,22 +333,13 @@ public class GoodsItemsListFacadeService {
 		boolean ruleConsumer = itemsCategoryDistributorIdResolver.isOnlineInventoryRuleConsumerEnabled(companyId);
 		boolean exposePlatformStore = false;
 		if (ruleConsumer && onsaleDistributorId > 0L) {
-			List<Long> onsaleItemIds = rows.stream().map(row -> toLong(row.get("item_id"))).toList();
 			Map<Long, Integer> supplierStores = itemLogisticsStoreEnricher.mapLogisticsStoreByPlatformItemIds(
-					companyId, onsaleItemIds);
-			Map<Long, Integer> supplierFrozen = itemLogisticsStoreEnricher.mapLogisticsFrozenByPlatformItemIds(
-					companyId, onsaleItemIds);
+					companyId, rows.stream().map(row -> toLong(row.get("item_id"))).toList());
 			for (Map<String, Object> row : rows) {
-				long itemId = toLong(row.get("item_id"));
-				Integer supplierStore = supplierStores.get(itemId);
+				Integer supplierStore = supplierStores.get(toLong(row.get("item_id")));
 				if (supplierStore != null) {
 					row.put("platform_store", supplierStore);
 					row.put("logistics_store", supplierStore);
-				}
-				Integer frozen = supplierFrozen.get(itemId);
-				if (frozen != null) {
-					row.put("platform_store_frozen", frozen);
-					row.put("logistics_store_frozen", frozen);
 				}
 			}
 			OfflineOnsaleStoreSupport.applyOfflineWarehouseStoreForOnsaleSkuList(
@@ -780,6 +819,7 @@ public class GoodsItemsListFacadeService {
 		String lang = StringUtils.hasText(acceptLanguageHeader) ? acceptLanguageHeader.trim() : "zh-CN";
 		itemsListMultiLangApplier.applyToRows(companyId, lang, rows);
 		itemsMedicineService.applyMedicineDataToRows(companyId, rows);
+		enrichExtListUrlKeys(companyId, rows);
 		return rows;
 	}
 
@@ -803,6 +843,7 @@ public class GoodsItemsListFacadeService {
 		String lang = StringUtils.hasText(acceptLanguageHeader) ? acceptLanguageHeader.trim() : "zh-CN";
 		itemsListMultiLangApplier.applyToRows(companyId, lang, rows);
 		itemsMedicineService.applyMedicineDataToRows(companyId, rows);
+		enrichExtListUrlKeys(companyId, rows);
 		LinkedHashMap<String, Object> out = new LinkedHashMap<>();
 		out.put("total_count", total);
 		out.put("list", rows);
@@ -829,6 +870,7 @@ public class GoodsItemsListFacadeService {
 		String lang = StringUtils.hasText(acceptLanguageHeader) ? acceptLanguageHeader.trim() : "zh-CN";
 		itemsListMultiLangApplier.applyToRows(companyId, lang, rows);
 		itemsMedicineService.applyMedicineDataToRows(companyId, rows);
+		enrichExtListUrlKeys(companyId, rows);
 		LinkedHashMap<String, Object> out = new LinkedHashMap<>();
 		out.put("total_count", total);
 		out.put("list", rows);
@@ -850,6 +892,7 @@ public class GoodsItemsListFacadeService {
 		String lang = StringUtils.hasText(acceptLanguageHeader) ? acceptLanguageHeader.trim() : "zh-CN";
 		itemsListMultiLangApplier.applyToRows(companyId, lang, rows);
 		itemsMedicineService.applyMedicineDataToRows(companyId, rows);
+		enrichExtListUrlKeys(companyId, rows);
 		LinkedHashMap<String, Object> out = new LinkedHashMap<>();
 		out.put("total_count", total);
 		out.put("list", rows);
@@ -872,6 +915,7 @@ public class GoodsItemsListFacadeService {
 		String lang = StringUtils.hasText(acceptLanguageHeader) ? acceptLanguageHeader.trim() : "zh-CN";
 		itemsListMultiLangApplier.applyToRows(companyId, lang, rows);
 		itemsMedicineService.applyMedicineDataToRows(companyId, rows);
+		enrichExtListUrlKeys(companyId, rows);
 		LinkedHashMap<String, Object> out = new LinkedHashMap<>();
 		out.put("total_count", total);
 		out.put("list", rows);
@@ -906,6 +950,13 @@ public class GoodsItemsListFacadeService {
 
 	private void enrichPresaleMarkers(long companyId, List<Map<String, Object>> rows) {
 		goodsItemsListPresaleMarkerEnricher.enrichListRows(companyId, rows);
+		enrichExtListUrlKeys(companyId, rows);
+	}
+
+	private void enrichExtListUrlKeys(long companyId, List<Map<String, Object>> rows) {
+		if (goodsExtConfigService != null) {
+			goodsExtConfigService.enrichListUrlKeys(companyId, rows);
+		}
 	}
 
 	public Map<String, Object> list(HttpServletRequest request) {

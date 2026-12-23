@@ -44,10 +44,7 @@ import lombok.Data;
 					name = "ix_default_item_list",
 					columns = {"company_id", "default_item_id", "approve_status", "item_type", "item_category"})
 		},
-		uniqueIndexes = {
-			@MpIndex(name = "uk_items_distributor_item_bn", columns = {"company_id", "distributor_id", "item_bn"}),
-			@MpIndex(name = "uk_company_urlkey", columns = {"company_id", "url_key"})
-		})
+		uniqueIndexes = {@MpIndex(name = "uk_items_distributor_item_bn", columns = {"company_id", "distributor_id", "item_bn"})})
 public class Items {
 
 	/** 商品ID */
@@ -77,15 +74,6 @@ public class Items {
 	/** 商品编号 */
 	@MpField(value = "item_bn", columnType = "string", length = 255, comment = "商品编号")
 	private String itemBn;
-
-	/** 商品URL别名，仅[a-z0-9-]且非纯数字，仅自营平台默认SKU设置，NULL=未设置 */
-	@MpField(
-			value = "url_key",
-			columnType = "string",
-			length = 255,
-			nullable = true,
-			comment = "商品URL别名，仅[a-z0-9-]且非纯数字，仅自营平台默认SKU设置，NULL=未设置")
-	private String urlKey;
 
 	/** 商品条形码 */
 	@MpField(value = "barcode", columnType = "text", comment = "商品条形码")

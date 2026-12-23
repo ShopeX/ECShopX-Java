@@ -19,7 +19,7 @@ package cn.shopex.ecshopx.goods.service.items;
 import java.util.Set;
 
 /**
- * 商品 URL 别名（{@code items.url_key}）保留词集合，防止与 {@code /items/*} 静态子路由及前端空值字面量冲突。
+ * 商品 URL 别名（{@code goods_ext_config.url_key}）保留词集合，防止与 {@code /items/*} 静态子路由及前端空值字面量冲突。
  */
 public final class ItemsUrlKeyReservedWords {
 

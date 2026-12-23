@@ -108,6 +108,30 @@ public class GoodsItemsDetailRowDoc {
 	@Schema(description = "商品规格列表（**条件键**：attribute_ids 富化含规格时出现）")
 	public List<Object> item_spec_list;
 
+	@Schema(description = "商品描述列表（platform 自营详情恒在；goods_ext_config.item_descriptions，未配置为 []）")
+	public List<GoodsItemsCreateBodyDoc.GoodsItemsDescriptionRowDoc> item_descriptions;
+
+	@Schema(description = "分享图 URL（platform 自营详情恒在；未配置为 \"\"）", example = "https://img/share.jpg")
+	public String share_pic;
+
+	@Schema(description = "分享标题（platform 自营详情恒在；未配置为 \"\"）", example = "OpenMove 骨传导运动耳机")
+	public String share_title;
+
+	@Schema(description = "分享描述（platform 自营详情恒在；未配置为 \"\"）", example = "轻量舒适，开放双耳")
+	public String share_desc;
+
+	@Schema(description = "商品描述列表（platform 自营详情恒在；goods_ext_config.item_descriptions，未配置为 []）")
+	public List<GoodsItemsCreateBodyDoc.GoodsItemsDescriptionRowDoc> item_descriptions;
+
+	@Schema(description = "分享图 URL（platform 自营详情恒在；未配置为 \"\"）", example = "https://img/share.jpg")
+	public String share_pic;
+
+	@Schema(description = "分享标题（platform 自营详情恒在；未配置为 \"\"）", example = "OpenMove 骨传导运动耳机")
+	public String share_title;
+
+	@Schema(description = "分享描述（platform 自营详情恒在；未配置为 \"\"）", example = "轻量舒适，开放双耳")
+	public String share_desc;
+
 	@Schema(name = "GoodsItemsDetailSpecRow", description = "详情多规格 SKU 行")
 	public static class GoodsItemsDetailSpecRowDoc {
 

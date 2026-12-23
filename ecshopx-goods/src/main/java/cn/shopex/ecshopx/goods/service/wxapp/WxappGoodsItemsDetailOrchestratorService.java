@@ -60,6 +60,7 @@ public class WxappGoodsItemsDetailOrchestratorService {
 	private final OnlineRuleInventoryService onlineRuleInventoryService;
 	private final LangueProperties langueProperties;
 	private final WxappGoodsPresaleEnricher wxappGoodsPresaleEnricher;
+	private final cn.shopex.ecshopx.goods.service.items.GoodsExtConfigService goodsExtConfigService;
 
 	public WxappGoodsItemsDetailOrchestratorService(MemberAccountService memberAccountService, ItemsRepository itemsRepository,
 			SupplierItemsRepository supplierItemsRepository, WxappGoodsItemsDetailPromotionActivityService wxappGoodsItemsDetailPromotionActivityService,
@@ -74,6 +75,42 @@ public class WxappGoodsItemsDetailOrchestratorService {
 			OnlineRuleInventoryService onlineRuleInventoryService,
 			LangueProperties langueProperties,
 			WxappGoodsPresaleEnricher wxappGoodsPresaleEnricher) {
+		this(
+				memberAccountService,
+				itemsRepository,
+				supplierItemsRepository,
+				wxappGoodsItemsDetailPromotionActivityService,
+				platformItemsDetailCoreService,
+				supplierItemsDetailCoreService,
+				distributorItemsDetailMergeService,
+				operatorCartCompanyProductModelReader,
+				wxappGoodsItemsDetailActivityMergeService,
+				wxappGoodsItemsDetailNormalBranchService,
+				wxappGoodsItemsDetailPostEnrichmentService,
+				skuValidMarketingActivityService,
+				objectMapper,
+				itemLogisticsStoreEnricher,
+				onlineRuleInventoryService,
+				langueProperties,
+				wxappGoodsPresaleEnricher,
+				null);
+	}
+
+	@org.springframework.beans.factory.annotation.Autowired
+	public WxappGoodsItemsDetailOrchestratorService(MemberAccountService memberAccountService, ItemsRepository itemsRepository,
+			SupplierItemsRepository supplierItemsRepository, WxappGoodsItemsDetailPromotionActivityService wxappGoodsItemsDetailPromotionActivityService,
+			PlatformItemsDetailCoreService platformItemsDetailCoreService, SupplierItemsDetailCoreService supplierItemsDetailCoreService,
+			DistributorItemsDetailMergeService distributorItemsDetailMergeService,
+			OperatorCartCompanyProductModelReader operatorCartCompanyProductModelReader,
+			WxappGoodsItemsDetailActivityMergeService wxappGoodsItemsDetailActivityMergeService,
+			WxappGoodsItemsDetailNormalBranchService wxappGoodsItemsDetailNormalBranchService,
+			WxappGoodsItemsDetailPostEnrichmentService wxappGoodsItemsDetailPostEnrichmentService,
+			SkuValidMarketingActivityService skuValidMarketingActivityService, ObjectMapper objectMapper,
+			ItemLogisticsStoreEnricher itemLogisticsStoreEnricher,
+			OnlineRuleInventoryService onlineRuleInventoryService,
+			LangueProperties langueProperties,
+			WxappGoodsPresaleEnricher wxappGoodsPresaleEnricher,
+			cn.shopex.ecshopx.goods.service.items.GoodsExtConfigService goodsExtConfigService) {
 		this.memberAccountService = memberAccountService;
 		this.itemsRepository = itemsRepository;
 		this.supplierItemsRepository = supplierItemsRepository;
@@ -91,10 +128,11 @@ public class WxappGoodsItemsDetailOrchestratorService {
 		this.onlineRuleInventoryService = onlineRuleInventoryService;
 		this.langueProperties = langueProperties;
 		this.wxappGoodsPresaleEnricher = wxappGoodsPresaleEnricher;
+		this.goodsExtConfigService = goodsExtConfigService;
 	}
 
 	/**
-	 * C 端详情路径非数字段按 {@code url_key} 解析固定平台默认 SKU {@code item_id}。
+	 * C 端详情路径非数字段按 {@code url_key}（存储于 {@code goods_ext_config}）解析平台自营默认 SKU {@code item_id}。
 	 *
 	 * <p>供应商预览（{@code view_mode=preview}）无 {@code url_key}；非法格式、保留词、未命中统一抛出 422「商品不存在或下架」。
 	 */
@@ -104,14 +142,18 @@ public class WxappGoodsItemsDetailOrchestratorService {
 		}
 		String normalized =
 				cn.shopex.ecshopx.goods.service.items.ItemsUrlKeyValidator.normalizeForLookupOrNull(rawSlug);
-		if (normalized == null) {
+		if (normalized == null || goodsExtConfigService == null) {
 			throw new ResourceException("商品不存在或下架");
 		}
-		Long itemId = itemsRepository.findItemIdByCompanyAndUrlKey(companyId, normalized);
-		if (itemId == null || itemId < 1L) {
+		Long goodsId = goodsExtConfigService.findGoodsIdByUrlKey(companyId, normalized);
+		if (goodsId == null || goodsId < 1L) {
 			throw new ResourceException("商品不存在或下架");
 		}
-		return itemId;
+		Items defaultSku = itemsRepository.findApprovedDefaultSkuByGoodsIdAndCompany(goodsId, companyId);
+		if (defaultSku == null || defaultSku.getItemId() == null || defaultSku.getItemId() < 1L) {
+			throw new ResourceException("商品不存在或下架");
+		}
+		return defaultSku.getItemId();
 	}
 
 	public Map<String, Object> execute(HttpServletRequest request, long pathItemId, long companyId, long userId, String authorizerAppId, String viewMode,

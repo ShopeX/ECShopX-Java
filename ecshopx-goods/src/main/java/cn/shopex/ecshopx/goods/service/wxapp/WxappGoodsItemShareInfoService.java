@@ -19,6 +19,7 @@ package cn.shopex.ecshopx.goods.service.wxapp;
 import cn.shopex.ecshopx.common.exception.ResourceException;
 import cn.shopex.ecshopx.goods.domain.Items;
 import cn.shopex.ecshopx.goods.repository.ItemsRepository;
+import cn.shopex.ecshopx.goods.service.items.GoodsExtConfigService;
 import cn.shopex.ecshopx.goods.service.items.GoodsItemsListRowMapper;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -26,6 +27,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
@@ -34,10 +36,20 @@ public class WxappGoodsItemShareInfoService {
 
 	private final ItemsRepository itemsRepository;
 	private final ObjectMapper objectMapper;
+	private final GoodsExtConfigService goodsExtConfigService;
 
 	public WxappGoodsItemShareInfoService(ItemsRepository itemsRepository, ObjectMapper objectMapper) {
+		this(itemsRepository, objectMapper, null);
+	}
+
+	@Autowired
+	public WxappGoodsItemShareInfoService(
+			ItemsRepository itemsRepository,
+			ObjectMapper objectMapper,
+			GoodsExtConfigService goodsExtConfigService) {
 		this.itemsRepository = itemsRepository;
 		this.objectMapper = objectMapper;
+		this.goodsExtConfigService = goodsExtConfigService;
 	}
 
 	public Map<String, Object> buildSharePayload(long companyId, long itemId) {
@@ -51,6 +63,9 @@ public class WxappGoodsItemShareInfoService {
 		out.put("brief", row.getBrief());
 		out.put("price", row.getPrice() == null ? null : row.getPrice().longValue());
 		out.put("pics", buildWxappSharePics(row.getPics(), row.getPicsCreateQrcode()));
+		if (goodsExtConfigService != null) {
+			goodsExtConfigService.enrichSharePayload(companyId, row, out);
+		}
 		return out;
 	}
 

@@ -24,6 +24,7 @@ import cn.shopex.ecshopx.goods.domain.ItemRelAttributes;
 import cn.shopex.ecshopx.goods.domain.Items;
 import cn.shopex.ecshopx.goods.dispatch.ItemAddEventDispatchPublisher;
 import cn.shopex.ecshopx.goods.dispatch.ItemCreateEventDispatchPublisher;
+import cn.shopex.ecshopx.goods.repository.GoodsExtConfigRepository.ExtPatch;
 import cn.shopex.ecshopx.goods.repository.ItemRelAttributesRepository;
 import cn.shopex.ecshopx.goods.repository.ItemsBarcodeRepository;
 import cn.shopex.ecshopx.goods.repository.ItemsRelPointAccessRepository;
@@ -43,6 +44,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
@@ -71,6 +73,7 @@ public class PlatformItemsAddService {
 	private final ItemsMultiLangWriteService itemsMultiLangWriteService;
 	private final ObjectMapper objectMapper;
 	private final GoodsSearchIndexDirtyFanout goodsSearchIndexDirtyFanout;
+	private final GoodsExtConfigService goodsExtConfigService;
 
 	public PlatformItemsAddService(
 			IntroHtmlDataImageUploadService introHtmlDataImageUploadService,
@@ -94,6 +97,55 @@ public class PlatformItemsAddService {
 			ItemsMultiLangWriteService itemsMultiLangWriteService,
 			ObjectMapper objectMapper,
 			GoodsSearchIndexDirtyFanout goodsSearchIndexDirtyFanout) {
+		this(
+				introHtmlDataImageUploadService,
+				pointMemberRuleReadService,
+				merchantQueryService,
+				distributorListQueryService,
+				itemsMedicineService,
+				itemProcessUpdateItemService,
+				itemSpecParamsResolver,
+				normalItemTypeHandler,
+				servicesItemTypeHandler,
+				itemsRepository,
+				itemsBarcodeRepository,
+				itemStoreService,
+				itemRelAttributesRepository,
+				itemsRelPointAccessRepository,
+				itemCreatePromotionGuardService,
+				itemsRelCatsWriteService,
+				itemAddEventDispatchPublisher,
+				itemCreateEventDispatchPublisher,
+				itemsMultiLangWriteService,
+				objectMapper,
+				goodsSearchIndexDirtyFanout,
+				null);
+	}
+
+	@Autowired
+	public PlatformItemsAddService(
+			IntroHtmlDataImageUploadService introHtmlDataImageUploadService,
+			PointMemberRuleReadService pointMemberRuleReadService,
+			MerchantQueryService merchantQueryService,
+			DistributorListQueryService distributorListQueryService,
+			ItemsMedicineService itemsMedicineService,
+			ItemProcessUpdateItemService itemProcessUpdateItemService,
+			ItemSpecParamsResolver itemSpecParamsResolver,
+			NormalItemTypeHandler normalItemTypeHandler,
+			ServicesItemTypeHandler servicesItemTypeHandler,
+			ItemsRepository itemsRepository,
+			ItemsBarcodeRepository itemsBarcodeRepository,
+			ItemStoreService itemStoreService,
+			ItemRelAttributesRepository itemRelAttributesRepository,
+			ItemsRelPointAccessRepository itemsRelPointAccessRepository,
+			ItemCreatePromotionGuardService itemCreatePromotionGuardService,
+			ItemsRelCatsWriteService itemsRelCatsWriteService,
+			ItemAddEventDispatchPublisher itemAddEventDispatchPublisher,
+			ItemCreateEventDispatchPublisher itemCreateEventDispatchPublisher,
+			ItemsMultiLangWriteService itemsMultiLangWriteService,
+			ObjectMapper objectMapper,
+			GoodsSearchIndexDirtyFanout goodsSearchIndexDirtyFanout,
+			GoodsExtConfigService goodsExtConfigService) {
 		this.introHtmlDataImageUploadService = introHtmlDataImageUploadService;
 		this.pointMemberRuleReadService = pointMemberRuleReadService;
 		this.merchantQueryService = merchantQueryService;
@@ -115,6 +167,7 @@ public class PlatformItemsAddService {
 		this.itemsMultiLangWriteService = itemsMultiLangWriteService;
 		this.objectMapper = objectMapper;
 		this.goodsSearchIndexDirtyFanout = goodsSearchIndexDirtyFanout;
+		this.goodsExtConfigService = goodsExtConfigService;
 	}
 
 	@Transactional(rollbackFor = Exception.class)
@@ -134,41 +187,20 @@ public class PlatformItemsAddService {
 			medicineData.put("active", true);
 		}
 
-		ItemsUrlKeyValidator.SaveAction urlKeyAction = ItemsUrlKeyValidator.resolveSaveAction(params);
-		Set<Long> existingSiblingIds = new LinkedHashSet<>();
-		String existingUrlKey = null;
-		if (params.get("item_id") != null && ItemsUrlKeyValidator.isSelfOperatedPlatformGoods(params)) {
+		ExtPatch extPatch =
+				goodsExtConfigService != null ? goodsExtConfigService.preparePatchOrThrow(params) : null;
+		long preKnownGoodsId = params.get("goods_id") != null ? toLong(params.get("goods_id")) : 0L;
+		if (preKnownGoodsId <= 0L && params.get("item_id") != null && extPatch != null) {
 			long targetItemId = toLong(params.get("item_id"));
 			if (targetItemId > 0L) {
-				existingSiblingIds.add(targetItemId);
 				Items curBefore = itemsRepository.getByItemIdAndCompany(targetItemId, companyId);
 				if (curBefore != null) {
-					if (StringUtils.hasText(curBefore.getUrlKey())) {
-						existingUrlKey = curBefore.getUrlKey().trim();
-					}
-					long anchorDefId =
-							curBefore.getDefaultItemId() != null && curBefore.getDefaultItemId() > 0L
-									? curBefore.getDefaultItemId()
-									: targetItemId;
-					existingSiblingIds.add(anchorDefId);
-					List<Items> siblings = itemsRepository.listByDefaultItemIdAndCompany(anchorDefId, companyId);
-					if (siblings != null) {
-						for (Items sib : siblings) {
-							if (sib != null && sib.getItemId() != null && sib.getItemId() > 0L) {
-								existingSiblingIds.add(sib.getItemId());
-							}
-							if (existingUrlKey == null && sib != null && StringUtils.hasText(sib.getUrlKey())) {
-								existingUrlKey = sib.getUrlKey().trim();
-							}
-						}
-					}
+					preKnownGoodsId = GoodsExtConfigService.resolveEntityGoodsId(curBefore);
 				}
 			}
 		}
-		if (urlKeyAction.mode() == ItemsUrlKeyValidator.SaveMode.SET
-				&& itemsRepository.existsUrlKeyExcludingItems(
-						companyId, urlKeyAction.urlKey(), existingSiblingIds)) {
-			throw new ResourceException("商品URL别名已存在: " + urlKeyAction.urlKey());
+		if (goodsExtConfigService != null && extPatch != null) {
+			goodsExtConfigService.assertUrlKeyUniqueBeforeSave(companyId, extPatch, preKnownGoodsId);
 		}
 
 		long goodsId = params.get("goods_id") != null ? toLong(params.get("goods_id")) : 0L;
@@ -253,14 +285,9 @@ public class PlatformItemsAddService {
 		if (defaultItemId != null) {
 			itemsRepository.clearDefaultFlagExcept(companyId, defaultItemId, defaultItemId);
 			itemsRepository.setDefaultItem(companyId, defaultItemId, true);
-			if (urlKeyAction.mode() == ItemsUrlKeyValidator.SaveMode.SET) {
-				itemsRepository.syncUrlKeyForGoodsSkus(
-						companyId, itemIds, defaultItemId, urlKeyAction.urlKey());
-			} else if (urlKeyAction.mode() == ItemsUrlKeyValidator.SaveMode.CLEAR) {
-				itemsRepository.syncUrlKeyForGoodsSkus(companyId, itemIds, defaultItemId, null);
-			} else if (StringUtils.hasText(existingUrlKey)) {
-				itemsRepository.syncUrlKeyForGoodsSkus(companyId, itemIds, defaultItemId, existingUrlKey);
-			}
+		}
+		if (goodsExtConfigService != null && extPatch != null && goodsId > 0L) {
+			goodsExtConfigService.applyPreparedPatch(companyId, goodsId, extPatch);
 		}
 
 		boolean isCreateRelData = !Boolean.FALSE.equals(params.get("isCreateRelData"));

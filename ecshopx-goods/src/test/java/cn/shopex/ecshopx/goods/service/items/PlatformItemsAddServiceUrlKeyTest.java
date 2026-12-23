@@ -1,7 +1,9 @@
 package cn.shopex.ecshopx.goods.service.items;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
@@ -20,6 +22,8 @@ import cn.shopex.ecshopx.espier.service.upload.IntroHtmlDataImageUploadService;
 import cn.shopex.ecshopx.goods.dispatch.ItemAddEventDispatchPublisher;
 import cn.shopex.ecshopx.goods.dispatch.ItemCreateEventDispatchPublisher;
 import cn.shopex.ecshopx.goods.domain.Items;
+import cn.shopex.ecshopx.goods.repository.GoodsExtConfigRepository;
+import cn.shopex.ecshopx.goods.repository.GoodsExtConfigRepository.ExtPatch;
 import cn.shopex.ecshopx.goods.repository.ItemRelAttributesRepository;
 import cn.shopex.ecshopx.goods.repository.ItemsBarcodeRepository;
 import cn.shopex.ecshopx.goods.repository.ItemsRelPointAccessRepository;
@@ -36,6 +40,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
@@ -64,11 +69,15 @@ class PlatformItemsAddServiceUrlKeyTest {
 	@Mock private ItemCreateEventDispatchPublisher itemCreateEventDispatchPublisher;
 	@Mock private ItemsMultiLangWriteService itemsMultiLangWriteService;
 	@Mock private GoodsSearchIndexDirtyFanout goodsSearchIndexDirtyFanout;
+	@Mock private GoodsExtConfigRepository goodsExtConfigRepository;
 
 	private PlatformItemsAddService sut;
 
 	@BeforeEach
 	void setUp() {
+		ObjectMapper om = new ObjectMapper();
+		GoodsExtConfigService goodsExtConfigService =
+				new GoodsExtConfigService(goodsExtConfigRepository, om);
 		sut =
 				new PlatformItemsAddService(
 						introHtmlDataImageUploadService,
@@ -90,8 +99,9 @@ class PlatformItemsAddServiceUrlKeyTest {
 						itemAddEventDispatchPublisher,
 						itemCreateEventDispatchPublisher,
 						itemsMultiLangWriteService,
-						new ObjectMapper(),
-						goodsSearchIndexDirtyFanout);
+						om,
+						goodsSearchIndexDirtyFanout,
+						goodsExtConfigService);
 
 		lenient().when(itemsMultiLangWriteService.resolveLang(any())).thenReturn("zh-CN");
 		lenient().when(pointMemberRuleReadService.getPointRule(anyLong())).thenReturn(Map.of("access", "order"));
@@ -122,7 +132,7 @@ class PlatformItemsAddServiceUrlKeyTest {
 	}
 
 	@Test
-	void addItemsTransactional_multiSpecCreate_setsUrlKeyOnlyOnResolvedDefaultSku() {
+	void addItemsTransactional_multiSpecCreate_savesExtConfigByStableGoodsId() {
 		AtomicLong seq = new AtomicLong(200L);
 		doAnswer(
 						inv -> {
@@ -132,22 +142,36 @@ class PlatformItemsAddServiceUrlKeyTest {
 						})
 				.when(itemsRepository)
 				.insert(any(Items.class));
-		when(itemsRepository.existsUrlKeyExcludingItems(eq(COMPANY_ID), eq("openmove"), any()))
+		when(goodsExtConfigRepository.existsUrlKeyExcludingGoods(COMPANY_ID, "openmove", null))
+				.thenReturn(false);
+		when(goodsExtConfigRepository.existsUrlKeyExcludingGoods(COMPANY_ID, "openmove", 201L))
 				.thenReturn(false);
 
 		Map<String, Object> params = baseMultiSpecParams();
 		params.put("url_key", "openmove");
+		params.put("item_descriptions", List.of(Map.of("pic", "https://img/d1.jpg", "desc", "轻量机身")));
+		params.put("share_pic", "https://img/share.jpg");
+		params.put("share_title", "OpenMove 运动耳机");
+		params.put("share_desc", "开放双耳，舒适安全");
 
 		long defaultItemId = sut.addItemsTransactional(params);
 
 		assertEquals(202L, defaultItemId);
-		verify(itemsRepository)
-				.syncUrlKeyForGoodsSkus(COMPANY_ID, List.of(201L, 202L), 202L, "openmove");
+		ArgumentCaptor<ExtPatch> patchCaptor = ArgumentCaptor.forClass(ExtPatch.class);
+		// SPU goods_id is anchored to first created SKU (201L), even when lowest-price default SKU is 202L
+		verify(goodsExtConfigRepository).upsertPatch(eq(COMPANY_ID), eq(201L), patchCaptor.capture());
+		ExtPatch patch = patchCaptor.getValue();
+		assertTrue(patch.touchUrlKey());
+		assertEquals("openmove", patch.urlKey());
+		assertTrue(patch.touchItemDescriptions());
+		assertEquals("https://img/share.jpg", patch.sharePic());
+		assertEquals("OpenMove 运动耳机", patch.shareTitle());
+		assertEquals("开放双耳，舒适安全", patch.shareDesc());
 	}
 
 	@Test
 	void addItemsTransactional_duplicateUrlKey_throwsResourceExceptionBeforeInsert() {
-		when(itemsRepository.existsUrlKeyExcludingItems(eq(COMPANY_ID), eq("openmove"), any()))
+		when(goodsExtConfigRepository.existsUrlKeyExcludingGoods(COMPANY_ID, "openmove", null))
 				.thenReturn(true);
 
 		Map<String, Object> params = baseMultiSpecParams();
@@ -158,12 +182,11 @@ class PlatformItemsAddServiceUrlKeyTest {
 	}
 
 	@Test
-	void addItemsTransactional_updateExplicitEmptyString_clearsUrlKeyToNull() {
+	void addItemsTransactional_updateExplicitEmptyString_clearsFieldsToNullInGoodsExtConfig() {
 		Items existing = new Items();
 		existing.setItemId(101L);
 		existing.setDefaultItemId(101L);
 		existing.setGoodsId(101L);
-		existing.setUrlKey("openmove");
 		when(itemsRepository.getByItemIdAndCompany(101L, COMPANY_ID)).thenReturn(existing);
 
 		Map<String, Object> params = new LinkedHashMap<>();
@@ -174,27 +197,35 @@ class PlatformItemsAddServiceUrlKeyTest {
 		params.put("item_name", "OpenMove");
 		params.put("price", 9900);
 		params.put("url_key", "   ");
+		params.put("item_descriptions", List.of());
+		params.put("share_title", "");
 		params.put("isCreateRelData", Boolean.FALSE);
 
 		sut.addItemsTransactional(params);
 
-		verify(itemsRepository).syncUrlKeyForGoodsSkus(eq(COMPANY_ID), eq(List.of(101L)), eq(101L), isNull());
+		ArgumentCaptor<ExtPatch> patchCaptor = ArgumentCaptor.forClass(ExtPatch.class);
+		verify(goodsExtConfigRepository).upsertPatch(eq(COMPANY_ID), eq(101L), patchCaptor.capture());
+		ExtPatch patch = patchCaptor.getValue();
+		assertTrue(patch.touchUrlKey());
+		assertEquals(null, patch.urlKey());
+		assertTrue(patch.touchItemDescriptions());
+		assertEquals(null, patch.itemDescriptionsJson());
+		assertTrue(patch.touchShareTitle());
+		assertEquals(null, patch.shareTitle());
+		assertFalse(patch.touchSharePic());
 	}
 
 	@Test
-	void addItemsTransactional_updateWithoutUrlKeyKey_migratesExistingUrlKeyWhenDefaultSkuChanges() {
+	void addItemsTransactional_updateWithoutExtKeys_doesNotTouchGoodsExtConfigEvenWhenDefaultSkuChanges() {
 		Items oldDefault = new Items();
 		oldDefault.setItemId(101L);
 		oldDefault.setDefaultItemId(101L);
 		oldDefault.setGoodsId(101L);
-		oldDefault.setUrlKey("openmove");
 		Items sibling = new Items();
 		sibling.setItemId(102L);
 		sibling.setDefaultItemId(101L);
 		sibling.setGoodsId(101L);
 		when(itemsRepository.getByItemIdAndCompany(101L, COMPANY_ID)).thenReturn(oldDefault);
-		when(itemsRepository.listByDefaultItemIdAndCompany(101L, COMPANY_ID))
-				.thenReturn(List.of(oldDefault, sibling));
 
 		Map<String, Object> params = baseMultiSpecParams();
 		params.put("item_id", 101L);
@@ -207,8 +238,7 @@ class PlatformItemsAddServiceUrlKeyTest {
 		long newDefaultId = sut.addItemsTransactional(params);
 
 		assertEquals(102L, newDefaultId);
-		verify(itemsRepository)
-				.syncUrlKeyForGoodsSkus(COMPANY_ID, List.of(101L, 102L), 102L, "openmove");
+		verify(goodsExtConfigRepository, never()).upsertPatch(anyLong(), anyLong(), any());
 	}
 
 	private static Map<String, Object> baseMultiSpecParams() {

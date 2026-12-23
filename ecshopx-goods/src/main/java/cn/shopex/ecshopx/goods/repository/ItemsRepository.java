@@ -16,7 +16,6 @@
 
 package cn.shopex.ecshopx.goods.repository;
 
-import cn.shopex.ecshopx.common.exception.ResourceException;
 import cn.shopex.ecshopx.goods.domain.Items;
 import cn.shopex.ecshopx.goods.mapper.ItemsMapper;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
@@ -35,7 +34,6 @@ import java.util.Optional;
 import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.BadSqlGrammarException;
 import org.springframework.stereotype.Repository;
 import org.springframework.util.StringUtils;
@@ -1147,79 +1145,6 @@ public class ItemsRepository {
 		}
 		w.select(Items::getItemId);
 		return mapper.selectList(w).stream().map(Items::getItemId).filter(Objects::nonNull).collect(Collectors.toList());
-	}
-
-	/**
-	 * C 端按 {@code (company_id, url_key)} 反查 {@code item_id}，走 {@code uk_company_urlkey} 覆盖索引扫描。
-	 */
-	public Long findItemIdByCompanyAndUrlKey(long companyId, String urlKey) {
-		if (!StringUtils.hasText(urlKey)) {
-			return null;
-		}
-		LambdaQueryWrapper<Items> w = new LambdaQueryWrapper<>();
-		w.select(Items::getItemId)
-				.eq(Items::getCompanyId, companyId)
-				.eq(Items::getUrlKey, urlKey.trim())
-				.last("LIMIT 1");
-		Items row = mapper.selectOne(w);
-		return row != null ? row.getItemId() : null;
-	}
-
-	/**
-	 * 校验同 {@code company_id} 下 {@code url_key} 是否已被其他商品占用（更新时排除当前商品族所有 SKU）。
-	 */
-	public boolean existsUrlKeyExcludingItems(
-			long companyId, String urlKey, Collection<Long> excludeItemIds) {
-		if (!StringUtils.hasText(urlKey)) {
-			return false;
-		}
-		LambdaQueryWrapper<Items> w = new LambdaQueryWrapper<>();
-		w.select(Items::getItemId)
-				.eq(Items::getCompanyId, companyId)
-				.eq(Items::getUrlKey, urlKey.trim());
-		if (excludeItemIds != null && !excludeItemIds.isEmpty()) {
-			w.notIn(Items::getItemId, excludeItemIds);
-		}
-		w.last("LIMIT 1");
-		return mapper.selectOne(w) != null;
-	}
-
-	/**
-	 * 同步同商品族 SKU 的 {@code url_key}：先将非默认兄弟 SKU 置 {@code NULL}，再更新 {@code defaultItemId} 行，
-	 * 避免多规格默认 SKU 切换时触发 {@code uk_company_urlkey} 唯一键自冲突；并发唯一冲突统一转为 {@link ResourceException}。
-	 */
-	public void syncUrlKeyForGoodsSkus(
-			long companyId, Collection<Long> allSkuItemIds, long defaultItemId, String normalizedOrNull) {
-		if (defaultItemId <= 0L) {
-			return;
-		}
-		String valueToStore = StringUtils.hasText(normalizedOrNull) ? normalizedOrNull.trim() : null;
-		if (allSkuItemIds != null && !allSkuItemIds.isEmpty()) {
-			List<Long> nonDefaultIds =
-					allSkuItemIds.stream()
-							.filter(Objects::nonNull)
-							.filter(id -> id > 0L && id != defaultItemId)
-							.distinct()
-							.toList();
-			if (!nonDefaultIds.isEmpty()) {
-				LambdaUpdateWrapper<Items> clearSiblings = new LambdaUpdateWrapper<>();
-				clearSiblings
-						.eq(Items::getCompanyId, companyId)
-						.in(Items::getItemId, nonDefaultIds)
-						.set(Items::getUrlKey, null);
-				mapper.update(null, clearSiblings);
-			}
-		}
-		LambdaUpdateWrapper<Items> updateDefault = new LambdaUpdateWrapper<>();
-		updateDefault
-				.eq(Items::getCompanyId, companyId)
-				.eq(Items::getItemId, defaultItemId)
-				.set(Items::getUrlKey, valueToStore);
-		try {
-			mapper.update(null, updateDefault);
-		} catch (DuplicateKeyException ex) {
-			throw new ResourceException("商品URL别名已存在: " + valueToStore);
-		}
 	}
 
 	private static String escapeSqlLike(String raw) {

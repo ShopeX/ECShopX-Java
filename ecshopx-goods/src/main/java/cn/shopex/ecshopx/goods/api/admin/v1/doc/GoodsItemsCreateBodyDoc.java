@@ -36,8 +36,20 @@ public class GoodsItemsCreateBodyDoc {
 	@Schema(description = "商品名称（必填；非空白，否则真实 400「商品名称必填」）", example = "口罩")
 	public String item_name;
 
-	@Schema(description = "商品 URL 别名（可选；仅自营平台商品生效，仅允许 [a-z0-9] 与单个连字符 -，长度 1..100，禁止纯数字及保留词 filter/batch/null/undefined；同公司唯一，仅写入最终默认 SKU 行；传空串置 NULL，非法/重复 → 422）", example = "openmove")
+	@Schema(description = "商品 URL 别名（可选；仅自营平台商品生效，存储于 SPU 扩展表 goods_ext_config；仅允许 [a-z0-9] 与单个连字符 -，长度 1..100，禁止纯数字及保留词 filter/batch/null/undefined；同公司唯一，传空串置 NULL，非法/重复 → 422）", example = "openmove")
 	public String url_key;
+
+	@Schema(description = "商品描述列表（可选；仅自营平台商品生效，对象数组或 JSON 数组串，≤20 项，按传入顺序保序存储于 goods_ext_config.item_descriptions；每项 pic/desc 不可同时为空，pic ≤1024，desc ≤500；非法/超限 → 422）")
+	public java.util.List<GoodsItemsDescriptionRowDoc> item_descriptions;
+
+	@Schema(description = "分享图 URL（可选；仅自营平台商品生效，≤500 字符，传空串置 NULL，超长 → 422）", example = "https://img/share.jpg")
+	public String share_pic;
+
+	@Schema(description = "分享标题（可选；仅自营平台商品生效，≤255 字符，传空串置 NULL，超长 → 422）", example = "OpenMove 骨传导运动耳机")
+	public String share_title;
+
+	@Schema(description = "分享描述（可选；仅自营平台商品生效，≤500 字符，传空串置 NULL，超长 → 422）", example = "轻量舒适，开放双耳")
+	public String share_desc;
 
 	@Schema(description = "商品图片（必填；JSON 数组或字符串；缺失/空白 → 真实 400「请上传商品图片」）", example = "[\"https://img/1.jpg\"]")
 	public Object pics;
@@ -346,5 +358,15 @@ public class GoodsItemsCreateBodyDoc {
 
 		@Schema(description = "文件大小（可选）", example = "1024")
 		public Object size;
+	}
+
+	@Schema(name = "GoodsItemsDescriptionRow", description = "商品描述行（图片 + 描述文案，至少一项非空）")
+	public static class GoodsItemsDescriptionRowDoc {
+
+		@Schema(description = "描述图片 URL（可选；≤1024 字符，与 desc 不可同时为空）", example = "https://img/desc1.jpg")
+		public String pic;
+
+		@Schema(description = "描述文案（可选；≤500 字符，与 pic 不可同时为空）", example = "开放双耳设计，稳固佩戴")
+		public String desc;
 	}
 }

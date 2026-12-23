@@ -18,7 +18,9 @@ import cn.shopex.ecshopx.common.orders.port.AdminOrderDetailDistributionSupportP
 import cn.shopex.ecshopx.common.web.H5FrontAuthAttributes;
 import cn.shopex.ecshopx.companys.service.operatorcart.OperatorCartCompanyProductModelReader;
 import cn.shopex.ecshopx.crossborder.mapper.OriginCountryMapper;
+import cn.shopex.ecshopx.goods.domain.GoodsExtConfig;
 import cn.shopex.ecshopx.goods.domain.Items;
+import cn.shopex.ecshopx.goods.repository.GoodsExtConfigRepository;
 import cn.shopex.ecshopx.goods.repository.ItemRelAttributesRepository;
 import cn.shopex.ecshopx.goods.repository.ItemsRelCatsRepository;
 import cn.shopex.ecshopx.goods.repository.ItemsRelPointAccessRepository;
@@ -26,6 +28,7 @@ import cn.shopex.ecshopx.goods.repository.ItemsRepository;
 import cn.shopex.ecshopx.goods.service.GoodsKeywordsQueryService;
 import cn.shopex.ecshopx.goods.service.items.CrossBorderItemTaxDetailService;
 import cn.shopex.ecshopx.goods.service.items.DistributorItemsDetailMergeService;
+import cn.shopex.ecshopx.goods.service.items.GoodsExtConfigService;
 import cn.shopex.ecshopx.goods.service.items.GoodsItemsListRowMapper;
 import cn.shopex.ecshopx.goods.service.items.ItemDetailScalarHelper;
 import cn.shopex.ecshopx.goods.service.items.ItemLogisticsStoreEnricher;
@@ -78,12 +81,15 @@ class ItemsControllerUrlKeyDetailTest {
 	private static final long COMPANY_ID = 1L;
 
 	@Mock private ItemsRepository itemsRepository;
+	@Mock private GoodsExtConfigRepository goodsExtConfigRepository;
 	@Mock private WxappGoodsItemsDetailOrchestratorService orchestratorMock;
 
 	private ItemsController controllerWithMockOrchestrator;
+	private GoodsExtConfigService goodsExtConfigService;
 
 	@BeforeEach
 	void setUp() {
+		goodsExtConfigService = new GoodsExtConfigService(goodsExtConfigRepository, new ObjectMapper());
 		controllerWithMockOrchestrator =
 				new ItemsController(
 						mock(WxappScanCodeAddCartService.class),
@@ -161,9 +167,16 @@ class ItemsControllerUrlKeyDetailTest {
 						mock(ItemLogisticsStoreEnricher.class),
 						mock(OnlineRuleInventoryService.class),
 						new LangueProperties(),
-						mock(WxappGoodsPresaleEnricher.class));
+						mock(WxappGoodsPresaleEnricher.class),
+						goodsExtConfigService);
 
-		when(itemsRepository.findItemIdByCompanyAndUrlKey(COMPANY_ID, "openmove")).thenReturn(6763L);
+		Items approvedDefault = new Items();
+		approvedDefault.setItemId(6763L);
+		approvedDefault.setGoodsId(6700L);
+		when(goodsExtConfigRepository.findGoodsIdByCompanyAndUrlKey(COMPANY_ID, "openmove"))
+				.thenReturn(6700L);
+		when(itemsRepository.findApprovedDefaultSkuByGoodsIdAndCompany(6700L, COMPANY_ID))
+				.thenReturn(approvedDefault);
 		assertEquals(6763L, realOrchestrator.resolveItemIdByUrlKeyOrThrow(COMPANY_ID, " OpenMove ", null));
 
 		// Preview mode does not support url_key
@@ -175,29 +188,23 @@ class ItemsControllerUrlKeyDetailTest {
 		assertThrows(
 				ResourceException.class,
 				() -> realOrchestrator.resolveItemIdByUrlKeyOrThrow(COMPANY_ID, "filter", null));
-		verify(itemsRepository, never()).findItemIdByCompanyAndUrlKey(COMPANY_ID, "filter");
+		verify(goodsExtConfigRepository, never()).findGoodsIdByCompanyAndUrlKey(COMPANY_ID, "filter");
 
 		// Unknown slug throws 422 ResourceException
-		when(itemsRepository.findItemIdByCompanyAndUrlKey(COMPANY_ID, "unknown-slug")).thenReturn(null);
+		when(goodsExtConfigRepository.findGoodsIdByCompanyAndUrlKey(COMPANY_ID, "unknown-slug"))
+				.thenReturn(null);
 		assertThrows(
 				ResourceException.class,
 				() -> realOrchestrator.resolveItemIdByUrlKeyOrThrow(COMPANY_ID, "unknown-slug", null));
 	}
 
 	@Test
-	void listRowMapperAndDetailCore_omitWhenNullAndBackfillChildSkuFromDefault() {
+	void detailCoreAndShareInfo_enrichFromGoodsExtConfig() {
 		Items noSlug = new Items();
 		noSlug.setItemId(101L);
 		Map<String, Object> rowWithoutSlug = GoodsItemsListRowMapper.toRow(noSlug);
 		assertFalse(rowWithoutSlug.containsKey("url_key"));
 
-		Items withSlug = new Items();
-		withSlug.setItemId(101L);
-		withSlug.setUrlKey("openmove");
-		Map<String, Object> rowWithSlug = GoodsItemsListRowMapper.toRow(withSlug);
-		assertEquals("openmove", rowWithSlug.get("url_key"));
-
-		// Child SKU detail backfills url_key from default SKU even when limitItemIds filters out default SKU
 		Items childSku = new Items();
 		childSku.setItemId(102L);
 		childSku.setDefaultItemId(101L);
@@ -210,7 +217,16 @@ class ItemsControllerUrlKeyDetailTest {
 		defaultSku.setDefaultItemId(101L);
 		defaultSku.setGoodsId(101L);
 		defaultSku.setIsDefault(true);
-		defaultSku.setUrlKey("openmove");
+
+		GoodsExtConfig ext = new GoodsExtConfig();
+		ext.setCompanyId(COMPANY_ID);
+		ext.setGoodsId(101L);
+		ext.setUrlKey("openmove");
+		ext.setItemDescriptions("[{\"pic\":\"https://img/d1.jpg\",\"desc\":\"卖点1\"}]");
+		ext.setSharePic("https://img/share.jpg");
+		ext.setShareTitle("OpenMove");
+		ext.setShareDesc("开放双耳");
+		when(goodsExtConfigRepository.getByCompanyAndGoodsId(COMPANY_ID, 101L)).thenReturn(ext);
 
 		ItemRelAttributesRepository relAttrRepo = mock(ItemRelAttributesRepository.class);
 		ItemsRelAttrValuesQueryService relAttrQuery = mock(ItemsRelAttrValuesQueryService.class);
@@ -244,10 +260,35 @@ class ItemsControllerUrlKeyDetailTest {
 						mock(CrossBorderItemTaxDetailService.class),
 						mock(ShippingTemplatesQueryRepository.class),
 						mock(ItemsMedicineService.class),
-						new ItemDetailScalarHelper());
+						new ItemDetailScalarHelper(),
+						goodsExtConfigService);
 
 		Map<String, Object> detail = detailCore.build(COMPANY_ID, 102L, "", List.of(102L));
 		assertEquals("openmove", detail.get("url_key"));
+		assertEquals(
+				List.of(Map.of("pic", "https://img/d1.jpg", "desc", "卖点1")),
+				detail.get("item_descriptions"));
+		assertEquals("https://img/share.jpg", detail.get("share_pic"));
+		assertEquals("OpenMove", detail.get("share_title"));
+		assertEquals("开放双耳", detail.get("share_desc"));
+
+		// WxappGoodsItemShareInfoService enriches share_pic/share_title/share_desc/url_key
+		Items shareRow = new Items();
+		shareRow.setItemId(101L);
+		shareRow.setGoodsId(101L);
+		shareRow.setItemName("OpenMove 耳机");
+		shareRow.setPrice(59800);
+		shareRow.setPics("[\"https://img/main.jpg\"]");
+		when(itemsRepository.getSimpleInfoForWxappShare(COMPANY_ID, 101L)).thenReturn(shareRow);
+
+		WxappGoodsItemShareInfoService shareInfoService =
+				new WxappGoodsItemShareInfoService(
+						itemsRepository, new ObjectMapper(), goodsExtConfigService);
+		Map<String, Object> sharePayload = shareInfoService.buildSharePayload(COMPANY_ID, 101L);
+		assertEquals("https://img/share.jpg", sharePayload.get("share_pic"));
+		assertEquals("OpenMove", sharePayload.get("share_title"));
+		assertEquals("开放双耳", sharePayload.get("share_desc"));
+		assertEquals("openmove", sharePayload.get("url_key"));
 	}
 
 	private static MockHttpServletRequest requestWithCompany(long companyId) {
