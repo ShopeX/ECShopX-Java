@@ -34,7 +34,9 @@ import java.util.function.Consumer;
 import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Repository;
+import org.springframework.util.StringUtils;
 
 @Repository
 public class ItemsCategoryRepository {
@@ -145,7 +147,61 @@ public class ItemsCategoryRepository {
 	}
 
 	public void insert(ItemsCategory entity) {
-		mapper.insert(entity);
+		if (entity.getDistributorId() == null) {
+			entity.setDistributorId(0L);
+		}
+		try {
+			mapper.insert(entity);
+		} catch (DuplicateKeyException ex) {
+			throw new ResourceException("分类URL别名已存在，请更换");
+		}
+	}
+
+	public Optional<ItemsCategory> findDuplicateUrlKey(
+			long companyId, long distributorId, String urlKey, Long excludeCategoryId) {
+		if (!StringUtils.hasText(urlKey)) {
+			return Optional.empty();
+		}
+		LambdaQueryWrapper<ItemsCategory> w = new LambdaQueryWrapper<>();
+		w.eq(ItemsCategory::getCompanyId, companyId)
+				.eq(ItemsCategory::getDistributorId, distributorId)
+				.eq(ItemsCategory::getUrlKey, urlKey.trim());
+		if (excludeCategoryId != null && excludeCategoryId > 0L) {
+			w.ne(ItemsCategory::getCategoryId, excludeCategoryId);
+		}
+		w.last("LIMIT 1");
+		return Optional.ofNullable(mapper.selectOne(w));
+	}
+
+	public Optional<ItemsCategory> findSalesCategoryByUrlKey(
+			long companyId, String urlKey, Long preferredDistributorId, boolean requireShowFront) {
+		if (!StringUtils.hasText(urlKey)) {
+			return Optional.empty();
+		}
+		String trimmed = urlKey.trim();
+		if (preferredDistributorId != null && preferredDistributorId > 0L) {
+			Optional<ItemsCategory> storeHit =
+					querySalesCategoryByDistributorAndUrlKey(
+							companyId, preferredDistributorId, trimmed, requireShowFront);
+			if (storeHit.isPresent()) {
+				return storeHit;
+			}
+		}
+		return querySalesCategoryByDistributorAndUrlKey(companyId, 0L, trimmed, requireShowFront);
+	}
+
+	private Optional<ItemsCategory> querySalesCategoryByDistributorAndUrlKey(
+			long companyId, long distributorId, String urlKey, boolean requireShowFront) {
+		LambdaQueryWrapper<ItemsCategory> w = new LambdaQueryWrapper<>();
+		w.eq(ItemsCategory::getCompanyId, companyId)
+				.eq(ItemsCategory::getIsMainCategory, false)
+				.eq(ItemsCategory::getDistributorId, distributorId)
+				.eq(ItemsCategory::getUrlKey, urlKey);
+		if (requireShowFront) {
+			w.eq(ItemsCategory::getIsShowFront, 1);
+		}
+		w.last("LIMIT 1");
+		return Optional.ofNullable(mapper.selectOne(w));
 	}
 
 	public void updateOneBy(ItemsCategory patch, Long categoryId, Long companyId) {
@@ -159,7 +215,11 @@ public class ItemsCategoryRepository {
 		patch.setCompanyId(companyId);
 		patch.setCreated(existing.getCreated());
 		patch.setUpdated((int) (System.currentTimeMillis() / 1000L));
-		mapper.updateById(patch);
+		try {
+			mapper.updateById(patch);
+		} catch (DuplicateKeyException ex) {
+			throw new ResourceException("分类URL别名已存在，请更换");
+		}
 	}
 
 	/**
@@ -177,7 +237,12 @@ public class ItemsCategoryRepository {
 		u.eq(ItemsCategory::getCategoryId, categoryId).eq(ItemsCategory::getCompanyId, companyId);
 		applySets.accept(u);
 		u.set(ItemsCategory::getUpdated, (int) (System.currentTimeMillis() / 1000L));
-		int n = mapper.update(null, u);
+		int n;
+		try {
+			n = mapper.update(null, u);
+		} catch (DuplicateKeyException ex) {
+			throw new ResourceException("分类URL别名已存在，请更换");
+		}
 		if (n == 0) {
 			throw new ResourceException("未查询到更新数据");
 		}

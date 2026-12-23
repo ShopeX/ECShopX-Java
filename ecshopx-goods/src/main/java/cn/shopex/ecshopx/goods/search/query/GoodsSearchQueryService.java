@@ -21,13 +21,16 @@ import cn.shopex.ecshopx.goods.search.index.GoodsSearchIndexNames;
 import cn.shopex.ecshopx.goods.search.price.SearchEffectivePriceCalculator;
 import cn.shopex.ecshopx.goods.search.synonym.SearchSynonymKeywordExpander;
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
+import co.elastic.clients.elasticsearch._types.ScriptSortType;
 import co.elastic.clients.elasticsearch._types.SortOrder;
 import co.elastic.clients.elasticsearch.core.SearchRequest;
 import co.elastic.clients.elasticsearch.core.SearchResponse;
 import co.elastic.clients.elasticsearch.core.search.Hit;
+import co.elastic.clients.json.JsonData;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import org.slf4j.Logger;
@@ -145,11 +148,16 @@ public class GoodsSearchQueryService {
 		return new GoodsSearchPageResult(total, pageHits, approxTotal);
 	}
 
+	private static final String CUSTOM_GOODS_RANK_SCRIPT =
+			"if (doc['goods_id'].size() == 0) { return (double) params.fallback; } "
+					+ "String k = String.valueOf(doc['goods_id'].value); "
+					+ "return params.ranks.containsKey(k) ? ((Number) params.ranks.get(k)).doubleValue() : (double) params.fallback;";
+
 	/**
-	 * 默认/综合分层排序：有货 → 相关度({@code _score}) → 后台 sort 权重 → 销量 → 上架时间；
+	 * 默认/综合分层排序：（可选三级销售分类自定义排序绝对优先）→ 有货 → 相关度({@code _score}) → 后台 sort 权重 → 销量 → 上架时间；
 	 * 销量/上新走对应字段；价格滤排召回仍带分层 sort，价格主序在 Java 侧重排。
 	 */
-	static void applyEsSort(SearchRequest.Builder req, GoodsSearchQuery query, boolean javaPriceOps) {
+	public static void applyEsSort(SearchRequest.Builder req, GoodsSearchQuery query, boolean javaPriceOps) {
 		if (query.isSalesSort()) {
 			req.sort(s -> s.field(f -> f.field("sales").order(SortOrder.Desc)));
 			return;
@@ -159,15 +167,32 @@ public class GoodsSearchQueryService {
 			return;
 		}
 		if (!javaPriceOps && !query.isPriceSort()) {
-			applyDefaultHierarchicalSort(req);
+			applyDefaultHierarchicalSort(req, query);
 		} else if (javaPriceOps) {
 			// 价格滤排：ES 侧先按分层召回，价格主序在 Java 重排
-			applyDefaultHierarchicalSort(req);
+			applyDefaultHierarchicalSort(req, query);
 		}
 	}
 
-	/** 有货优先，组内：相关度 → 后台 sort（越大越前）→ 销量 → 上架时间（无货同理）。 */
-	private static void applyDefaultHierarchicalSort(SearchRequest.Builder req) {
+	/** 自定义商品排序（激活时绝对优先）→ 有货优先，组内：相关度 → 后台 sort（越大越前）→ 销量 → 上架时间（无货同理）。 */
+	private static void applyDefaultHierarchicalSort(SearchRequest.Builder req, GoodsSearchQuery query) {
+		if (query != null && query.hasActiveCustomGoodsRanks()) {
+			Map<String, Integer> rankMap = new LinkedHashMap<>();
+			for (Map.Entry<Long, Integer> e : query.customGoodsRanks().entrySet()) {
+				if (e.getKey() != null && e.getKey() > 0L && e.getValue() != null && e.getValue() > 0) {
+					rankMap.put(String.valueOf(e.getKey()), e.getValue());
+				}
+			}
+			if (!rankMap.isEmpty()) {
+				Map<String, JsonData> scriptParams = new LinkedHashMap<>();
+				scriptParams.put("ranks", JsonData.of(rankMap));
+				scriptParams.put("fallback", JsonData.of(Integer.MAX_VALUE));
+				req.sort(s -> s.script(sc -> sc
+						.type(ScriptSortType.Number)
+						.order(SortOrder.Asc)
+						.script(sp -> sp.source(CUSTOM_GOODS_RANK_SCRIPT).params(scriptParams))));
+			}
+		}
 		req.sort(s -> s.field(f -> f.field("has_stock").order(SortOrder.Desc)));
 		req.sort(s -> s.score(sc -> sc.order(SortOrder.Desc)));
 		req.sort(s -> s.field(f -> f.field("sort").order(SortOrder.Desc)));

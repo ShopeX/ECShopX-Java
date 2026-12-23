@@ -510,9 +510,8 @@ public class CategoryController {
 			@Parameter(hidden = true) @RequestParam(name = "country_code", required = false, defaultValue = "zh-CN") String countryCode) {
 		long companyId = parseCompanyIdFromRequest(request);
 		long jwtDistributorId = parseJwtDistributorIdFromRequest(request);
-		long categoryId = parseRequiredCategoryId(categoryIdRaw);
 		Long distributorIdParam = parseOptionalWxappDistributorId(distributorIdRaw);
-		Map<String, Object> data = itemsCategoryQueryService.getWxappCategoryInfo(companyId, categoryId, distributorIdParam,
+		Map<String, Object> data = itemsCategoryQueryService.getWxappCategoryInfoByRaw(companyId, categoryIdRaw, distributorIdParam,
 				countryCode, jwtDistributorId);
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}

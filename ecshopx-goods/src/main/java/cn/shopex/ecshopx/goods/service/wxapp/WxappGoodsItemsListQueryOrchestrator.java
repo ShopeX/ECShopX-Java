@@ -19,6 +19,8 @@ package cn.shopex.ecshopx.goods.service.wxapp;
 import cn.shopex.ecshopx.common.util.ValuePresence;
 import cn.shopex.ecshopx.goods.repository.ItemsListQueryRepository;
 import cn.shopex.ecshopx.goods.repository.ItemsRelTagsRepository;
+import cn.shopex.ecshopx.goods.search.query.GoodsSearchQuery;
+import cn.shopex.ecshopx.goods.service.GoodsCategoryItemSortService;
 import cn.shopex.ecshopx.goods.service.ItemsCategoryDistributorIdResolver;
 import cn.shopex.ecshopx.goods.service.items.GoodsItemsListFacadeService;
 import cn.shopex.ecshopx.merchant.service.MerchantDisabledDistributorIdsQueryService;
@@ -50,17 +52,35 @@ public class WxappGoodsItemsListQueryOrchestrator {
 	private final GoodsItemsListFacadeService goodsItemsListFacadeService;
 	private final ItemsRelTagsRepository itemsRelTagsRepository;
 	private final ItemsCategoryDistributorIdResolver itemsCategoryDistributorIdResolver;
+	private final GoodsCategoryItemSortService goodsCategoryItemSortService;
 
 	public WxappGoodsItemsListQueryOrchestrator(MerchantDisabledDistributorIdsQueryService merchantDisabledDistributorIdsQueryService,
 			WxappItemsListSalesmanDistributorResolveService wxappItemsListSalesmanDistributorResolveService,
 			GoodsItemsListFacadeService goodsItemsListFacadeService,
 			ItemsRelTagsRepository itemsRelTagsRepository,
 			ItemsCategoryDistributorIdResolver itemsCategoryDistributorIdResolver) {
+		this(
+				merchantDisabledDistributorIdsQueryService,
+				wxappItemsListSalesmanDistributorResolveService,
+				goodsItemsListFacadeService,
+				itemsRelTagsRepository,
+				itemsCategoryDistributorIdResolver,
+				null);
+	}
+
+	@org.springframework.beans.factory.annotation.Autowired
+	public WxappGoodsItemsListQueryOrchestrator(MerchantDisabledDistributorIdsQueryService merchantDisabledDistributorIdsQueryService,
+			WxappItemsListSalesmanDistributorResolveService wxappItemsListSalesmanDistributorResolveService,
+			GoodsItemsListFacadeService goodsItemsListFacadeService,
+			ItemsRelTagsRepository itemsRelTagsRepository,
+			ItemsCategoryDistributorIdResolver itemsCategoryDistributorIdResolver,
+			@org.springframework.beans.factory.annotation.Autowired(required = false) GoodsCategoryItemSortService goodsCategoryItemSortService) {
 		this.merchantDisabledDistributorIdsQueryService = merchantDisabledDistributorIdsQueryService;
 		this.wxappItemsListSalesmanDistributorResolveService = wxappItemsListSalesmanDistributorResolveService;
 		this.goodsItemsListFacadeService = goodsItemsListFacadeService;
 		this.itemsRelTagsRepository = itemsRelTagsRepository;
 		this.itemsCategoryDistributorIdResolver = itemsCategoryDistributorIdResolver;
+		this.goodsCategoryItemSortService = goodsCategoryItemSortService;
 	}
 
 	public Map<String, Object> querySkuItemsList(long companyId, LinkedHashMap<String, Object> params, List<Map<String, Object>> orderBy) {
@@ -321,6 +341,10 @@ public class WxappGoodsItemsListQueryOrchestrator {
 
 		if (Boolean.TRUE.equals(p.get("is_default"))) {
 			repo.put("is_default_true", Boolean.TRUE);
+			List<Long> customGoodsIds = resolveCustomSortedGoodsIdsForRepo(companyId, p);
+			if (!customGoodsIds.isEmpty()) {
+				repo.put(ItemsListQueryRepository.KEY_CUSTOM_SORTED_GOODS_IDS, customGoodsIds);
+			}
 		}
 
 		@SuppressWarnings("unchecked")
@@ -499,6 +523,31 @@ public class WxappGoodsItemsListQueryOrchestrator {
 		} catch (NumberFormatException e) {
 			return null;
 		}
+	}
+
+	private List<Long> resolveCustomSortedGoodsIdsForRepo(long companyId, LinkedHashMap<String, Object> p) {
+		if (StringUtils.hasText(str(p.get("goodsSort"))) || StringUtils.hasText(str(p.get("keywords")))) {
+			return List.of();
+		}
+		Object preResolved = p.get(GoodsSearchQuery.PARAM_CUSTOM_GOODS_RANKS);
+		if (preResolved instanceof Map<?, ?> m && !m.isEmpty()) {
+			List<Long> ids = new ArrayList<>(m.size());
+			for (Object k : m.keySet()) {
+				Long gid = toLongObj(k);
+				if (gid != null && gid > 0L) {
+					ids.add(gid);
+				}
+			}
+			return ids;
+		}
+		if (goodsCategoryItemSortService != null && p.get("category_id") != null) {
+			LinkedHashMap<Long, Integer> ranks = goodsCategoryItemSortService.resolveActiveCustomGoodsRanks(
+					companyId, p.get("category_id"), p.get("goodsSort"), p.get("keywords"));
+			if (!ranks.isEmpty()) {
+				return new ArrayList<>(ranks.keySet());
+			}
+		}
+		return List.of();
 	}
 
 	private static String str(Object o) {

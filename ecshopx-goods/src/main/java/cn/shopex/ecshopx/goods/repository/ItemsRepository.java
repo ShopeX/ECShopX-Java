@@ -789,6 +789,16 @@ public class ItemsRepository {
 		return mapper.selectList(w);
 	}
 
+	/** 按公司+goods_id 集合批量查全部关联 SKU（按 item_id 升序，供三级分类自定义商品排序聚合 SPU 与默认 SKU）。 */
+	public List<Items> listByCompanyAndGoodsIds(long companyId, Collection<Long> goodsIds) {
+		if (goodsIds == null || goodsIds.isEmpty()) {
+			return List.of();
+		}
+		LambdaQueryWrapper<Items> w = new LambdaQueryWrapper<>();
+		w.eq(Items::getCompanyId, companyId).in(Items::getGoodsId, goodsIds).orderByAsc(Items::getItemId);
+		return mapper.selectList(w);
+	}
+
 	/** 查公司+商品下全部 SKU 的 item_id（F-205 预售库存全量校验用）。 */
 	public List<Long> listItemIdsByCompanyAndGoods(long companyId, long goodsId) {
 		LambdaQueryWrapper<Items> w = new LambdaQueryWrapper<>();

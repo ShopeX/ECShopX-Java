@@ -77,6 +77,18 @@ public class GoodsCategoryUpdateBodyDoc {
 	@Schema(description = "商品参数（可选；语义同 goods_spec）")
 	public Object goods_params;
 
+	@Schema(description = "分类 SEO 标题（可选差量；仅销售分类生效，最长 255 字符；同步当前语种多语言切片，空串清空）", example = "")
+	public String seo_title;
+
+	@Schema(description = "分类 SEO 描述（可选差量；仅销售分类生效，最长 1000 字符；同步当前语种多语言切片，空串清空）", example = "")
+	public String seo_description;
+
+	@Schema(description = "分类 SEO 关键词（可选差量；仅销售分类生效，最长 500 字符；同步当前语种多语言切片，空串清空）", example = "")
+	public String seo_keywords;
+
+	@Schema(description = "分类 URL Handle（可选差量；仅销售分类生效，^[a-z0-9]+(?:-[a-z0-9]+)*$ 最长 128 字符，同公司同店铺唯一，空串清空为 NULL）", example = "bone-conduction")
+	public String url_key;
+
 	@Schema(description = "语言标签（可选；query country_code 优先，本键兜底；多语言切片语种）", example = "zh-CN")
 	public String country_code;
 }

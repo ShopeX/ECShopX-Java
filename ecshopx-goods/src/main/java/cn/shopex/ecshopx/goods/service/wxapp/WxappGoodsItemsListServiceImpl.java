@@ -39,6 +39,8 @@ import cn.shopex.ecshopx.goods.search.SearchEsProperties;
 import cn.shopex.ecshopx.goods.search.price.SearchMemberTierResolver;
 import cn.shopex.ecshopx.goods.search.query.GoodsSearchEsException;
 import cn.shopex.ecshopx.goods.search.query.GoodsSearchQuery;
+import cn.shopex.ecshopx.goods.service.ItemsCategoryQueryService;
+import org.springframework.beans.factory.annotation.Autowired;
 import cn.shopex.ecshopx.goods.service.pointsmall.PointsmallFrontBrandFilter;
 import cn.shopex.ecshopx.goods.service.pointsmall.PointsmallFrontBrandListService;
 import cn.shopex.ecshopx.goods.service.popularize.CompanyPopularizeConfigReadService;
@@ -106,6 +108,7 @@ public class WxappGoodsItemsListServiceImpl implements WxappGoodsItemsListServic
 	private final SearchEsProperties searchEsProperties;
 	private final GoodsSearchFacade goodsSearchFacade;
 	private final SearchMemberTierResolver searchMemberTierResolver;
+	private final ItemsCategoryQueryService itemsCategoryQueryService;
 
 	public WxappGoodsItemsListServiceImpl(WxappGoodsItemsKeywordSpecialCharChecker wxappGoodsItemsKeywordSpecialCharChecker,
 			WxappGoodsItemsListParamBuilder wxappGoodsItemsListParamBuilder,
@@ -134,6 +137,66 @@ public class WxappGoodsItemsListServiceImpl implements WxappGoodsItemsListServic
 			SearchEsProperties searchEsProperties,
 			GoodsSearchFacade goodsSearchFacade,
 			SearchMemberTierResolver searchMemberTierResolver) {
+		this(
+				wxappGoodsItemsKeywordSpecialCharChecker,
+				wxappGoodsItemsListParamBuilder,
+				promoterOnsaleGoodsIdsQueryService,
+				wxappGoodsItemsListQueryOrchestrator,
+				companyPopularizeConfigReadService,
+				wxappGoodsItemsListPromoterPriceReplaceService,
+				wxappPromoterPointConvertService,
+				wxappGoodsItemsListMemberPriceApplyService,
+				goodsItemsListPromotionEnrichmentService,
+				memberItemsFavMapper,
+				cartMapper,
+				itemCrossBorderTaxQueryRepository,
+				itemsRepository,
+				companyDefaultCurrencyService,
+				tdkGivenSaveService,
+				pointsmallFrontBrandListService,
+				itemsRelTagsRepository,
+				itemsTagsRepository,
+				distributorCouponListAppendService,
+				distributorListQueryService,
+				wxappStandardDistributorSkuListReplaceService,
+				langueProperties,
+				itemLogisticsStoreEnricher,
+				wxappGoodsPresaleEnricher,
+				searchEsProperties,
+				goodsSearchFacade,
+				searchMemberTierResolver,
+				null);
+	}
+
+	@Autowired
+	public WxappGoodsItemsListServiceImpl(WxappGoodsItemsKeywordSpecialCharChecker wxappGoodsItemsKeywordSpecialCharChecker,
+			WxappGoodsItemsListParamBuilder wxappGoodsItemsListParamBuilder,
+			PromoterOnsaleGoodsIdsQueryService promoterOnsaleGoodsIdsQueryService,
+			WxappGoodsItemsListQueryOrchestrator wxappGoodsItemsListQueryOrchestrator,
+			CompanyPopularizeConfigReadService companyPopularizeConfigReadService,
+			WxappGoodsItemsListPromoterPriceReplaceService wxappGoodsItemsListPromoterPriceReplaceService,
+			WxappPromoterPointConvertService wxappPromoterPointConvertService,
+			WxappGoodsItemsListMemberPriceApplyService wxappGoodsItemsListMemberPriceApplyService,
+			GoodsItemsListPromotionEnrichmentService goodsItemsListPromotionEnrichmentService,
+			MemberItemsFavMapper memberItemsFavMapper,
+			CartMapper cartMapper,
+			ItemCrossBorderTaxQueryRepository itemCrossBorderTaxQueryRepository,
+			ItemsRepository itemsRepository,
+			CompanyDefaultCurrencyService companyDefaultCurrencyService,
+			TdkGivenSaveService tdkGivenSaveService,
+			PointsmallFrontBrandListService pointsmallFrontBrandListService,
+			ItemsRelTagsRepository itemsRelTagsRepository,
+			ItemsTagsRepository itemsTagsRepository,
+			DistributorCouponListAppendService distributorCouponListAppendService,
+			DistributorListQueryService distributorListQueryService,
+			WxappStandardDistributorSkuListReplaceService wxappStandardDistributorSkuListReplaceService,
+			LangueProperties langueProperties,
+			ItemLogisticsStoreEnricher itemLogisticsStoreEnricher,
+			WxappGoodsPresaleEnricher wxappGoodsPresaleEnricher,
+			SearchEsProperties searchEsProperties,
+			GoodsSearchFacade goodsSearchFacade,
+			SearchMemberTierResolver searchMemberTierResolver,
+			@Autowired(required = false) ItemsCategoryQueryService itemsCategoryQueryService) {
 		this.wxappGoodsItemsKeywordSpecialCharChecker = wxappGoodsItemsKeywordSpecialCharChecker;
 		this.wxappGoodsItemsListParamBuilder = wxappGoodsItemsListParamBuilder;
 		this.promoterOnsaleGoodsIdsQueryService = promoterOnsaleGoodsIdsQueryService;
@@ -161,6 +224,7 @@ public class WxappGoodsItemsListServiceImpl implements WxappGoodsItemsListServic
 		this.searchEsProperties = searchEsProperties;
 		this.goodsSearchFacade = goodsSearchFacade;
 		this.searchMemberTierResolver = searchMemberTierResolver;
+		this.itemsCategoryQueryService = itemsCategoryQueryService;
 	}
 
 	@Override
@@ -301,7 +365,14 @@ public class WxappGoodsItemsListServiceImpl implements WxappGoodsItemsListServic
 		appendCur(body, companyId);
 		if ("1".equals(String.valueOf(params.get("is_tdk")))) {
 			String countryCodeRaw = request.getParameter("country_code");
-			body.put("tdk_data", tdkGivenSaveService.getGivenSetInfo("list", companyId, countryCodeRaw));
+			Map<String, Object> baseTdk = tdkGivenSaveService.getGivenSetInfo("list", companyId, countryCodeRaw);
+			Map<String, Object> tdkData = baseTdk != null ? new LinkedHashMap<>(baseTdk) : new LinkedHashMap<>();
+			Long saleCatId = parseLongLoose(params.get("category_id"));
+			if (itemsCategoryQueryService != null && saleCatId != null && saleCatId > 0L) {
+				String effectiveLang = StringUtils.hasText(countryCodeRaw) ? countryCodeRaw : acceptLang;
+				tdkData.putAll(itemsCategoryQueryService.resolveCategoryTdkOverrides(companyId, saleCatId, effectiveLang));
+			}
+			body.put("tdk_data", tdkData);
 		}
 		return body;
 	}

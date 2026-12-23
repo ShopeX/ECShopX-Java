@@ -17,7 +17,12 @@
 package cn.shopex.ecshopx.goods.service.wxapp;
 
 import cn.shopex.ecshopx.common.util.ValuePresence;
+import cn.shopex.ecshopx.goods.domain.ItemsCategory;
+import cn.shopex.ecshopx.goods.repository.ItemsCategoryRepository;
 import cn.shopex.ecshopx.goods.repository.ItemsListQueryRepository;
+import cn.shopex.ecshopx.goods.search.query.GoodsSearchQuery;
+import cn.shopex.ecshopx.goods.service.CategorySeoAndUrlKeySupport;
+import cn.shopex.ecshopx.goods.service.GoodsCategoryItemSortService;
 import cn.shopex.ecshopx.goods.service.ItemsTagsQueryService;
 import cn.shopex.ecshopx.goods.service.items.ItemsCategoryItemIdResolver;
 import cn.shopex.ecshopx.kaquan.service.discount.DiscountCardCardIdsByGoodsForListService;
@@ -27,6 +32,8 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 
@@ -37,15 +44,49 @@ public class WxappGoodsItemsListParamBuilder {
 	private final ItemsListQueryRepository itemsListQueryRepository;
 	private final ItemsTagsQueryService itemsTagsQueryService;
 	private final DiscountCardCardIdsByGoodsForListService discountCardCardIdsByGoodsForListService;
+	private final ItemsCategoryRepository itemsCategoryRepository;
+	private final GoodsCategoryItemSortService goodsCategoryItemSortService;
 
 	public WxappGoodsItemsListParamBuilder(ItemsCategoryItemIdResolver itemsCategoryItemIdResolver,
 			ItemsListQueryRepository itemsListQueryRepository,
 			ItemsTagsQueryService itemsTagsQueryService,
 			DiscountCardCardIdsByGoodsForListService discountCardCardIdsByGoodsForListService) {
+		this(
+				itemsCategoryItemIdResolver,
+				itemsListQueryRepository,
+				itemsTagsQueryService,
+				discountCardCardIdsByGoodsForListService,
+				null,
+				null);
+	}
+
+	public WxappGoodsItemsListParamBuilder(ItemsCategoryItemIdResolver itemsCategoryItemIdResolver,
+			ItemsListQueryRepository itemsListQueryRepository,
+			ItemsTagsQueryService itemsTagsQueryService,
+			DiscountCardCardIdsByGoodsForListService discountCardCardIdsByGoodsForListService,
+			ItemsCategoryRepository itemsCategoryRepository) {
+		this(
+				itemsCategoryItemIdResolver,
+				itemsListQueryRepository,
+				itemsTagsQueryService,
+				discountCardCardIdsByGoodsForListService,
+				itemsCategoryRepository,
+				null);
+	}
+
+	@Autowired
+	public WxappGoodsItemsListParamBuilder(ItemsCategoryItemIdResolver itemsCategoryItemIdResolver,
+			ItemsListQueryRepository itemsListQueryRepository,
+			ItemsTagsQueryService itemsTagsQueryService,
+			DiscountCardCardIdsByGoodsForListService discountCardCardIdsByGoodsForListService,
+			@Autowired(required = false) ItemsCategoryRepository itemsCategoryRepository,
+			@Autowired(required = false) GoodsCategoryItemSortService goodsCategoryItemSortService) {
 		this.itemsCategoryItemIdResolver = itemsCategoryItemIdResolver;
 		this.itemsListQueryRepository = itemsListQueryRepository;
 		this.itemsTagsQueryService = itemsTagsQueryService;
 		this.discountCardCardIdsByGoodsForListService = discountCardCardIdsByGoodsForListService;
+		this.itemsCategoryRepository = itemsCategoryRepository;
+		this.goodsCategoryItemSortService = goodsCategoryItemSortService;
 	}
 
 	public LinkedHashMap<String, Object> build(HttpServletRequest request, long companyId, long userId) {
@@ -262,12 +303,40 @@ public class WxappGoodsItemsListParamBuilder {
 
 		Object categoryIdForTree = params.get("category_id");
 		if (categoryIdForTree != null && ValuePresence.hasEffectiveValue(categoryIdForTree.toString())) {
+			String rawCat = categoryIdForTree.toString().trim();
 			try {
-				long cid = Long.parseLong(categoryIdForTree.toString().trim());
+				long cid = Long.parseLong(rawCat);
 				List<Long> treeIds = itemsCategoryItemIdResolver.getItemIdsByCategoryTree(companyId, cid);
 				params.put("category_resolved_item_ids", treeIds.isEmpty() ? List.of(-1L) : treeIds);
 			} catch (NumberFormatException ignored) {
-				// skip
+				if (itemsCategoryRepository != null) {
+					String slug = CategorySeoAndUrlKeySupport.normalizeSlugForLookupOrNull(rawCat);
+					long prefDist = parsePositiveDistributorParam(request.getParameter("distributor_id"));
+					Optional<ItemsCategory> slugHit =
+							slug == null
+									? Optional.empty()
+									: itemsCategoryRepository.findSalesCategoryByUrlKey(
+											companyId, slug, prefDist, true);
+					if (slugHit.isPresent()) {
+						long cid = slugHit.get().getCategoryId();
+						params.put("category_id", String.valueOf(cid));
+						List<Long> treeIds = itemsCategoryItemIdResolver.getItemIdsByCategoryTree(companyId, cid);
+						params.put("category_resolved_item_ids", treeIds.isEmpty() ? List.of(-1L) : treeIds);
+					} else {
+						params.put("category_resolved_item_ids", List.of(-1L));
+					}
+				}
+			}
+		}
+
+		if (defaultTrue && goodsCategoryItemSortService != null && params.get("category_id") != null) {
+			LinkedHashMap<Long, Integer> customRanks = goodsCategoryItemSortService.resolveActiveCustomGoodsRanks(
+					companyId,
+					params.get("category_id"),
+					params.get("goodsSort"),
+					params.get("keywords"));
+			if (!customRanks.isEmpty()) {
+				params.put(GoodsSearchQuery.PARAM_CUSTOM_GOODS_RANKS, customRanks);
 			}
 		}
 
@@ -295,6 +364,18 @@ public class WxappGoodsItemsListParamBuilder {
 		}
 
 		return params;
+	}
+
+	private static long parsePositiveDistributorParam(String raw) {
+		if (!StringUtils.hasText(raw)) {
+			return 0L;
+		}
+		try {
+			long v = Long.parseLong(raw.trim());
+			return Math.max(0L, v);
+		} catch (NumberFormatException ignored) {
+			return 0L;
+		}
 	}
 
 	private void applyCardIdSideEffects(HttpServletRequest request, long companyId, LinkedHashMap<String, Object> params, String cardId) {

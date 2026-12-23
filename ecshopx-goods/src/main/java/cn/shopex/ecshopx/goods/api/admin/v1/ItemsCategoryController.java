@@ -27,6 +27,7 @@ import cn.shopex.ecshopx.common.exception.UnauthorizedException;
 import cn.shopex.ecshopx.common.web.FlexibleBody;
 import cn.shopex.ecshopx.common.web.locale.RequestCountryCode;
 import cn.shopex.ecshopx.espier.security.OperatorJwtAuthenticationFilter;
+import cn.shopex.ecshopx.goods.service.GoodsCategoryItemSortService;
 import cn.shopex.ecshopx.goods.service.ItemsCategoryClassificationService;
 import cn.shopex.ecshopx.goods.service.ItemsCategoryDeleteService;
 import cn.shopex.ecshopx.goods.service.ItemsCategoryInfoService;
@@ -100,12 +101,33 @@ public class ItemsCategoryController {
 	private final ItemsCategoryUpdateService itemsCategoryUpdateService;
 	private final ItemsCategorySaleableFilterService itemsCategorySaleableFilterService;
 	private final LangueProperties langueProperties;
+	private final GoodsCategoryItemSortService goodsCategoryItemSortService;
 
 	public ItemsCategoryController(ItemsCategorySaveService itemsCategorySaveService,
 			ItemsCategoryQueryService itemsCategoryQueryService, ItemsCategoryInfoService itemsCategoryInfoService,
 			ItemsCategoryClassificationService itemsCategoryClassificationService, ObjectMapper objectMapper,
 			ItemsCategoryDeleteService itemsCategoryDeleteService, ItemsCategoryUpdateService itemsCategoryUpdateService,
 			ItemsCategorySaleableFilterService itemsCategorySaleableFilterService, LangueProperties langueProperties) {
+		this(
+				itemsCategorySaveService,
+				itemsCategoryQueryService,
+				itemsCategoryInfoService,
+				itemsCategoryClassificationService,
+				objectMapper,
+				itemsCategoryDeleteService,
+				itemsCategoryUpdateService,
+				itemsCategorySaleableFilterService,
+				langueProperties,
+				null);
+	}
+
+	@org.springframework.beans.factory.annotation.Autowired
+	public ItemsCategoryController(ItemsCategorySaveService itemsCategorySaveService,
+			ItemsCategoryQueryService itemsCategoryQueryService, ItemsCategoryInfoService itemsCategoryInfoService,
+			ItemsCategoryClassificationService itemsCategoryClassificationService, ObjectMapper objectMapper,
+			ItemsCategoryDeleteService itemsCategoryDeleteService, ItemsCategoryUpdateService itemsCategoryUpdateService,
+			ItemsCategorySaleableFilterService itemsCategorySaleableFilterService, LangueProperties langueProperties,
+			@org.springframework.beans.factory.annotation.Autowired(required = false) GoodsCategoryItemSortService goodsCategoryItemSortService) {
 		this.itemsCategorySaveService = itemsCategorySaveService;
 		this.itemsCategoryQueryService = itemsCategoryQueryService;
 		this.itemsCategoryInfoService = itemsCategoryInfoService;
@@ -115,6 +137,7 @@ public class ItemsCategoryController {
 		this.itemsCategoryUpdateService = itemsCategoryUpdateService;
 		this.itemsCategorySaleableFilterService = itemsCategorySaleableFilterService;
 		this.langueProperties = langueProperties;
+		this.goodsCategoryItemSortService = goodsCategoryItemSortService;
 	}
 
 	@Operation(
@@ -936,6 +959,93 @@ public class ItemsCategoryController {
 		long categoryId = parseCategoryIdPath(categoryIdRaw, "删除分类出错.");
 		itemsCategoryDeleteService.deleteItemsCategory(companyId, categoryId);
 		return ResponseEntity.ok(ApiResult.ok(Map.of("status", true)));
+	}
+
+	@Operation(
+			summary = "获取三级销售分类自定义商品排序列表",
+			description = "仅允许三级销售分类（is_main_category=false 且 category_level=3）；返回按 custom_sort 升序排列的 SPU 聚合行。",
+			operationId = "goods.category.item_sort.get")
+	@Activated(routeAlias = "goods.category.get")
+	@GetMapping(value = "/category/{category_id}/item-sort", name = "获取三级分类自定义商品排序")
+	public ResponseEntity<ApiResult<Map<String, Object>>> getCategoryItemSort(
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(description = "三级销售分类 ID", required = true, example = "301")
+					@PathVariable("category_id") String categoryIdRaw,
+			@Parameter(description = "语言标签（可选，缺省回落 Accept-Language/zh-CN）", required = false, example = "zh-CN")
+					@RequestParam(name = "country_code", required = false) String countryCodeParam) {
+		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
+		if (!(raw instanceof Map<?, ?> ud)) {
+			throw new UnauthorizedException("未登录");
+		}
+		if (goodsCategoryItemSortService == null) {
+			throw new ResourceException("自定义商品排序服务未启用");
+		}
+		long companyId = readRequiredLong(ud, "company_id");
+		long jwtDistributorId = readDistributorId(ud);
+		long categoryId = parseCategoryIdPathForUpdate(categoryIdRaw);
+		String countryCode = resolveCountryCode(countryCodeParam, Map.of());
+		Map<String, Object> data =
+				goodsCategoryItemSortService.getCategoryItemSortList(companyId, jwtDistributorId, categoryId, countryCode);
+		return ResponseEntity.ok(ApiResult.ok(data));
+	}
+
+	@Operation(
+			summary = "保存三级销售分类自定义商品排序",
+			description = "全量覆写指定三级销售分类的自定义商品排序（支持 body.items 数组，传空数组代表清空）。仅影响当前分类。",
+			operationId = "goods.category.item_sort.save")
+	@Activated(routeAlias = "goods.category.update")
+	@PutMapping(value = "/category/{category_id}/item-sort", name = "保存三级分类自定义商品排序")
+	public ResponseEntity<ApiResult<Map<String, Object>>> saveCategoryItemSort(
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(description = "三级销售分类 ID", required = true, example = "301")
+					@PathVariable("category_id") String categoryIdRaw,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
+		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
+		if (!(raw instanceof Map<?, ?> ud)) {
+			throw new UnauthorizedException("未登录");
+		}
+		if (goodsCategoryItemSortService == null) {
+			throw new ResourceException("自定义商品排序服务未启用");
+		}
+		long companyId = readRequiredLong(ud, "company_id");
+		long jwtDistributorId = readDistributorId(ud);
+		long categoryId = parseCategoryIdPathForUpdate(categoryIdRaw);
+		List<Map<String, Object>> items = extractCategoryItemSortPayload(body);
+		goodsCategoryItemSortService.saveCategoryItemSort(companyId, jwtDistributorId, categoryId, items);
+		return ResponseEntity.ok(ApiResult.ok(Map.of("status", true)));
+	}
+
+	@SuppressWarnings("unchecked")
+	private List<Map<String, Object>> extractCategoryItemSortPayload(Map<String, Object> body) {
+		if (body == null || body.isEmpty()) {
+			return List.of();
+		}
+		Object rawItems = body.containsKey("items") ? body.get("items") : body.get("list");
+		if (rawItems == null) {
+			return List.of();
+		}
+		if (rawItems instanceof String s) {
+			if (!StringUtils.hasText(s)) {
+				return List.of();
+			}
+			try {
+				return objectMapper.readValue(
+						s, new com.fasterxml.jackson.core.type.TypeReference<List<Map<String, Object>>>() {});
+			} catch (JsonProcessingException e) {
+				throw new BadRequestException("items JSON 无法解析");
+			}
+		}
+		if (rawItems instanceof List<?> list) {
+			List<Map<String, Object>> out = new java.util.ArrayList<>(list.size());
+			for (Object o : list) {
+				if (!(o instanceof Map<?, ?> m)) {
+					throw new BadRequestException("items 元素格式无效");
+				}
+				out.add((Map<String, Object>) m);
+			}
+			return out;
+		}
+		throw new BadRequestException("items 须为数组");
 	}
 
 	private static long parseCategoryIdPathForUpdate(String categoryIdRaw) {

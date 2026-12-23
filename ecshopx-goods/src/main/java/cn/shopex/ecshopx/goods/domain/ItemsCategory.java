@@ -27,7 +27,17 @@ import lombok.Data;
  * 商品分类表
  */
 @Data
-@MpTable(value = "items_category", comment = "商品分类表", indexes = {@MpIndex(name = "ix_company_main_show", columns = {"company_id", "is_main_category", "is_show_front"}), @MpIndex(name = "ix_distributor_id", columns = {"distributor_id"}), @MpIndex(name = "ix_parent_id", columns = {"parent_id"})})
+@MpTable(
+		value = "items_category",
+		comment = "商品分类表",
+		indexes = {
+			@MpIndex(name = "ix_company_main_show", columns = {"company_id", "is_main_category", "is_show_front"}),
+			@MpIndex(name = "ix_distributor_id", columns = {"distributor_id"}),
+			@MpIndex(name = "ix_parent_id", columns = {"parent_id"})
+		},
+		uniqueIndexes = {
+			@MpIndex(name = "uk_cat_company_dist_urlkey", columns = {"company_id", "distributor_id", "url_key"})
+		})
 public class ItemsCategory {
 
 	/** 商品分类id */
@@ -93,6 +103,27 @@ public class ItemsCategory {
 	/** 分类图片链接 */
 	@MpField(value = "image_url", columnType = "text", nullable = true, comment = "分类图片链接")
 	private String imageUrl;
+
+	/** SEO标题 */
+	@MpField(value = "seo_title", columnType = "string", length = 255, nullable = true, comment = "SEO标题")
+	private String seoTitle;
+
+	/** SEO描述 */
+	@MpField(value = "seo_description", columnType = "string", length = 500, nullable = true, comment = "SEO描述")
+	private String seoDescription;
+
+	/** SEO关键词(逗号分隔) */
+	@MpField(value = "seo_keywords", columnType = "string", length = 255, nullable = true, comment = "SEO关键词(逗号分隔)")
+	private String seoKeywords;
+
+	/** 分类URL别名(Handle)，仅[a-z0-9-]且非纯数字，NULL=未设置 */
+	@MpField(
+			value = "url_key",
+			columnType = "string",
+			length = 255,
+			nullable = true,
+			comment = "分类URL别名(Handle)，仅[a-z0-9-]且非纯数字，NULL=未设置")
+	private String urlKey;
 
 	/** 跨境税率，百分比，小数点2位 */
 	@MpField(value = "crossborder_tax_rate", columnType = "string", length = 10, nullable = true, comment = "跨境税率，百分比，小数点2位")

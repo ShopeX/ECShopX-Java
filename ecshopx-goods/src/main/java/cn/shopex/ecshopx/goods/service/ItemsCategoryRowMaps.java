@@ -32,6 +32,7 @@ public final class ItemsCategoryRowMaps {
 		putDetailRow(m, e.getCategoryId(), e.getCompanyId(), e.getRegionauthId(), e.getCategoryName(), e.getCategoryCode(),
 				e.getParentId(), e.getCategoryLevel(), e.getIsMainCategory(), e.getIsShowFront(), e.getPath(),
 				e.getDistributorId(), e.getSort(), e.getGoodsParams(), e.getGoodsSpec(), e.getImageUrl(),
+				e.getSeoTitle(), e.getSeoDescription(), e.getSeoKeywords(), e.getUrlKey(),
 				e.getCrossborderTaxRate(), e.getCreated(), e.getUpdated(), e.getCustomizePageId(),
 				e.getCategoryIdTaobao(), e.getParentIdTaobao(), e.getTaobaoCategoryInfo(),
 				e.getInvoiceTaxRate(), e.getInvoiceTaxRateId());
@@ -46,6 +47,7 @@ public final class ItemsCategoryRowMaps {
 		putListRow(m, e.getCategoryId(), e.getCompanyId(), e.getRegionauthId(), e.getCategoryName(), e.getCategoryCode(),
 				e.getParentId(), e.getCategoryLevel(), e.getIsMainCategory(), e.getIsShowFront(), e.getPath(),
 				e.getDistributorId(), e.getSort(), e.getGoodsParams(), e.getGoodsSpec(), e.getImageUrl(),
+				e.getSeoTitle(), e.getSeoDescription(), e.getSeoKeywords(), e.getUrlKey(),
 				e.getCrossborderTaxRate(), e.getCreated(), e.getUpdated(), e.getCustomizePageId(),
 				e.getCommissionRatio(), e.getCategoryIdTaobao(), e.getParentIdTaobao(), e.getTaobaoCategoryInfo(),
 				e.getInvoiceTaxRate(), e.getInvoiceTaxRateId());
@@ -71,6 +73,10 @@ public final class ItemsCategoryRowMaps {
 		String goodsParams = readString(raw, "goods_params");
 		String goodsSpec = readString(raw, "goods_spec");
 		String imageUrl = readString(raw, "image_url");
+		String seoTitle = readString(raw, "seo_title");
+		String seoDescription = readString(raw, "seo_description");
+		String seoKeywords = readString(raw, "seo_keywords");
+		String urlKey = readString(raw, "url_key");
 		String cross = readString(raw, "crossborder_tax_rate");
 		Integer created = readInteger(raw, "created");
 		Integer updated = readInteger(raw, "updated");
@@ -83,7 +89,9 @@ public final class ItemsCategoryRowMaps {
 		Integer commissionRatio = readInteger(raw, "commission_ratio");
 		Map<String, Object> m = new LinkedHashMap<>();
 		putListRow(m, categoryId, companyId, regionauthId, categoryName, categoryCode, parentId, categoryLevel, isMain,
-				isShowFront, path, distributorId, sort, goodsParams, goodsSpec, imageUrl, cross, created, updated,
+				isShowFront, path, distributorId, sort, goodsParams, goodsSpec, imageUrl,
+				seoTitle, seoDescription, seoKeywords, urlKey,
+				cross, created, updated,
 				customizePageId, commissionRatio, catTaobao, parentTaobao, taobaoInfo, invoiceTax, invoiceTaxId);
 		Object hc = raw.get("has_children");
 		if (hc == null) {
@@ -101,7 +109,8 @@ public final class ItemsCategoryRowMaps {
 	private static void putListRow(Map<String, Object> m, Long categoryId, Long companyId, Long regionauthId,
 			String categoryName, String categoryCode, Long parentId, Integer categoryLevel, Boolean isMain,
 			Integer isShowFront, String path, Long distributorId, Long sort, String goodsParams, String goodsSpec,
-			String imageUrl, String cross, Integer created, Integer updated, Long customizePageId, Integer commissionRatio,
+			String imageUrl, String seoTitle, String seoDescription, String seoKeywords, String urlKey,
+			String cross, Integer created, Integer updated, Long customizePageId, Integer commissionRatio,
 			Long catTaobao, Long parentTaobao, String taobaoInfo, String invoiceTax, Long invoiceTaxId) {
 		m.put("category_id", strLong(categoryId));
 		m.put("company_id", strLong(companyId));
@@ -117,6 +126,10 @@ public final class ItemsCategoryRowMaps {
 		m.put("goods_params", goodsParams);
 		m.put("goods_spec", goodsSpec);
 		m.put("image_url", imageUrl);
+		m.put("seo_title", seoTitle != null ? seoTitle : "");
+		m.put("seo_description", seoDescription != null ? seoDescription : "");
+		m.put("seo_keywords", seoKeywords != null ? seoKeywords : "");
+		m.put("url_key", urlKey != null ? urlKey : "");
 		m.put("crossborder_tax_rate", cross);
 		m.put("created", strInt(created != null ? created : 0));
 		m.put("updated", strInt(updated != null ? updated : 0));
@@ -134,7 +147,8 @@ public final class ItemsCategoryRowMaps {
 	private static void putDetailRow(Map<String, Object> m, Long categoryId, Long companyId, Long regionauthId,
 			String categoryName, String categoryCode, Long parentId, Integer categoryLevel, Boolean isMain,
 			Integer isShowFront, String path, Long distributorId, Long sort, String goodsParams, String goodsSpec,
-			String imageUrl, String cross, Integer created, Integer updated, Long customizePageId,
+			String imageUrl, String seoTitle, String seoDescription, String seoKeywords, String urlKey,
+			String cross, Integer created, Integer updated, Long customizePageId,
 			Long catTaobao, Long parentTaobao, String taobaoInfo, String invoiceTax, Long invoiceTaxId) {
 		m.put("category_id", strLong(categoryId));
 		m.put("company_id", strLong(companyId));
@@ -150,6 +164,10 @@ public final class ItemsCategoryRowMaps {
 		m.put("goods_params", goodsParams);
 		m.put("goods_spec", goodsSpec);
 		m.put("image_url", imageUrl);
+		m.put("seo_title", seoTitle != null ? seoTitle : "");
+		m.put("seo_description", seoDescription != null ? seoDescription : "");
+		m.put("seo_keywords", seoKeywords != null ? seoKeywords : "");
+		m.put("url_key", urlKey != null ? urlKey : "");
 		m.put("crossborder_tax_rate", cross);
 		m.put("created", created);
 		m.put("updated", updated);

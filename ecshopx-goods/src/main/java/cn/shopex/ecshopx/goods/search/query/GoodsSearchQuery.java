@@ -18,8 +18,10 @@ package cn.shopex.ecshopx.goods.search.query;
 
 import cn.shopex.ecshopx.goods.search.price.SearchMemberTier;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import org.springframework.util.StringUtils;
 
@@ -39,7 +41,8 @@ public record GoodsSearchQuery(
 		int pageSize,
 		SearchMemberTier tier,
 		long nowEpochSec,
-		GoodsSearchListFilter listFilter) {
+		GoodsSearchListFilter listFilter,
+		Map<Long, Integer> customGoodsRanks) {
 
 	/** 标准店可售：回表前由编排写入，查询时过滤 {@code store_listable}。 */
 	public static final String PARAM_ES_STORE_LISTABLE = "__es_store_listable";
@@ -47,11 +50,54 @@ public record GoodsSearchQuery(
 	/** 非标准店或未开启可售：按商品自身 {@code items.distributor_id} 过滤。 */
 	public static final String PARAM_ES_ITEM_DISTRIBUTOR_EQ = "__es_item_distributor_eq";
 
+	/** 三级销售分类激活态自定义商品排序（{@code goods_id -> custom_sort}）。 */
+	public static final String PARAM_CUSTOM_GOODS_RANKS = "__custom_goods_ranks";
+
 	public static final int MAX_WINDOW = 5000;
+
+	public GoodsSearchQuery(
+			long companyId,
+			long distributorId,
+			String keywords,
+			List<Long> defaultItemIdAllowList,
+			List<String> itemCategoryKeys,
+			List<String> approveStatuses,
+			String auditStatus,
+			Integer priceMinFen,
+			Integer priceMaxFen,
+			String goodsSort,
+			int page,
+			int pageSize,
+			SearchMemberTier tier,
+			long nowEpochSec,
+			GoodsSearchListFilter listFilter) {
+		this(
+				companyId,
+				distributorId,
+				keywords,
+				defaultItemIdAllowList,
+				itemCategoryKeys,
+				approveStatuses,
+				auditStatus,
+				priceMinFen,
+				priceMaxFen,
+				goodsSort,
+				page,
+				pageSize,
+				tier,
+				nowEpochSec,
+				listFilter,
+				Map.of());
+	}
 
 	public GoodsSearchQuery {
 		if (listFilter == null) {
 			listFilter = GoodsSearchListFilter.none();
+		}
+		if (customGoodsRanks == null || customGoodsRanks.isEmpty()) {
+			customGoodsRanks = Map.of();
+		} else {
+			customGoodsRanks = Collections.unmodifiableMap(new LinkedHashMap<>(customGoodsRanks));
 		}
 	}
 
@@ -71,7 +117,14 @@ public record GoodsSearchQuery(
 				pageSize,
 				tier,
 				nowEpochSec,
-				listFilter);
+				listFilter,
+				customGoodsRanks);
+	}
+
+	public boolean hasActiveCustomGoodsRanks() {
+		return !customGoodsRanks.isEmpty()
+				&& !StringUtils.hasText(keywords)
+				&& !StringUtils.hasText(goodsSort);
 	}
 
 	public boolean hasPriceFilter() {
@@ -118,6 +171,7 @@ public record GoodsSearchQuery(
 		Integer priceMax = toIntObj(params.get("price|lte"));
 		String goodsSort = params.get("goodsSort") != null ? params.get("goodsSort").toString().trim() : "";
 		GoodsSearchListFilter listFilter = listFilterFromParams(params);
+		Map<Long, Integer> customRanks = extractCustomGoodsRanks(params.get(PARAM_CUSTOM_GOODS_RANKS));
 		return new GoodsSearchQuery(
 				companyId,
 				distributorId,
@@ -133,7 +187,23 @@ public record GoodsSearchQuery(
 				pageSize,
 				tier,
 				System.currentTimeMillis() / 1000L,
-				listFilter);
+				listFilter,
+				customRanks);
+	}
+
+	private static Map<Long, Integer> extractCustomGoodsRanks(Object raw) {
+		if (!(raw instanceof Map<?, ?> m) || m.isEmpty()) {
+			return Map.of();
+		}
+		LinkedHashMap<Long, Integer> out = new LinkedHashMap<>();
+		for (Map.Entry<?, ?> e : m.entrySet()) {
+			long gid = longVal(e.getKey());
+			Integer rank = toIntObj(e.getValue());
+			if (gid > 0L && rank != null && rank > 0) {
+				out.put(gid, rank);
+			}
+		}
+		return out;
 	}
 
 	private static GoodsSearchListFilter listFilterFromParams(LinkedHashMap<String, Object> params) {

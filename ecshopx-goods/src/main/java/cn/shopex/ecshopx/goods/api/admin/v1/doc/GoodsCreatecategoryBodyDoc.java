@@ -79,6 +79,18 @@ public class GoodsCreatecategoryBodyDoc {
 	@Schema(description = "自定义页面 ID（可选；null/空白串归 0；long，解析失败 → 0）", example = "0")
 	public Object customize_page_id;
 
+	@Schema(description = "分类 SEO 标题（可选；仅销售分类生效，最长 255 字符，同步当前语种多语言切片）", example = "")
+	public String seo_title;
+
+	@Schema(description = "分类 SEO 描述（可选；仅销售分类生效，最长 1000 字符，同步当前语种多语言切片）", example = "")
+	public String seo_description;
+
+	@Schema(description = "分类 SEO 关键词（可选；仅销售分类生效，最长 500 字符，同步当前语种多语言切片）", example = "")
+	public String seo_keywords;
+
+	@Schema(description = "分类 URL Handle（可选；仅销售分类生效，^[a-z0-9]+(?:-[a-z0-9]+)*$ 最长 128 字符，同公司同店铺唯一）", example = "bone-conduction")
+	public String url_key;
+
 	@Schema(
 			description = "语言标签（可选；**body 键优先于 query country_code**，再回落 Accept-Language/缺省 zh-CN；多语言分类名存储语种）",
 			example = "zh-CN")

@@ -19,6 +19,7 @@ package cn.shopex.ecshopx.goods.service;
 import cn.shopex.ecshopx.common.exception.ResourceException;
 import cn.shopex.ecshopx.goods.domain.ItemsCategory;
 import cn.shopex.ecshopx.goods.domain.ItemsRelCats;
+import cn.shopex.ecshopx.goods.repository.GoodsCategoryItemSortRepository;
 import cn.shopex.ecshopx.goods.repository.ItemsCategoryRepository;
 import cn.shopex.ecshopx.goods.repository.ItemsQueryRepository;
 import cn.shopex.ecshopx.goods.repository.ItemsRelCatsRepository;
@@ -26,7 +27,9 @@ import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.stream.Collectors;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -36,12 +39,28 @@ public class ItemsCategoryDeleteService {
 	private final ItemsCategoryRepository itemsCategoryRepository;
 	private final ItemsRelCatsRepository itemsRelCatsRepository;
 	private final ItemsQueryRepository itemsQueryRepository;
+	private final ItemsCategoryMultiLangApplier itemsCategoryMultiLangApplier;
+	private final GoodsCategoryItemSortRepository goodsCategoryItemSortRepository;
 
-	public ItemsCategoryDeleteService(ItemsCategoryRepository itemsCategoryRepository,
-			ItemsRelCatsRepository itemsRelCatsRepository, ItemsQueryRepository itemsQueryRepository) {
+	public ItemsCategoryDeleteService(
+			ItemsCategoryRepository itemsCategoryRepository,
+			ItemsRelCatsRepository itemsRelCatsRepository,
+			ItemsQueryRepository itemsQueryRepository) {
+		this(itemsCategoryRepository, itemsRelCatsRepository, itemsQueryRepository, null, null);
+	}
+
+	@Autowired
+	public ItemsCategoryDeleteService(
+			ItemsCategoryRepository itemsCategoryRepository,
+			ItemsRelCatsRepository itemsRelCatsRepository,
+			ItemsQueryRepository itemsQueryRepository,
+			@Autowired(required = false) ItemsCategoryMultiLangApplier itemsCategoryMultiLangApplier,
+			@Autowired(required = false) GoodsCategoryItemSortRepository goodsCategoryItemSortRepository) {
 		this.itemsCategoryRepository = itemsCategoryRepository;
 		this.itemsRelCatsRepository = itemsRelCatsRepository;
 		this.itemsQueryRepository = itemsQueryRepository;
+		this.itemsCategoryMultiLangApplier = itemsCategoryMultiLangApplier;
+		this.goodsCategoryItemSortRepository = goodsCategoryItemSortRepository;
 	}
 
 	@Transactional(rollbackFor = Exception.class)
@@ -68,14 +87,24 @@ public class ItemsCategoryDeleteService {
 			itemsRelCatsRepository.deleteByCompanyIdAndCategoryIdAndItemIdIn(companyId, categoryId, ids);
 		}
 
+		Set<Long> deletedCategoryIds = new LinkedHashSet<>();
+		deletedCategoryIds.add(categoryId);
+
 		itemsCategoryRepository.deleteByCategoryIdAndCompanyId(categoryId, companyId);
 		boolean result = true;
 		boolean resultChild = true;
 		boolean resultChildSun = true;
 
-		Optional<ItemsCategory> directChildProbe = itemsCategoryRepository.findOneByCompanyIdAndParentId(companyId, categoryId);
+		Optional<ItemsCategory> directChildProbe =
+				itemsCategoryRepository.findOneByCompanyIdAndParentId(companyId, categoryId);
 		if (directChildProbe.isPresent()) {
-			List<ItemsCategory> resultChildList = itemsCategoryRepository.listEntitiesByCompanyIdAndParentId(companyId, categoryId);
+			List<ItemsCategory> resultChildList =
+					itemsCategoryRepository.listEntitiesByCompanyIdAndParentId(companyId, categoryId);
+			for (ItemsCategory c : resultChildList) {
+				if (c.getCategoryId() != null) {
+					deletedCategoryIds.add(c.getCategoryId());
+				}
+			}
 			itemsCategoryRepository.deleteByParentIdAndCompanyId(categoryId, companyId);
 			resultChild = true;
 			if (!resultChildList.isEmpty()) {
@@ -83,11 +112,23 @@ public class ItemsCategoryDeleteService {
 					List<ItemsCategory> resultChildSunList = itemsCategoryRepository
 							.listEntitiesByCompanyIdAndParentId(companyId, v.getCategoryId());
 					if (!resultChildSunList.isEmpty()) {
+						for (ItemsCategory sun : resultChildSunList) {
+							if (sun.getCategoryId() != null) {
+								deletedCategoryIds.add(sun.getCategoryId());
+							}
+						}
 						itemsCategoryRepository.deleteByParentIdAndCompanyId(v.getCategoryId(), companyId);
 						resultChildSun = true;
 					}
 				}
 			}
+		}
+
+		if (itemsCategoryMultiLangApplier != null) {
+			itemsCategoryMultiLangApplier.deleteCategoryLangData(deletedCategoryIds);
+		}
+		if (goodsCategoryItemSortRepository != null) {
+			goodsCategoryItemSortRepository.deleteByCompanyAndCategoryIdIn(companyId, deletedCategoryIds);
 		}
 
 		if (result && resultChild && resultChildSun) {

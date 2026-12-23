@@ -48,6 +48,14 @@ public class CategoryTreeNode {
 
 	private String imageUrl;
 
+	private String seoTitle;
+
+	private String seoDescription;
+
+	private String seoKeywords;
+
+	private String urlKey;
+
 	private Long categoryIdTaobao;
 
 	private Long parentIdTaobao;
@@ -155,6 +163,30 @@ public class CategoryTreeNode {
 			JsonNode v = n.get("image_url");
 			if (v != null && !v.isNull()) {
 				o.imageUrl = v.asText();
+			}
+		}
+		if (n.has("seo_title")) {
+			JsonNode v = n.get("seo_title");
+			if (v != null && !v.isNull()) {
+				o.seoTitle = v.asText();
+			}
+		}
+		if (n.has("seo_description")) {
+			JsonNode v = n.get("seo_description");
+			if (v != null && !v.isNull()) {
+				o.seoDescription = v.asText();
+			}
+		}
+		if (n.has("seo_keywords")) {
+			JsonNode v = n.get("seo_keywords");
+			if (v != null && !v.isNull()) {
+				o.seoKeywords = v.asText();
+			}
+		}
+		if (n.has("url_key")) {
+			JsonNode v = n.get("url_key");
+			if (v != null && !v.isNull()) {
+				o.urlKey = v.asText();
 			}
 		}
 		if (n.has("category_id_taobao")) {

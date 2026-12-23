@@ -221,6 +221,34 @@ public class ItemsCategorySaveService {
 		e.setGoodsParams(jsonNodeToString(row.getGoodsParams()));
 		e.setGoodsSpec(jsonNodeToString(row.getGoodsSpec()));
 		e.setImageUrl(row.getImageUrl());
+		if (!Boolean.TRUE.equals(e.getIsMainCategory())) {
+			if (row.getSeoTitle() != null && StringUtils.hasText(row.getSeoTitle().trim())) {
+				String st = row.getSeoTitle().trim();
+				if (st.length() > CategorySeoAndUrlKeySupport.MAX_SEO_TITLE_LENGTH) {
+					throw new ResourceException("分类SEO标题长度不能超过" + CategorySeoAndUrlKeySupport.MAX_SEO_TITLE_LENGTH + "个字符");
+				}
+				e.setSeoTitle(st);
+			}
+			if (row.getSeoDescription() != null && StringUtils.hasText(row.getSeoDescription().trim())) {
+				String sd = row.getSeoDescription().trim();
+				if (sd.length() > CategorySeoAndUrlKeySupport.MAX_SEO_DESCRIPTION_LENGTH) {
+					throw new ResourceException("分类SEO描述长度不能超过" + CategorySeoAndUrlKeySupport.MAX_SEO_DESCRIPTION_LENGTH + "个字符");
+				}
+				e.setSeoDescription(sd);
+			}
+			if (row.getSeoKeywords() != null && StringUtils.hasText(row.getSeoKeywords().trim())) {
+				String sk = row.getSeoKeywords().trim();
+				if (sk.length() > CategorySeoAndUrlKeySupport.MAX_SEO_KEYWORDS_LENGTH) {
+					throw new ResourceException("分类SEO关键词长度不能超过" + CategorySeoAndUrlKeySupport.MAX_SEO_KEYWORDS_LENGTH + "个字符");
+				}
+				e.setSeoKeywords(sk);
+			}
+			if (row.getUrlKey() != null && StringUtils.hasText(row.getUrlKey().trim())) {
+				String uk = row.getUrlKey().trim();
+				CategorySeoAndUrlKeySupport.validateUrlKeyOrThrow(uk);
+				e.setUrlKey(uk);
+			}
+		}
 		e.setCategoryIdTaobao(row.getCategoryIdTaobao() != null ? row.getCategoryIdTaobao() : 0L);
 		e.setParentIdTaobao(row.getParentIdTaobao() != null ? row.getParentIdTaobao() : 0L);
 		e.setTaobaoCategoryInfo(jsonNodeToString(row.getTaobaoCategoryInfo()));

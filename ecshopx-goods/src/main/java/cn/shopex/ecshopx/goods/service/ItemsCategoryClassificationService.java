@@ -55,6 +55,15 @@ public class ItemsCategoryClassificationService {
 		boolean isMainCategory = parseIsMainCategory(params.get("is_main_category"));
 		boolean parentIdKeyPresent = params.containsKey("parent_id");
 		long distributorId = distributorIdResolver.resolveForClassification(isMainCategory, companyId, jwtDistributorId);
+		CategorySeoAndUrlKeySupport.CategoryExtPatch extPatch =
+				CategorySeoAndUrlKeySupport.resolvePatch(params, isMainCategory);
+		if (extPatch.urlKey().mode() == CategorySeoAndUrlKeySupport.SaveMode.SET) {
+			itemsCategoryRepository
+					.findDuplicateUrlKey(companyId, distributorId, extPatch.urlKey().value(), null)
+					.ifPresent(c -> {
+						throw new ResourceException("分类URL别名已存在，请更换: " + extPatch.urlKey().value());
+					});
+		}
 
 		if (!parentIdKeyPresent) {
 			long dupParentId = 0L;
@@ -62,7 +71,7 @@ public class ItemsCategoryClassificationService {
 					.ifPresent(c -> {
 						throw new ResourceException("分类名称已存在");
 					});
-			ItemsCategory entity = buildEntityForInsert(params, companyId, categoryName, 0L, 1, "", isMainCategory, distributorId);
+			ItemsCategory entity = buildEntityForInsert(params, extPatch, companyId, categoryName, 0L, 1, "", isMainCategory, distributorId);
 			itemsCategoryRepository.insert(entity);
 			Long catId = entity.getCategoryId();
 			if (catId == null) {
@@ -70,6 +79,7 @@ public class ItemsCategoryClassificationService {
 			}
 			itemsCategoryRepository.updatePath(catId, companyId, String.valueOf(catId));
 			itemsCategoryMultiLangApplier.upsertCategoryNameLang(companyId, catId, categoryName, countryCode);
+			itemsCategoryMultiLangApplier.upsertSeoFieldsLang(companyId, catId, extPatch, countryCode);
 			return;
 		}
 
@@ -91,7 +101,7 @@ public class ItemsCategoryClassificationService {
 			categoryLevel = pl + 1;
 		}
 
-		ItemsCategory entity = buildEntityForInsert(params, companyId, categoryName, parentIdFromRequest, categoryLevel, "", isMainCategory,
+		ItemsCategory entity = buildEntityForInsert(params, extPatch, companyId, categoryName, parentIdFromRequest, categoryLevel, "", isMainCategory,
 				distributorId);
 		itemsCategoryRepository.insert(entity);
 		Long catId = entity.getCategoryId();
@@ -101,9 +111,11 @@ public class ItemsCategoryClassificationService {
 		String newPath = (pathPrefix != null && !pathPrefix.isEmpty()) ? pathPrefix + "," + catId : String.valueOf(catId);
 		itemsCategoryRepository.updatePath(catId, companyId, newPath);
 		itemsCategoryMultiLangApplier.upsertCategoryNameLang(companyId, catId, categoryName, countryCode);
+		itemsCategoryMultiLangApplier.upsertSeoFieldsLang(companyId, catId, extPatch, countryCode);
 	}
 
-	private ItemsCategory buildEntityForInsert(Map<String, Object> params, long companyId, String categoryName, long parentId, int categoryLevel,
+	private ItemsCategory buildEntityForInsert(Map<String, Object> params, CategorySeoAndUrlKeySupport.CategoryExtPatch extPatch,
+			long companyId, String categoryName, long parentId, int categoryLevel,
 			String pathForInsert, boolean isMainCategory, long distributorId) {
 		ItemsCategory e = new ItemsCategory();
 		e.setCompanyId(companyId);
@@ -123,6 +135,20 @@ public class ItemsCategoryClassificationService {
 		e.setGoodsSpec(jsonishToString(params.get("goods_spec")));
 		if (params.get("image_url") != null) {
 			e.setImageUrl(params.get("image_url").toString());
+		}
+		if (extPatch != null && !extPatch.isMainCategory()) {
+			if (extPatch.seoTitle().mode() == CategorySeoAndUrlKeySupport.SaveMode.SET) {
+				e.setSeoTitle(extPatch.seoTitle().value());
+			}
+			if (extPatch.seoDescription().mode() == CategorySeoAndUrlKeySupport.SaveMode.SET) {
+				e.setSeoDescription(extPatch.seoDescription().value());
+			}
+			if (extPatch.seoKeywords().mode() == CategorySeoAndUrlKeySupport.SaveMode.SET) {
+				e.setSeoKeywords(extPatch.seoKeywords().value());
+			}
+			if (extPatch.urlKey().mode() == CategorySeoAndUrlKeySupport.SaveMode.SET) {
+				e.setUrlKey(extPatch.urlKey().value());
+			}
 		}
 		e.setCategoryIdTaobao(parseLongOrZero(params.get("category_id_taobao")));
 		e.setParentIdTaobao(parseLongOrZero(params.get("parent_id_taobao")));

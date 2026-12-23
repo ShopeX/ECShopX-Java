@@ -16,6 +16,7 @@
 
 package cn.shopex.ecshopx.goods.service;
 
+import cn.shopex.ecshopx.common.exception.BadRequestException;
 import cn.shopex.ecshopx.common.exception.ResourceException;
 import cn.shopex.ecshopx.distribution.service.DistributorListQueryService;
 import cn.shopex.ecshopx.goods.domain.ItemsCategory;
@@ -201,6 +202,81 @@ public class ItemsCategoryQueryService {
 		// 推广类目树经 listsForPromoterCategory 拉平后建树；该入口不要求 ECX-925 的顶层按 sort 分组再按 created 细排，
 		// 故 buildTreeForFilter 将 applyEcx925Sort 置为 false（其它前台类目入口仍可单独开启）。
 		return buildTreeForFilter(filter, companyId, jwtDistributorId, countryCode, true, true, false, false, false, true);
+	}
+
+	/**
+	 * 小程序「商品分类信息」：支持传入正整数 {@code category_id} 或合法 {@code url_key} slug。
+	 */
+	public Map<String, Object> getWxappCategoryInfoByRaw(
+			long companyId,
+			String categoryIdRaw,
+			Long distributorIdParam,
+			String countryCode,
+			long jwtDistributorId) {
+		if (categoryIdRaw == null || !StringUtils.hasText(categoryIdRaw.trim())) {
+			throw new BadRequestException(
+					"请传递商品分类", Map.of("category_id", List.of("validation.required")), 422);
+		}
+		String trimmed = categoryIdRaw.trim();
+		try {
+			long v = Long.parseLong(trimmed);
+			if (v < 1L) {
+				throw new BadRequestException("请传递商品分类");
+			}
+			return getWxappCategoryInfo(companyId, v, distributorIdParam, countryCode, jwtDistributorId);
+		} catch (NumberFormatException ignored) {
+			String slug = CategorySeoAndUrlKeySupport.normalizeSlugForLookupOrNull(trimmed);
+			if (slug == null) {
+				throw new BadRequestException("请传递商品分类");
+			}
+			Long prefDist =
+					(distributorIdParam != null && distributorIdParam > 0L)
+							? distributorIdParam
+							: (jwtDistributorId > 0L ? jwtDistributorId : null);
+			ItemsCategory hit =
+					itemsCategoryRepository
+							.findSalesCategoryByUrlKey(companyId, slug, prefDist, true)
+							.orElseThrow(() -> new ResourceException("未获取到分类详情"));
+			return getWxappCategoryInfo(
+					companyId, hit.getCategoryId(), distributorIdParam, countryCode, jwtDistributorId);
+		}
+	}
+
+	/**
+	 * C 端商品列表 {@code is_tdk=1} 且带销售分类筛选时，读取当前语种下非空分类 SEO 字段覆盖项（键名对齐 {@code tdk_data}）。
+	 */
+	public Map<String, String> resolveCategoryTdkOverrides(
+			long companyId, long categoryId, String countryCode) {
+		if (companyId <= 0L || categoryId <= 0L) {
+			return Map.of();
+		}
+		Optional<ItemsCategory> opt =
+				itemsCategoryRepository.findEntityByCompanyAndCategoryId(companyId, categoryId);
+		if (opt.isEmpty() || Boolean.TRUE.equals(opt.get().getIsMainCategory())) {
+			return Map.of();
+		}
+		ItemsCategory cat = opt.get();
+		Map<String, Object> row = new LinkedHashMap<>();
+		row.put("category_id", String.valueOf(cat.getCategoryId()));
+		row.put("category_name", cat.getCategoryName());
+		row.put("seo_title", cat.getSeoTitle() != null ? cat.getSeoTitle() : "");
+		row.put("seo_description", cat.getSeoDescription() != null ? cat.getSeoDescription() : "");
+		row.put("seo_keywords", cat.getSeoKeywords() != null ? cat.getSeoKeywords() : "");
+		List<Map<String, Object>> single = new ArrayList<>(1);
+		single.add(row);
+		itemsCategoryMultiLangApplier.apply(companyId, countryCode, single);
+
+		Map<String, String> overrides = new LinkedHashMap<>();
+		putIfHasText(overrides, "title", row.get("seo_title"));
+		putIfHasText(overrides, "mate_description", row.get("seo_description"));
+		putIfHasText(overrides, "mate_keywords", row.get("seo_keywords"));
+		return overrides;
+	}
+
+	private static void putIfHasText(Map<String, String> target, String key, Object raw) {
+		if (raw != null && StringUtils.hasText(raw.toString())) {
+			target.put(key, raw.toString().trim());
+		}
 	}
 
 	/**
@@ -482,6 +558,13 @@ public class ItemsCategoryQueryService {
 		out.put("path", node.get("path"));
 		out.put("sort", node.get("sort"));
 		out.put("image_url", node.get("image_url"));
+		out.put("seo_title", node.get("seo_title") != null ? node.get("seo_title").toString() : "");
+		out.put("seo_description", node.get("seo_description") != null ? node.get("seo_description").toString() : "");
+		out.put("seo_keywords", node.get("seo_keywords") != null ? node.get("seo_keywords").toString() : "");
+		Object rawUrlKey = node.get("url_key");
+		if (rawUrlKey != null && StringUtils.hasText(rawUrlKey.toString())) {
+			out.put("url_key", rawUrlKey.toString().trim());
+		}
 		out.put("distributor_id", node.get("distributor_id"));
 		Object customizePageId = node.get("customize_page_id");
 		out.put("customize_page_id", customizePageId != null ? customizePageId : "0");
@@ -650,6 +733,10 @@ public class ItemsCategoryQueryService {
 		copyWhitelistField(m, node, "category_level");
 		copyWhitelistField(m, node, "parent_id");
 		copyWhitelistField(m, node, "image_url");
+		Object rawUrlKey = node.get("url_key");
+		if (rawUrlKey != null && StringUtils.hasText(rawUrlKey.toString())) {
+			m.put("url_key", rawUrlKey.toString().trim());
+		}
 		copyWhitelistField(m, node, "customize_page_id");
 		copyWhitelistField(m, node, "is_main_category");
 		copyWhitelistField(m, node, "level");

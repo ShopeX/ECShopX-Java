@@ -87,11 +87,26 @@ public class ItemsCategoryUpdateService {
 		String encodedGoodsSpec = goodsSpecTruthy ? encodeGoodsFieldForPersist(body.get("goods_spec"), "goods_spec") : null;
 		String encodedGoodsParams = goodsParamsTruthy ? encodeGoodsFieldForPersist(body.get("goods_params"), "goods_params") : null;
 
+		boolean effectiveIsMain = body.containsKey("is_main_category")
+				? parseIsMainCategory(body.get("is_main_category"))
+				: Boolean.TRUE.equals(existing.getIsMainCategory());
+		CategorySeoAndUrlKeySupport.CategoryExtPatch extPatch =
+				CategorySeoAndUrlKeySupport.resolvePatch(body, effectiveIsMain);
+		long effectiveDistributorId = existing.getDistributorId() != null ? existing.getDistributorId() : 0L;
+		if (extPatch.urlKey().mode() == CategorySeoAndUrlKeySupport.SaveMode.SET) {
+			itemsCategoryRepository
+					.findDuplicateUrlKey(companyId, effectiveDistributorId, extPatch.urlKey().value(), categoryId)
+					.ifPresent(c -> {
+						throw new ResourceException("分类URL别名已存在，请更换: " + extPatch.urlKey().value());
+					});
+		}
+
 		if (body.containsKey("category_name")) {
 			String newName = body.get("category_name") == null ? "" : body.get("category_name").toString().trim();
 			// Always upsert current-locale shard (align PHP updateLangData); do not gate on main-table equality.
 			itemsCategoryMultiLangApplier.upsertCategoryNameLang(companyId, categoryId, newName, countryCode);
 		}
+		itemsCategoryMultiLangApplier.upsertSeoFieldsLang(companyId, categoryId, extPatch, countryCode);
 
 		itemsCategoryRepository.updateAdminCategoryPartial(companyId, categoryId, u -> {
 			if (encodedGoodsSpec != null) {
@@ -101,6 +116,7 @@ public class ItemsCategoryUpdateService {
 				u.set(ItemsCategory::getGoodsParams, encodedGoodsParams);
 			}
 			applyFlatFieldsToWrapper(body, u);
+			applyExtPatchToWrapper(extPatch, u);
 		});
 
 		Object info = itemsCategoryInfoService.getCategoryInfo(companyId, categoryId, Optional.empty(), 0, countryCode);
@@ -203,6 +219,33 @@ public class ItemsCategoryUpdateService {
 		}
 		if (body.containsKey("customize_page_id")) {
 			u.set(ItemsCategory::getCustomizePageId, parseLongOrZero(body.get("customize_page_id")));
+		}
+	}
+
+	private static void applyExtPatchToWrapper(
+			CategorySeoAndUrlKeySupport.CategoryExtPatch patch, LambdaUpdateWrapper<ItemsCategory> u) {
+		if (patch == null || patch.isMainCategory()) {
+			return;
+		}
+		if (patch.seoTitle().mode() == CategorySeoAndUrlKeySupport.SaveMode.SET) {
+			u.set(ItemsCategory::getSeoTitle, patch.seoTitle().value());
+		} else if (patch.seoTitle().mode() == CategorySeoAndUrlKeySupport.SaveMode.CLEAR) {
+			u.set(ItemsCategory::getSeoTitle, null);
+		}
+		if (patch.seoDescription().mode() == CategorySeoAndUrlKeySupport.SaveMode.SET) {
+			u.set(ItemsCategory::getSeoDescription, patch.seoDescription().value());
+		} else if (patch.seoDescription().mode() == CategorySeoAndUrlKeySupport.SaveMode.CLEAR) {
+			u.set(ItemsCategory::getSeoDescription, null);
+		}
+		if (patch.seoKeywords().mode() == CategorySeoAndUrlKeySupport.SaveMode.SET) {
+			u.set(ItemsCategory::getSeoKeywords, patch.seoKeywords().value());
+		} else if (patch.seoKeywords().mode() == CategorySeoAndUrlKeySupport.SaveMode.CLEAR) {
+			u.set(ItemsCategory::getSeoKeywords, null);
+		}
+		if (patch.urlKey().mode() == CategorySeoAndUrlKeySupport.SaveMode.SET) {
+			u.set(ItemsCategory::getUrlKey, patch.urlKey().value());
+		} else if (patch.urlKey().mode() == CategorySeoAndUrlKeySupport.SaveMode.CLEAR) {
+			u.set(ItemsCategory::getUrlKey, null);
 		}
 	}
 

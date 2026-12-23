@@ -113,6 +113,9 @@ public class ItemsListQueryRepository {
 	/** When true, exclude rows with {@code items.type = 1} (cross-border), equivalent to {@code type|neq} = 1. */
 	public static final String KEY_EXCLUDE_TYPE_EQ_1 = "exclude_type_eq_1";
 
+	/** 三级销售分类自定义排序激活态：按 {@code custom_sort ASC} 排列的 {@code List<Long> goods_ids}。 */
+	public static final String KEY_CUSTOM_SORTED_GOODS_IDS = "custom_sorted_goods_ids";
+
 	private final ItemsMapper mapper;
 
 	public ItemsListQueryRepository(ItemsMapper mapper) {
@@ -293,9 +296,52 @@ public class ItemsListQueryRepository {
 	 */
 	public List<Items> selectPageByParamsWithWxappGoodsSort(Map<String, Object> p, int offset, int limit, String orderBySpec) {
 		LambdaQueryWrapper<Items> w = buildWrapper(p);
-		applyWxappDefaultListOrder(w, orderBySpec == null ? "" : orderBySpec.trim());
-		w.last("LIMIT " + offset + "," + limit);
+		String spec = orderBySpec == null ? "" : orderBySpec.trim();
+		List<Long> customGoodsIds = extractCustomSortedGoodsIds(p, spec);
+		if (!customGoodsIds.isEmpty()) {
+			w.last("ORDER BY " + buildCustomGoodsCaseAscSql(customGoodsIds)
+					+ ", sort DESC, item_id DESC LIMIT " + offset + "," + limit);
+		} else {
+			applyWxappDefaultListOrder(w, spec);
+			w.last("LIMIT " + offset + "," + limit);
+		}
 		return mapper.selectList(w);
+	}
+
+	private static List<Long> extractCustomSortedGoodsIds(Map<String, Object> p, String orderBySpec) {
+		if (StringUtils.hasText(orderBySpec) || p == null) {
+			return List.of();
+		}
+		Object raw = p.get(KEY_CUSTOM_SORTED_GOODS_IDS);
+		if (!(raw instanceof Collection<?> coll) || coll.isEmpty()) {
+			return List.of();
+		}
+		List<Long> out = new ArrayList<>(coll.size());
+		for (Object o : coll) {
+			if (o instanceof Number n && n.longValue() > 0L) {
+				out.add(n.longValue());
+			} else if (o != null) {
+				try {
+					long v = Long.parseLong(o.toString().trim());
+					if (v > 0L) {
+						out.add(v);
+					}
+				} catch (NumberFormatException ignored) {
+					// skip non-numeric
+				}
+			}
+		}
+		return out;
+	}
+
+	private static String buildCustomGoodsCaseAscSql(List<Long> customGoodsIds) {
+		StringBuilder sb = new StringBuilder("CASE goods_id");
+		int pos = 1;
+		for (Long gid : customGoodsIds) {
+			sb.append(" WHEN ").append(gid.longValue()).append(" THEN ").append(pos++);
+		}
+		sb.append(" ELSE ").append(Integer.MAX_VALUE).append(" END ASC");
+		return sb.toString();
 	}
 
 	/**
@@ -354,40 +400,15 @@ public class ItemsListQueryRepository {
 			}
 		}
 		Map<Long, Integer> sum = sumStoreByGoodsIds(companyId, goodsIds);
-		Map<Long, Integer> frozenSum = sumStoreFrozenByGoodsIds(companyId, goodsIds);
 		for (Map<String, Object> r : rows) {
 			Object g = r.get("goods_id");
 			if (g instanceof Number n) {
 				Long gid = n.longValue();
 				if (gid > 0 && sum.containsKey(gid)) {
 					r.put("store", sum.get(gid));
-					r.put("store_frozen", frozenSum.getOrDefault(gid, 0));
 				}
 			}
 		}
-	}
-
-	private Map<Long, Integer> sumStoreFrozenByGoodsIds(long companyId, Collection<Long> goodsIds) {
-		Map<Long, Integer> sums = new LinkedHashMap<>();
-		if (goodsIds == null || goodsIds.isEmpty()) {
-			return sums;
-		}
-		for (Long gid : goodsIds) {
-			if (gid == null || gid <= 0) {
-				continue;
-			}
-			LambdaQueryWrapper<Items> w = Wrappers.lambdaQuery();
-			w.eq(Items::getCompanyId, companyId).eq(Items::getGoodsId, gid);
-			List<Items> rows = mapper.selectList(w);
-			int t = 0;
-			for (Items it : rows) {
-				if (it.getStoreFrozen() != null) {
-					t += it.getStoreFrozen();
-				}
-			}
-			sums.put(gid, t);
-		}
-		return sums;
 	}
 
 	public static String grossProfitRateYuan(Integer priceCents, Integer costCents) {
