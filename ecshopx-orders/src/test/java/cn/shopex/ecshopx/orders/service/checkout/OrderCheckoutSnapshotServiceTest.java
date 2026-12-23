@@ -90,6 +90,33 @@ class OrderCheckoutSnapshotServiceTest {
 	}
 
 	@Test
+	void paidWaitOrderSnapshotThrowsOnCreate() {
+		OrderCheckoutSnapshot waiting = new OrderCheckoutSnapshot();
+		waiting.setSnapshotId(12L);
+		waiting.setStatus(OrderCheckoutSnapshotStatus.PAID_WAIT_ORDER);
+		when(mapper.selectList(any())).thenReturn(List.of(waiting));
+		assertThrows(
+				ResourceException.class,
+				() -> service.createPayingSnapshot(
+						1L, 2L, OrderCheckoutSnapshotStatus.SCOPE_FRONT, "wxpay", 100, 9999999999L, "{}", "{}"));
+		verify(mapper, never()).insert(any(OrderCheckoutSnapshot.class));
+	}
+
+	@Test
+	void lockContentionRetryFindsPayingAfterDelay() {
+		OrderCheckoutSnapshot existing = new OrderCheckoutSnapshot();
+		existing.setSnapshotId(11L);
+		existing.setStatus(OrderCheckoutSnapshotStatus.PAYING);
+		when(mapper.selectList(any()))
+				.thenReturn(List.of(), List.of(), List.of(), List.of(existing));
+		when(valueOps.setIfAbsent(anyString(), anyString(), any(Duration.class))).thenReturn(false);
+		OrderCheckoutSnapshot got = service.createPayingSnapshot(
+				1L, 2L, OrderCheckoutSnapshotStatus.SCOPE_FRONT, "wxpay", 100, 9999999999L, "{}", "{}");
+		assertEquals(11L, got.getSnapshotId());
+		verify(mapper, never()).insert(any(OrderCheckoutSnapshot.class));
+	}
+
+	@Test
 	void missingTradeSnapshotThrows() {
 		when(mapper.selectOne(any())).thenReturn(null);
 		assertThrows(ResourceException.class, () -> service.requireByTradeId("T-missing"));

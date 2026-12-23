@@ -21,6 +21,8 @@ public class OrderCheckoutSnapshotService {
 
 	private static final String LOCK_PREFIX = "checkout:snapshot:lock:";
 	private static final Duration LOCK_TTL = Duration.ofSeconds(10);
+	private static final int LOCK_CONTENTION_FIND_RETRIES = 3;
+	private static final long LOCK_CONTENTION_RETRY_SLEEP_MS = 50L;
 
 	private final OrderCheckoutSnapshotMapper mapper;
 	private final NormalOrderNumericIdService normalOrderNumericIdService;
@@ -117,6 +119,31 @@ public class OrderCheckoutSnapshotService {
 		return Optional.empty();
 	}
 
+	private OrderCheckoutSnapshot waitForConcurrentPayingSnapshot(
+			long companyId, long userId, String scope) {
+		for (int attempt = 0; attempt <= LOCK_CONTENTION_FIND_RETRIES; attempt++) {
+			Optional<OrderCheckoutSnapshot> active = findActive(companyId, userId, scope);
+			Optional<OrderCheckoutSnapshot> paying = activePayingSnapshot(active);
+			if (paying.isPresent()) {
+				return paying.get();
+			}
+			throwIfPaidWaitOrder(active);
+			if (attempt < LOCK_CONTENTION_FIND_RETRIES) {
+				sleepQuietly(LOCK_CONTENTION_RETRY_SLEEP_MS);
+			}
+		}
+		throw new ResourceException("订单处理中，请稍后查询");
+	}
+
+	private static void sleepQuietly(long millis) {
+		try {
+			Thread.sleep(millis);
+		} catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
+			throw new ResourceException("订单处理中，请稍后查询");
+		}
+	}
+
 	private static void throwIfPaidWaitOrder(Optional<OrderCheckoutSnapshot> active) {
 		if (active.isPresent()
 				&& OrderCheckoutSnapshotStatus.PAID_WAIT_ORDER.equals(active.get().getStatus())) {
@@ -135,12 +162,7 @@ public class OrderCheckoutSnapshotService {
 			throw new ResourceException("订单处理繁忙，请稍后查询");
 		}
 		if (!Boolean.TRUE.equals(locked)) {
-			Optional<OrderCheckoutSnapshot> active = findActive(companyId, userId, scope);
-			Optional<OrderCheckoutSnapshot> paying = activePayingSnapshot(active);
-			if (paying.isPresent()) {
-				return paying.get();
-			}
-			throw new ResourceException("订单处理中，请稍后查询");
+			return waitForConcurrentPayingSnapshot(companyId, userId, scope);
 		}
 		try {
 			return action.get();
