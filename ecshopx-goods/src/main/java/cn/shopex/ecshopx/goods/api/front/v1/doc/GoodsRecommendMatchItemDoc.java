@@ -55,6 +55,9 @@ public class GoodsRecommendMatchItemDoc {
 	@Schema(description = "命中的主商品 id", example = "101")
 	public Long matched_main_item_id;
 
+	@Schema(description = "商品 URL 别名（条件输出：当前或默认 SKU 非空时下发，未设置不下发该键）", example = "openmove")
+	public String url_key;
+
 	@Schema(description = "会员价（分；条件：登录会员等级折扣/自定义价；applyForRows 追加）", example = "8500")
 	public Long member_price;
 

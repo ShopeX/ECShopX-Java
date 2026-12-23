@@ -115,6 +115,30 @@ class WxappGoodsItemsBatchServiceTest {
 	}
 
 	@Test
+	void execute_withUrlKey_outputsUrlKeyAndRetainsAfterDistributorFilter() {
+		when(itemsCategoryDistributorIdResolver.resolveProductModel(COMPANY_ID)).thenReturn("standard");
+		Items item = item(6670L, "OpenMove", 320000, "[]");
+		item.setUrlKey("openmove");
+		when(itemsRepository.listByCompanyAndItemIdsPreservingOrder(COMPANY_ID, List.of(6670L)))
+				.thenReturn(List.of(item));
+		DistributorItems di = new DistributorItems();
+		di.setItemId(6670L);
+		di.setPrice(420000L);
+		di.setStore(0L);
+		di.setIsTotalStore(true);
+		di.setGoodsCanSale(true);
+		di.setIsCanSale(true);
+		when(distributorItemsRepository.listByDistributorAndItemIds(COMPANY_ID, DISTRIBUTOR_ID, List.of(6670L)))
+				.thenReturn(List.of(di));
+
+		List<Map<String, Object>> result = sut.execute(COMPANY_ID, "6670", "zh-CN", DISTRIBUTOR_ID);
+
+		assertEquals(1, result.size());
+		assertEquals("openmove", result.get(0).get("url_key"));
+		assertEquals(6, result.get(0).size());
+	}
+
+	@Test
 	void parseItemIds_matchesPhpIntvalSemantics() {
 		assertEquals(List.of(8087L), WxappGoodsItemsBatchService.parseItemIds("8087"));
 		assertEquals(List.of(1L, 2L, 3L), WxappGoodsItemsBatchService.parseItemIds("1,2,3"));

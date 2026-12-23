@@ -39,6 +39,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -133,6 +134,43 @@ public class PlatformItemsAddService {
 			medicineData.put("active", true);
 		}
 
+		ItemsUrlKeyValidator.SaveAction urlKeyAction = ItemsUrlKeyValidator.resolveSaveAction(params);
+		Set<Long> existingSiblingIds = new LinkedHashSet<>();
+		String existingUrlKey = null;
+		if (params.get("item_id") != null && ItemsUrlKeyValidator.isSelfOperatedPlatformGoods(params)) {
+			long targetItemId = toLong(params.get("item_id"));
+			if (targetItemId > 0L) {
+				existingSiblingIds.add(targetItemId);
+				Items curBefore = itemsRepository.getByItemIdAndCompany(targetItemId, companyId);
+				if (curBefore != null) {
+					if (StringUtils.hasText(curBefore.getUrlKey())) {
+						existingUrlKey = curBefore.getUrlKey().trim();
+					}
+					long anchorDefId =
+							curBefore.getDefaultItemId() != null && curBefore.getDefaultItemId() > 0L
+									? curBefore.getDefaultItemId()
+									: targetItemId;
+					existingSiblingIds.add(anchorDefId);
+					List<Items> siblings = itemsRepository.listByDefaultItemIdAndCompany(anchorDefId, companyId);
+					if (siblings != null) {
+						for (Items sib : siblings) {
+							if (sib != null && sib.getItemId() != null && sib.getItemId() > 0L) {
+								existingSiblingIds.add(sib.getItemId());
+							}
+							if (existingUrlKey == null && sib != null && StringUtils.hasText(sib.getUrlKey())) {
+								existingUrlKey = sib.getUrlKey().trim();
+							}
+						}
+					}
+				}
+			}
+		}
+		if (urlKeyAction.mode() == ItemsUrlKeyValidator.SaveMode.SET
+				&& itemsRepository.existsUrlKeyExcludingItems(
+						companyId, urlKeyAction.urlKey(), existingSiblingIds)) {
+			throw new ResourceException("商品URL别名已存在: " + urlKeyAction.urlKey());
+		}
+
 		long goodsId = params.get("goods_id") != null ? toLong(params.get("goods_id")) : 0L;
 		if (goodsId == 0 && params.get("item_id") != null) {
 			GoodsItemsUpdateTiming.mark("tx_processUpdate");
@@ -215,6 +253,14 @@ public class PlatformItemsAddService {
 		if (defaultItemId != null) {
 			itemsRepository.clearDefaultFlagExcept(companyId, defaultItemId, defaultItemId);
 			itemsRepository.setDefaultItem(companyId, defaultItemId, true);
+			if (urlKeyAction.mode() == ItemsUrlKeyValidator.SaveMode.SET) {
+				itemsRepository.syncUrlKeyForGoodsSkus(
+						companyId, itemIds, defaultItemId, urlKeyAction.urlKey());
+			} else if (urlKeyAction.mode() == ItemsUrlKeyValidator.SaveMode.CLEAR) {
+				itemsRepository.syncUrlKeyForGoodsSkus(companyId, itemIds, defaultItemId, null);
+			} else if (StringUtils.hasText(existingUrlKey)) {
+				itemsRepository.syncUrlKeyForGoodsSkus(companyId, itemIds, defaultItemId, existingUrlKey);
+			}
 		}
 
 		boolean isCreateRelData = !Boolean.FALSE.equals(params.get("isCreateRelData"));
@@ -281,7 +327,7 @@ public class PlatformItemsAddService {
 				ctx.getCompanyId(), distributorIdForBarcode, itemId, defaultItemIdForBarcode, str(sku.get("barcode")));
 		int store = work.get("store") != null ? toInt(work.get("store")) : 0;
 		// 对齐 PHP ItemsService::saveItemStore（admin 保存为权威库存，直接 SET Redis）
-		itemStoreService.adjustBookStock(ctx.getCompanyId(), itemId, store, 0L);
+		itemStoreService.overwriteItemStore(itemId, store, 0L);
 		saveItemSpecRel(ctx.getCompanyId(), itemId, itemSpecSourceParams.get("item_spec"), specImages);
 		Map<String, Object> itemsResult = new LinkedHashMap<>();
 		itemsResult.put("item_id", itemId);

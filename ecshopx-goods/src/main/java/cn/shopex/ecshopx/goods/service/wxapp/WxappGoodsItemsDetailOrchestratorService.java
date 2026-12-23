@@ -93,6 +93,27 @@ public class WxappGoodsItemsDetailOrchestratorService {
 		this.wxappGoodsPresaleEnricher = wxappGoodsPresaleEnricher;
 	}
 
+	/**
+	 * C 端详情路径非数字段按 {@code url_key} 解析固定平台默认 SKU {@code item_id}。
+	 *
+	 * <p>供应商预览（{@code view_mode=preview}）无 {@code url_key}；非法格式、保留词、未命中统一抛出 422「商品不存在或下架」。
+	 */
+	public long resolveItemIdByUrlKeyOrThrow(long companyId, String rawSlug, String viewMode) {
+		if ("preview".equalsIgnoreCase(viewMode)) {
+			throw new ResourceException("商品不存在或下架");
+		}
+		String normalized =
+				cn.shopex.ecshopx.goods.service.items.ItemsUrlKeyValidator.normalizeForLookupOrNull(rawSlug);
+		if (normalized == null) {
+			throw new ResourceException("商品不存在或下架");
+		}
+		Long itemId = itemsRepository.findItemIdByCompanyAndUrlKey(companyId, normalized);
+		if (itemId == null || itemId < 1L) {
+			throw new ResourceException("商品不存在或下架");
+		}
+		return itemId;
+	}
+
 	public Map<String, Object> execute(HttpServletRequest request, long pathItemId, long companyId, long userId, String authorizerAppId, String viewMode,
 			Long goodsId, long distributorId, boolean needTdk) {
 		boolean preview = "preview".equalsIgnoreCase(viewMode);

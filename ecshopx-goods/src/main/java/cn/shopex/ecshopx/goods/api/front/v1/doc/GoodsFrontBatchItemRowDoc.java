@@ -39,4 +39,7 @@ public class GoodsFrontBatchItemRowDoc {
 
 	@Schema(description = "商品图（resolvePicsForListRow：JSON 数组解码/单串；可 null）", nullable = true)
 	public Object pics;
+
+	@Schema(description = "商品 URL 别名（条件输出：仅非空时下发，未设置不下发该键）", example = "openmove")
+	public String url_key;
 }

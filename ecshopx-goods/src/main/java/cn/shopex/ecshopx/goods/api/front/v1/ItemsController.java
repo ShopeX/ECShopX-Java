@@ -958,7 +958,7 @@ public class ItemsController {
 			operationId = "h5app.wxapp.goods.items.detail",
 			parameters = {
 				@Parameter(name = "item_id", in = io.swagger.v3.oas.annotations.enums.ParameterIn.PATH, required = true,
-						description = "商品 SKU id（宽松 Long；goods_id 缺省时必填有效否则 422）", example = "101", schema = @Schema(type = "string")),
+						description = "商品 SKU id 或商品 URL 别名 url_key（数字按 item_id 解析；非数字按 [a-z0-9-] slug 反查同公司默认 SKU，不合法/保留词/未命中 → 422）", example = "101", schema = @Schema(type = "string")),
 				@Parameter(name = "view_mode", in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
 						description = "视图模式（preview → 供应商 approved 预览，跳过物流富化）", example = "", schema = @Schema(type = "string")),
 				@Parameter(name = "goods_id", in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
@@ -1040,10 +1040,19 @@ public class ItemsController {
 		String authorizerAppId = parseOptionalWoaAppidFromRequest(request);
 		Long pathItemParsed = parsePathItemIdSoft(itemIdStr);
 		boolean goodsIdOverride = goodsId != null && goodsId > 0L;
-		if (!goodsIdOverride && (pathItemParsed == null || pathItemParsed < 1L)) {
-			throw new ResourceException("商品不存在或下架");
+		long pathItem = 0L;
+		if (!goodsIdOverride) {
+			if (pathItemParsed != null) {
+				if (pathItemParsed < 1L) {
+					throw new ResourceException("商品不存在或下架");
+				}
+				pathItem = pathItemParsed;
+			} else {
+				pathItem =
+						wxappGoodsItemsDetailOrchestratorService.resolveItemIdByUrlKeyOrThrow(
+								companyId, itemIdStr, viewMode);
+			}
 		}
-		long pathItem = pathItemParsed != null ? pathItemParsed : 0L;
 		long distributorId = parseDistributorIdRaw(distributorIdRaw);
 		boolean needTdk = "1".equals(isTdkRaw == null ? "" : isTdkRaw.trim());
 		Map<String, Object> data = wxappGoodsItemsDetailOrchestratorService.execute(request, pathItem, companyId, userId, authorizerAppId, viewMode, goodsId,

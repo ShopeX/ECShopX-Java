@@ -36,6 +36,9 @@ public class GoodsItemsCreateBodyDoc {
 	@Schema(description = "商品名称（必填；非空白，否则真实 400「商品名称必填」）", example = "口罩")
 	public String item_name;
 
+	@Schema(description = "商品 URL 别名（可选；仅自营平台商品生效，仅允许 [a-z0-9] 与单个连字符 -，长度 1..100，禁止纯数字及保留词 filter/batch/null/undefined；同公司唯一，仅写入最终默认 SKU 行；传空串置 NULL，非法/重复 → 422）", example = "openmove")
+	public String url_key;
+
 	@Schema(description = "商品图片（必填；JSON 数组或字符串；缺失/空白 → 真实 400「请上传商品图片」）", example = "[\"https://img/1.jpg\"]")
 	public Object pics;
 

@@ -45,7 +45,8 @@ import lombok.Data;
 					columns = {"company_id", "default_item_id", "approve_status", "item_type", "item_category"})
 		},
 		uniqueIndexes = {
-			@MpIndex(name = "uk_items_distributor_item_bn", columns = {"company_id", "distributor_id", "item_bn"})
+			@MpIndex(name = "uk_items_distributor_item_bn", columns = {"company_id", "distributor_id", "item_bn"}),
+			@MpIndex(name = "uk_company_urlkey", columns = {"company_id", "url_key"})
 		})
 public class Items {
 
@@ -76,6 +77,15 @@ public class Items {
 	/** 商品编号 */
 	@MpField(value = "item_bn", columnType = "string", length = 255, comment = "商品编号")
 	private String itemBn;
+
+	/** 商品URL别名，仅[a-z0-9-]且非纯数字，仅自营平台默认SKU设置，NULL=未设置 */
+	@MpField(
+			value = "url_key",
+			columnType = "string",
+			length = 255,
+			nullable = true,
+			comment = "商品URL别名，仅[a-z0-9-]且非纯数字，仅自营平台默认SKU设置，NULL=未设置")
+	private String urlKey;
 
 	/** 商品条形码 */
 	@MpField(value = "barcode", columnType = "text", comment = "商品条形码")
@@ -128,14 +138,6 @@ public class Items {
 	/** 预售库存（ECX-10653，单扣独立池：预售下单只扣本列） */
 	@MpField(value = "presale_stock", columnType = "integer", comment = "预售库存,单位件,范围0~999999", defaultValue = "0")
 	private Integer presaleStock = 0;
-
-	/** 冻结库存 */
-	@MpField(value = "store_frozen", columnType = "integer", comment = "冻结库存", defaultValue = "0")
-	private Integer storeFrozen = 0;
-
-	/** 冻结预售库存 */
-	@MpField(value = "presale_stock_frozen", columnType = "integer", comment = "冻结预售库存", defaultValue = "0")
-	private Integer presaleStockFrozen = 0;
 
 	/** 销量 */
 	@MpField(value = "sales", columnType = "integer", nullable = true, comment = "销量", defaultValue = "0")

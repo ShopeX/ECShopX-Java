@@ -239,6 +239,16 @@ public class GoodsRecommendMatchService {
 				salabilityResolver.resolveStore(
 						item, di, defaultSkuBySpuId, maxSkuStoreBySpuId, distributorStoreBySpuId));
 		view.put("matched_main_item_id", row.mainItemId());
+		String urlKey = item.getUrlKey();
+		if ((urlKey == null || urlKey.isBlank()) && defaultSkuBySpuId != null) {
+			Items defSku = defaultSkuBySpuId.get(goodsIdResolver.resolveGoodsId(item));
+			if (defSku != null) {
+				urlKey = defSku.getUrlKey();
+			}
+		}
+		if (urlKey != null && !urlKey.isBlank()) {
+			view.put("url_key", urlKey.trim());
+		}
 		return view;
 	}
 

@@ -43,6 +43,9 @@ public class GoodsItemsUpdateBodyDoc {
 	@Schema(description = "商品名称（必填；非空白，否则 HTTP 200 data.status_code=422「商品名称必填」）", example = "口罩")
 	public String item_name;
 
+	@Schema(description = "商品 URL 别名（可选三态：不传键保持原值并在默认 SKU 切换时自动迁移；传 null/空串显式清空为 NULL；传非空串校验 [a-z0-9-]、非纯数字、长度 1..100、非保留词且同公司唯一后写入默认 SKU 行；非法/重复 → 422）", example = "openmove")
+	public String url_key;
+
 	@Schema(description = "商品图片（必填；JSON 数组或字符串；缺失/空白 → 422「请上传商品图片」）", example = "[\"https://img/1.jpg\"]")
 	public Object pics;
 

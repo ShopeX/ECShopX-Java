@@ -98,7 +98,7 @@ public class WxappGoodsItemsBatchService {
 	}
 
 	private static final Set<String> BATCH_RESPONSE_KEYS =
-			Set.of("item_id", "item_name", "itemName", "price", "pics");
+			Set.of("item_id", "item_name", "itemName", "price", "pics", "url_key");
 
 	private static Map<String, Object> toBatchRow(Items it) {
 		Map<String, Object> m = new LinkedHashMap<>();
@@ -108,6 +108,9 @@ public class WxappGoodsItemsBatchService {
 		}
 		if (it.getSupplierId() != null && it.getSupplierId() > 0) {
 			m.put("supplier_id", it.getSupplierId());
+		}
+		if (StringUtils.hasText(it.getUrlKey())) {
+			m.put("url_key", it.getUrlKey().trim());
 		}
 		m.put("item_name", it.getItemName());
 		m.put("itemName", it.getItemName());

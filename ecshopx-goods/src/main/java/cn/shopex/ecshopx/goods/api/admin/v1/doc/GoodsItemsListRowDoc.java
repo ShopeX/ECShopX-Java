@@ -132,6 +132,9 @@ public class GoodsItemsListRowDoc {
 	@Schema(description = "商品编号（可 null）", example = "BN001", nullable = true)
 	public String item_bn;
 
+	@Schema(description = "商品 URL 别名（条件输出：仅自营平台默认 SKU 非空时下发，未设置不下发该键；多规格子 SKU 详情回填默认 SKU 值）", example = "openmove")
+	public String url_key;
+
 	@Schema(description = "商品条形码（可 null）", example = "", nullable = true)
 	public String barcode;
 

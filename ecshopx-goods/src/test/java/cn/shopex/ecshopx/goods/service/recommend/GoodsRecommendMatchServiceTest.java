@@ -113,6 +113,23 @@ class GoodsRecommendMatchServiceTest {
 		assertTrue(((List<?>) result.get("items")).isEmpty());
 	}
 
+	@Test
+	void match_recommendOutputsUrlKeyOnlyWhenPresent() {
+		stubCartRuleWithRecommend200(true);
+		Map<String, Object> withoutSlug =
+				matchService.match(1L, GoodsRecommendScene.CART, List.of(100L), 0L, List.of(), 0L, null);
+		Map<?, ?> firstRow = (Map<?, ?>) ((List<?>) withoutSlug.get("items")).get(0);
+		org.junit.jupiter.api.Assertions.assertFalse(firstRow.containsKey("url_key"));
+
+		Items defSku = item(200L, 200L);
+		defSku.setUrlKey("openmove");
+		when(salabilityResolver.loadDefaultSkus(eq(1L), any())).thenReturn(Map.of(200L, defSku));
+		Map<String, Object> withSlug =
+				matchService.match(1L, GoodsRecommendScene.CART, List.of(100L), 0L, List.of(), 0L, null);
+		Map<?, ?> slugRow = (Map<?, ?>) ((List<?>) withSlug.get("items")).get(0);
+		assertEquals("openmove", slugRow.get("url_key"));
+	}
+
 	private void stubCartRuleWithRecommend200(boolean recommendSellable) {
 		when(displaySettingService.getDisplaySetting(1L)).thenReturn(enabledCartSetting());
 		Items main = item(100L, 100L);
