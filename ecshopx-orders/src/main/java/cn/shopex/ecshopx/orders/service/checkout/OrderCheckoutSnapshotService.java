@@ -118,6 +118,14 @@ public class OrderCheckoutSnapshotService {
 		return snap;
 	}
 
+	public OrderCheckoutSnapshot requireBySnapshotId(long snapshotId) {
+		OrderCheckoutSnapshot snap = mapper.selectById(snapshotId);
+		if (snap == null) {
+			throw new ResourceException("结算快照不存在");
+		}
+		return snap;
+	}
+
 	private static Optional<OrderCheckoutSnapshot> activePayingSnapshot(
 			Optional<OrderCheckoutSnapshot> active) {
 		if (active.isPresent()

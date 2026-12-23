@@ -21,6 +21,9 @@ import cn.shopex.ecshopx.common.resource.OrderCouponResourcePort;
 import cn.shopex.ecshopx.common.resource.OrderPointResourcePort;
 import cn.shopex.ecshopx.common.resource.OrderQuotaResourcePort;
 import cn.shopex.ecshopx.orders.domain.NormalOrders;
+import cn.shopex.ecshopx.orders.domain.Trade;
+import cn.shopex.ecshopx.orders.mapper.TradeMapper;
+import cn.shopex.ecshopx.orders.service.checkout.OrderCheckoutMaterializeService;
 import cn.shopex.ecshopx.orders.service.resource.OrderFulfillResourceService;
 import cn.shopex.ecshopx.orders.service.resource.OrderPaidAssetConfirmService;
 import cn.shopex.ecshopx.orders.domain.NormalOrdersItems;
@@ -78,6 +81,8 @@ public class OrdersTradeFinishNormalOrderPaySuccessApplyService {
 	private final ThirdPartyTradeUpdateDispatchPublisher thirdPartyTradeUpdateDispatchPublisher;
 	private final OrderPaidAssetConfirmService orderPaidAssetConfirmService;
 	private OrderFulfillResourceService orderFulfillResourceService;
+	private TradeMapper tradeMapper;
+	private OrderCheckoutMaterializeService orderCheckoutMaterializeService;
 
 	public OrdersTradeFinishNormalOrderPaySuccessApplyService(
 			NormalOrdersMapper normalOrdersMapper,
@@ -127,6 +132,17 @@ public class OrdersTradeFinishNormalOrderPaySuccessApplyService {
 		this.orderFulfillResourceService = orderFulfillResourceService;
 	}
 
+	@Autowired
+	public void setTradeMapper(TradeMapper tradeMapper) {
+		this.tradeMapper = tradeMapper;
+	}
+
+	@Autowired
+	public void setOrderCheckoutMaterializeService(
+			OrderCheckoutMaterializeService orderCheckoutMaterializeService) {
+		this.orderCheckoutMaterializeService = orderCheckoutMaterializeService;
+	}
+
 	/**
 	 * When trade finish indicates a successful mall normal-order payment, transitions {@code NOTPAY} or
 	 * {@code PART_PAYMENT} rows to the trade-success status and returns the async follow-up payload; otherwise
@@ -145,6 +161,7 @@ public class OrdersTradeFinishNormalOrderPaySuccessApplyService {
 		if (!"SUCCESS".equals(trim(tradeFinishPayload.get("trade_state")))) {
 			return Optional.empty();
 		}
+		maybeMaterializeCheckoutSnapshot(tradeFinishPayload);
 		Long companyId = longFrom(tradeFinishPayload.get("company_id"));
 		Long orderId = longFrom(tradeFinishPayload.get("order_id"));
 		if (companyId == null || companyId <= 0L || orderId == null || orderId <= 0L) {
@@ -708,5 +725,20 @@ public class OrdersTradeFinishNormalOrderPaySuccessApplyService {
 		} catch (NumberFormatException e) {
 			return null;
 		}
+	}
+
+	private void maybeMaterializeCheckoutSnapshot(Map<String, Object> tradeFinishPayload) {
+		if (orderCheckoutMaterializeService == null || tradeMapper == null) {
+			return;
+		}
+		String tradeId = trim(tradeFinishPayload.get("trade_id"));
+		if (tradeId.isEmpty()) {
+			return;
+		}
+		Trade trade = tradeMapper.selectById(tradeId);
+		if (trade == null || trade.getSnapshotId() == null || trade.getSnapshotId() <= 0L) {
+			return;
+		}
+		orderCheckoutMaterializeService.onPaidTrade(trade);
 	}
 }

@@ -112,6 +112,9 @@ public class OrdersTradeFinishReconcileService {
 									.eq(NormalOrders::getOrderId, orderId)
 									.last("LIMIT 1"));
 			if (order == null) {
+				if (isCheckoutSnapshotTrade(tradeRow)) {
+					return paySuccessApplyService.markPayedIfNeeded(applyPayload);
+				}
 				log.debug("trade_finish_reconcile_order_missing order_id={} company_id={}", orderId, companyId);
 				return Optional.empty();
 			}
@@ -286,9 +289,18 @@ public class OrdersTradeFinishReconcileService {
 		return Optional.of(tradeToMap(t));
 	}
 
+	private boolean isCheckoutSnapshotTrade(Map<String, Object> tradeRow) {
+		if (tradeRow == null) {
+			return false;
+		}
+		Trade loaded = tradeMapper.selectById(trim(tradeRow.get("trade_id")));
+		return loaded != null && loaded.getSnapshotId() != null && loaded.getSnapshotId() > 0L;
+	}
+
 	private static Map<String, Object> tradeToMap(Trade t) {
 		Map<String, Object> m = new LinkedHashMap<>();
 		m.put("trade_id", t.getTradeId());
+		m.put("snapshot_id", t.getSnapshotId());
 		m.put("pay_type", t.getPayType());
 		m.put("fee_type", t.getFeeType());
 		m.put("cur_fee_type", t.getCurFeeType());
