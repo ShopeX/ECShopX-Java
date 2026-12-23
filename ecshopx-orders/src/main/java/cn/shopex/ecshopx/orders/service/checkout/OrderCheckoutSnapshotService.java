@@ -241,6 +241,14 @@ public class OrderCheckoutSnapshotService {
 		mapper.updateById(patch);
 	}
 
+	public void updateParamsJson(long snapshotId, String paramsJson) {
+		OrderCheckoutSnapshot patch = new OrderCheckoutSnapshot();
+		patch.setSnapshotId(snapshotId);
+		patch.setParamsJson(paramsJson);
+		patch.setUpdatedAt(Instant.now().getEpochSecond());
+		mapper.updateById(patch);
+	}
+
 	public OrderCheckoutSnapshot requireByTradeId(String tradeId) {
 		OrderCheckoutSnapshot snap = mapper.selectOne(new LambdaQueryWrapper<OrderCheckoutSnapshot>()
 				.eq(OrderCheckoutSnapshot::getTradeId, tradeId)

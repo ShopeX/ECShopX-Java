@@ -125,9 +125,12 @@ public class OrderCheckoutReplaceService {
 			throw new ResourceException("结算快照不存在");
 		}
 		if (!isMaterialChange(oldSnap, currentPage)) {
-			String merged = mergeOrderDataJson(oldSnap.getOrderDataJson(), currentPage);
-			snapshotService.updateOrderDataJson(oldSnap.getSnapshotId(), merged);
-			oldSnap.setOrderDataJson(merged);
+			String mergedOrderData = mergeOrderDataJson(oldSnap.getOrderDataJson(), currentPage);
+			snapshotService.updateOrderDataJson(oldSnap.getSnapshotId(), mergedOrderData);
+			oldSnap.setOrderDataJson(mergedOrderData);
+			String mergedParams = resolveParamsJson(currentPage);
+			snapshotService.updateParamsJson(oldSnap.getSnapshotId(), mergedParams);
+			oldSnap.setParamsJson(mergedParams);
 			return ReplaceResult.ok(oldSnap);
 		}
 		return replaceWithMaterialChange(oldSnap, currentPage);
@@ -205,19 +208,47 @@ public class OrderCheckoutReplaceService {
 		if (!Objects.equals(normalize(oldFingerprint), normalize(newFingerprint))) {
 			return true;
 		}
-		if (!Objects.equals(lineFingerprint(oldParams), lineFingerprint(currentPage))
-				|| !Objects.equals(lineFingerprint(oldOrderData), lineFingerprint(currentPage))) {
+		if (!Objects.equals(lineFingerprintMerged(oldParams, oldOrderData), lineFingerprint(currentPage))) {
 			return true;
 		}
-		if (!Objects.equals(couponFingerprint(oldParams), couponFingerprint(currentPage))
-				|| !Objects.equals(couponFingerprint(oldOrderData), couponFingerprint(currentPage))) {
+		if (!Objects.equals(couponFingerprintMerged(oldParams, oldOrderData), couponFingerprint(currentPage))) {
 			return true;
 		}
-		if (!Objects.equals(pointValue(oldParams), pointValue(currentPage))
-				|| !Objects.equals(pointValue(oldOrderData), pointValue(currentPage))) {
+		if (!Objects.equals(pointValueMerged(oldParams, oldOrderData), pointValue(currentPage))) {
 			return true;
 		}
-		return false;
+		String oldWarehouse = warehouseStoreFingerprint(oldParams, oldOrderData);
+		String newWarehouse = warehouseStoreFingerprint(currentPage);
+		return !Objects.equals(oldWarehouse, newWarehouse);
+	}
+
+	private static String warehouseStoreFingerprint(Map<String, Object>... sources) {
+		TreeSet<String> parts = new TreeSet<>();
+		if (sources != null) {
+			for (Map<String, Object> source : sources) {
+				collectWarehouseStoreKeys(source, parts);
+			}
+		}
+		return String.join("|", parts);
+	}
+
+	private static final Set<String> WAREHOUSE_STORE_KEYS =
+			Set.of("distributor_id", "shop_id", "receipt_type", "warehouse_id", "store_id");
+
+	private static void collectWarehouseStoreKeys(Map<String, Object> source, TreeSet<String> parts) {
+		if (source == null || source.isEmpty()) {
+			return;
+		}
+		for (String key : WAREHOUSE_STORE_KEYS) {
+			Object raw = source.get(key);
+			if (raw == null) {
+				continue;
+			}
+			String value = String.valueOf(raw).trim();
+			if (!value.isEmpty()) {
+				parts.add(key + "=" + value);
+			}
+		}
 	}
 
 	private Trade loadTrade(String tradeId) {
@@ -312,6 +343,30 @@ public class OrderCheckoutReplaceService {
 		} catch (JsonProcessingException e) {
 			throw new IllegalStateException("Invalid checkout payload", e);
 		}
+	}
+
+	private static String lineFingerprintMerged(Map<String, Object> a, Map<String, Object> b) {
+		String fromA = lineFingerprint(a);
+		if (!fromA.isEmpty()) {
+			return fromA;
+		}
+		return lineFingerprint(b);
+	}
+
+	private static String couponFingerprintMerged(Map<String, Object> a, Map<String, Object> b) {
+		String fromA = couponFingerprint(a);
+		if (!fromA.isEmpty()) {
+			return fromA;
+		}
+		return couponFingerprint(b);
+	}
+
+	private static Integer pointValueMerged(Map<String, Object> a, Map<String, Object> b) {
+		Integer fromA = pointValue(a);
+		if (fromA != null) {
+			return fromA;
+		}
+		return pointValue(b);
 	}
 
 	private static String lineFingerprint(Map<String, Object> source) {

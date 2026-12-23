@@ -149,6 +149,46 @@ class OrderCheckoutReplaceServiceTest {
 	}
 
 	@Test
+	void differentDistributorIdIsMaterialReplace() {
+		OrderCheckoutSnapshot oldSnap = snap(11L, 100, "A");
+		oldSnap.setOrderDataJson("{\"fingerprint\":\"A\",\"distributor_id\":1,\"items\":[{\"item_id\":1,\"num\":1}]}");
+		when(closePort.closeUnpaidTrade(1L, "wxpay", "T1")).thenReturn(CloseOutcome.CLOSED);
+		OrderCheckoutSnapshot neu = snap(12L, 100, "A");
+		when(snapshotService.createPayingSnapshot(
+						anyLong(), anyLong(), any(), any(), anyInt(), anyLong(), any(), any()))
+				.thenReturn(neu);
+		service.repay(
+				oldSnap,
+				Map.of("total_fee", 100, "fingerprint", "A", "distributor_id", 2, "items", List.of(Map.of("item_id", 1, "num", 1))));
+		verify(closePort).closeUnpaidTrade(1L, "wxpay", "T1");
+		verify(resourceService).occupy(neu);
+	}
+
+	@Test
+	void sameDistributorAddressOnlyIsNonMaterial() {
+		OrderCheckoutSnapshot oldSnap = snap(11L, 100, "A");
+		oldSnap.setOrderDataJson(
+				"{\"fingerprint\":\"A\",\"distributor_id\":1,\"items\":[{\"item_id\":1,\"num\":1}]}");
+		OrderCheckoutReplaceService.ReplaceResult result =
+				service.repay(
+						oldSnap,
+						Map.of(
+								"total_fee",
+								100,
+								"fingerprint",
+								"A",
+								"distributor_id",
+								1,
+								"receiver_address",
+								"new addr",
+								"items",
+								List.of(Map.of("item_id", 1, "num", 1))));
+		verify(closePort, never()).closeUnpaidTrade(anyLong(), any(), any());
+		assertFalse(result.needPopup());
+		assertEquals(11L, result.snapshot().getSnapshotId());
+	}
+
+	@Test
 	void payTypeChangeIsMaterialAndClosesOldTrade() {
 		OrderCheckoutSnapshot oldSnap = snap(11L, 100, "A");
 		when(closePort.closeUnpaidTrade(1L, "wxpay", "T1")).thenReturn(CloseOutcome.CLOSED);

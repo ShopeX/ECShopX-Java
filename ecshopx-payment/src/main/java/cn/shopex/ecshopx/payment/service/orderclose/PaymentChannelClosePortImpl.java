@@ -27,14 +27,20 @@ public class PaymentChannelClosePortImpl implements PaymentChannelClosePort {
 
 	private final WxpayChannelCloseClient wxpayClient;
 	private final AlipayChannelCloseClient alipayClient;
+	private final AdapayChannelCloseClient adapayClient;
+	private final BspayChannelCloseClient bspayClient;
 	private final ObjectProvider<OrderSuccessTradeReadPort> orderSuccessTradeReadPort;
 
 	public PaymentChannelClosePortImpl(
 			WxpayChannelCloseClient wxpayClient,
 			AlipayChannelCloseClient alipayClient,
+			AdapayChannelCloseClient adapayClient,
+			BspayChannelCloseClient bspayClient,
 			ObjectProvider<OrderSuccessTradeReadPort> orderSuccessTradeReadPort) {
 		this.wxpayClient = wxpayClient;
 		this.alipayClient = alipayClient;
+		this.adapayClient = adapayClient;
+		this.bspayClient = bspayClient;
 		this.orderSuccessTradeReadPort = orderSuccessTradeReadPort;
 	}
 
@@ -49,6 +55,12 @@ public class PaymentChannelClosePortImpl implements PaymentChannelClosePort {
 		}
 		if (pt.startsWith("alipay")) {
 			return alipayClient.closeOrQuery(companyId, tradeId);
+		}
+		if ("adapay".equals(pt)) {
+			return adapayClient.closeOrQuery(companyId, tradeId);
+		}
+		if ("bspay".equals(pt)) {
+			return bspayClient.closeOrQuery(companyId, tradeId);
 		}
 		return CloseOutcome.STILL_UNPAID;
 	}

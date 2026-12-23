@@ -22,6 +22,7 @@ import cn.shopex.ecshopx.common.resource.OrderStockResourcePort;
 import cn.shopex.ecshopx.employeepurchase.domain.Activities;
 import cn.shopex.ecshopx.employeepurchase.service.passphrase.EmployeePurchasePassphraseOrderService;
 import cn.shopex.ecshopx.employeepurchase.support.PurchaseModeSupport;
+import cn.shopex.ecshopx.orders.service.checkout.OrderCheckoutMaterializeFlags;
 import cn.shopex.ecshopx.orders.service.resource.OrderResourceLineFactory;
 import java.util.List;
 import java.util.Map;
@@ -90,7 +91,11 @@ public class EmployeePurchaseOrderMinusItemStoreService {
 				p.getOrdersInsertResult() == null ? null : p.getOrdersInsertResult().get("order_id"),
 				longVal(od.get("order_id"), 0L));
 		List<OrderResourceLine> lines = orderResourceLineFactory.fromCreateParams(p);
-		orderStockResourcePort.freezeStock(companyId, orderId, lines);
+		boolean stockFrozenAtCheckout =
+				Boolean.TRUE.equals(pr.get(OrderCheckoutMaterializeFlags.CHECKOUT_SNAPSHOT_STOCK_FROZEN));
+		if (!stockFrozenAtCheckout) {
+			orderStockResourcePort.freezeStock(companyId, orderId, lines);
+		}
 		writeFreezeSplitOntoItems(od, lines);
 
 		int deductFee;

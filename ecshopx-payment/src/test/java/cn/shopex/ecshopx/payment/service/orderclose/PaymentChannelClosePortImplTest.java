@@ -30,6 +30,8 @@ class PaymentChannelClosePortImplTest {
 
 	@Mock private WxpayChannelCloseClient wxpayClient;
 	@Mock private AlipayChannelCloseClient alipayClient;
+	@Mock private AdapayChannelCloseClient adapayClient;
+	@Mock private BspayChannelCloseClient bspayClient;
 	@InjectMocks private PaymentChannelClosePortImpl port;
 
 	@Test
@@ -42,5 +44,28 @@ class PaymentChannelClosePortImplTest {
 	void wechatAlreadyPaidReturnsAlreadyPaid() {
 		when(wxpayClient.closeOrQuery(1L, "T3")).thenReturn(CloseOutcome.ALREADY_PAID);
 		assertEquals(CloseOutcome.ALREADY_PAID, port.closeUnpaidTrade(1L, "wxpayjs", "T3"));
+	}
+
+	@Test
+	void adapayUnpaidCloseReturnsClosed() {
+		when(adapayClient.closeOrQuery(1L, "T4")).thenReturn(CloseOutcome.CLOSED);
+		assertEquals(CloseOutcome.CLOSED, port.closeUnpaidTrade(1L, "adapay", "T4"));
+	}
+
+	@Test
+	void adapayAlreadyPaidReturnsAlreadyPaid() {
+		when(adapayClient.closeOrQuery(1L, "T5")).thenReturn(CloseOutcome.ALREADY_PAID);
+		assertEquals(CloseOutcome.ALREADY_PAID, port.closeUnpaidTrade(1L, "adapay", "T5"));
+	}
+
+	@Test
+	void bspayDelegatesToClient() {
+		when(bspayClient.closeOrQuery(1L, "T6")).thenReturn(CloseOutcome.STILL_UNPAID);
+		assertEquals(CloseOutcome.STILL_UNPAID, port.closeUnpaidTrade(1L, "bspay", "T6"));
+	}
+
+	@Test
+	void hfpayStaysFailClosedWithoutCloseApi() {
+		assertEquals(CloseOutcome.STILL_UNPAID, port.closeUnpaidTrade(1L, "hfpay", "T7"));
 	}
 }

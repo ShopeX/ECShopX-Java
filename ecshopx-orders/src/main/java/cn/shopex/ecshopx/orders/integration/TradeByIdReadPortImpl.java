@@ -54,6 +54,9 @@ public class TradeByIdReadPortImpl implements TradeByIdReadPort {
 		m.put("trade_source_type", trade.getTradeSourceType() == null ? "" : trade.getTradeSourceType());
 		m.put("company_id", trade.getCompanyId());
 		m.put("order_id", trade.getOrderId());
+		m.put("transaction_id", trade.getTransactionId() == null ? "" : trade.getTransactionId());
+		m.put("bspay_req_date", trade.getBspayReqDate() == null ? "" : trade.getBspayReqDate());
+		m.put("pay_type", trade.getPayType() == null ? "" : trade.getPayType());
 		return Optional.of(m);
 	}
 }

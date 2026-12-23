@@ -107,9 +107,11 @@ public class OrderCheckoutPayService {
 
 			Map<String, Object> currentPage =
 					buildCurrentPage(payType, totalFee, snapshotPayFee, paramsJson, orderDataJson);
-			if (!retryAfterPayFailure
-					&& OrderCheckoutSnapshotStatus.PAYING.equals(snap.getStatus())
-					&& StringUtils.hasText(snap.getTradeId())) {
+			boolean shouldRepay =
+					retryAfterPayFailure
+							|| (OrderCheckoutSnapshotStatus.PAYING.equals(snap.getStatus())
+									&& StringUtils.hasText(snap.getTradeId()));
+			if (shouldRepay) {
 				OrderCheckoutReplaceService.ReplaceResult replaced =
 						replaceService.repay(snap, currentPage);
 				if (replaced.needPopup()) {
@@ -178,8 +180,8 @@ public class OrderCheckoutPayService {
 			boolean retryAfterPayFailure,
 			boolean reuseExistingPayment,
 			boolean newSnapshotFromReplace) {
-		if (continueAfterPaidPopup || reuseExistingPayment || newSnapshotFromReplace) {
-			return retryAfterPayFailure;
+		if (newSnapshotFromReplace || continueAfterPaidPopup || reuseExistingPayment) {
+			return false;
 		}
 		return true;
 	}

@@ -76,6 +76,7 @@ public class OrderCheckoutMaterializePersistGateway implements OrderPersistGatew
 			return;
 		}
 		NormalOrderCreateParams p = paramsFromSnapshot(snap);
+		p.getParams().put(OrderCheckoutMaterializeFlags.CHECKOUT_SNAPSHOT_STOCK_FROZEN, Boolean.TRUE);
 		normalOrderPointDeductFormatter.applyIfNeeded(p);
 		normalOrderMarkdownApplyService.applyIfMarkdownPresent(p);
 		normalOrderCreatePrePersistEnrichmentService.applyBeforePersist(p);
