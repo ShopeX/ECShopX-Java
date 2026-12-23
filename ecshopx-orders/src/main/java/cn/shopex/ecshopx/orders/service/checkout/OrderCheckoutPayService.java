@@ -12,7 +12,6 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Optional;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
@@ -24,6 +23,7 @@ public class OrderCheckoutPayService {
 
 	private final OrderCheckoutSnapshotService snapshotService;
 	private final OrderCheckoutResourceService resourceService;
+	private final OrderCheckoutReplaceService replaceService;
 	private final OrdersPaymentDoPaymentService paymentService;
 	private final OrderValiditySettingRedisReadService validitySettingReadService;
 	private final TradeMapper tradeMapper;
@@ -32,12 +32,14 @@ public class OrderCheckoutPayService {
 	public OrderCheckoutPayService(
 			OrderCheckoutSnapshotService snapshotService,
 			OrderCheckoutResourceService resourceService,
+			OrderCheckoutReplaceService replaceService,
 			OrdersPaymentDoPaymentService paymentService,
 			OrderValiditySettingRedisReadService validitySettingReadService,
 			TradeMapper tradeMapper,
 			ObjectMapper objectMapper) {
 		this.snapshotService = snapshotService;
 		this.resourceService = resourceService;
+		this.replaceService = replaceService;
 		this.paymentService = paymentService;
 		this.validitySettingReadService = validitySettingReadService;
 		this.tradeMapper = tradeMapper;
@@ -58,14 +60,33 @@ public class OrderCheckoutPayService {
 				resolveOrCreateSnapshot(
 						companyId, userId, payType, totalFee, expireAt, paramsJson, orderDataJson);
 		OrderCheckoutSnapshot snap = resolved.snapshot();
+		long snapshotIdBeforeRepay = snap.getSnapshotId();
 
+		Map<String, Object> currentPage =
+				buildCurrentPage(totalFee, paramsJson, orderDataJson);
+		if (!resolved.retryAfterPayFailure()
+				&& OrderCheckoutSnapshotStatus.PAYING.equals(snap.getStatus())
+				&& StringUtils.hasText(snap.getTradeId())
+				&& replaceService != null) {
+			OrderCheckoutReplaceService.ReplaceResult replaced =
+					replaceService.repay(snap, currentPage);
+			if (replaced.needPopup()) {
+				Map<String, Object> popup = new LinkedHashMap<>();
+				popup.put("need_popup", true);
+				popup.put("old_order_id", replaced.oldOrderId());
+				return popup;
+			}
+			snap = replaced.snapshot();
+		}
+
+		boolean newSnapshotFromReplace = snap.getSnapshotId() != snapshotIdBeforeRepay;
 		boolean reuseExistingPayment =
 				!resolved.retryAfterPayFailure()
 						&& OrderCheckoutSnapshotStatus.PAYING.equals(snap.getStatus())
 						&& StringUtils.hasText(snap.getTradeId())
-						&& !contentSubstantiallyChanged(snap, totalFee, payType, paramsJson, orderDataJson);
+						&& !newSnapshotFromReplace;
 
-		if (!reuseExistingPayment) {
+		if (!reuseExistingPayment && !newSnapshotFromReplace) {
 			try {
 				resourceService.occupy(snap);
 			} catch (RuntimeException ex) {
@@ -173,20 +194,28 @@ public class OrderCheckoutPayService {
 		return Instant.now().getEpochSecond() + minutes * 60L;
 	}
 
-	private static boolean contentSubstantiallyChanged(
-			OrderCheckoutSnapshot snap,
-			int totalFee,
-			String payType,
-			String paramsJson,
-			String orderDataJson) {
-		if (snap.getTotalFee() != null && snap.getTotalFee() != totalFee) {
-			return true;
+	private Map<String, Object> buildCurrentPage(int totalFee, String paramsJson, String orderDataJson) {
+		Map<String, Object> page = new LinkedHashMap<>();
+		page.put("total_fee", totalFee);
+		mergeJsonInto(page, paramsJson);
+		mergeJsonInto(page, orderDataJson);
+		return page;
+	}
+
+	private void mergeJsonInto(Map<String, Object> target, String raw) {
+		if (raw == null || raw.isBlank()) {
+			return;
 		}
-		if (snap.getPayType() != null && payType != null && !snap.getPayType().equalsIgnoreCase(payType)) {
-			return true;
+		ObjectMapper mapper = objectMapper != null ? objectMapper : FALLBACK_JSON;
+		try {
+			@SuppressWarnings("unchecked")
+			Map<String, Object> parsed = mapper.readValue(raw, LinkedHashMap.class);
+			if (parsed != null) {
+				target.putAll(parsed);
+			}
+		} catch (JsonProcessingException e) {
+			throw new IllegalStateException("Invalid checkout payload", e);
 		}
-		return !Objects.equals(nullToEmpty(snap.getParamsJson()), nullToEmpty(paramsJson))
-				|| !Objects.equals(nullToEmpty(snap.getOrderDataJson()), nullToEmpty(orderDataJson));
 	}
 
 	private String toJson(Object value) {

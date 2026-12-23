@@ -1,0 +1,290 @@
+package cn.shopex.ecshopx.orders.service.checkout;
+
+import cn.shopex.ecshopx.common.exception.ResourceException;
+import cn.shopex.ecshopx.orders.domain.OrderCheckoutSnapshot;
+import cn.shopex.ecshopx.orders.domain.Trade;
+import cn.shopex.ecshopx.orders.mapper.TradeMapper;
+import cn.shopex.ecshopx.payment.service.orderclose.CloseOutcome;
+import cn.shopex.ecshopx.payment.service.orderclose.PaymentChannelClosePort;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.TreeSet;
+import org.springframework.stereotype.Service;
+import org.springframework.util.StringUtils;
+
+@Service
+public class OrderCheckoutReplaceService {
+
+	private static final ObjectMapper FALLBACK_JSON = new ObjectMapper();
+
+	private final PaymentChannelClosePort closePort;
+	private final OrderCheckoutResourceService resourceService;
+	private final OrderCheckoutSnapshotService snapshotService;
+	private final OrderCheckoutMaterializeService materializeService;
+	private final TradeMapper tradeMapper;
+	private final ObjectMapper objectMapper;
+
+	public OrderCheckoutReplaceService(
+			PaymentChannelClosePort closePort,
+			OrderCheckoutResourceService resourceService,
+			OrderCheckoutSnapshotService snapshotService,
+			OrderCheckoutMaterializeService materializeService,
+			TradeMapper tradeMapper,
+			ObjectMapper objectMapper) {
+		this.closePort = closePort;
+		this.resourceService = resourceService;
+		this.snapshotService = snapshotService;
+		this.materializeService = materializeService;
+		this.tradeMapper = tradeMapper;
+		this.objectMapper = objectMapper;
+	}
+
+	public ReplaceResult repay(OrderCheckoutSnapshot oldSnap, Map<String, Object> currentPage) {
+		if (oldSnap == null) {
+			throw new ResourceException("结算快照不存在");
+		}
+		if (!isMaterialChange(oldSnap, currentPage)) {
+			String merged = mergeOrderDataJson(oldSnap.getOrderDataJson(), currentPage);
+			snapshotService.updateOrderDataJson(oldSnap.getSnapshotId(), merged);
+			oldSnap.setOrderDataJson(merged);
+			return ReplaceResult.ok(oldSnap);
+		}
+		return replaceWithMaterialChange(oldSnap, currentPage);
+	}
+
+	private ReplaceResult replaceWithMaterialChange(
+			OrderCheckoutSnapshot oldSnap, Map<String, Object> currentPage) {
+		if (StringUtils.hasText(oldSnap.getTradeId())) {
+			CloseOutcome outcome =
+					closePort.closeUnpaidTrade(
+							oldSnap.getCompanyId(), oldSnap.getPayType(), oldSnap.getTradeId());
+			if (outcome == CloseOutcome.STILL_UNPAID) {
+				throw new ResourceException("关闭旧支付失败，请稍后重试");
+			}
+			if (outcome == CloseOutcome.ALREADY_PAID) {
+				Trade trade = loadTrade(oldSnap.getTradeId());
+				if (trade != null) {
+					materializeService.onPaidTrade(trade);
+				}
+				return ReplaceResult.popup(oldSnap.getReservedOrderId(), oldSnap);
+			}
+		}
+		resourceService.releaseUnconfirmed(oldSnap);
+		snapshotService.markStatus(oldSnap.getSnapshotId(), OrderCheckoutSnapshotStatus.VOIDED);
+		int totalFee = intVal(currentPage.get("total_fee"), oldSnap.getTotalFee());
+		String orderDataJson = toJson(mergeOrderDataMap(oldSnap.getOrderDataJson(), currentPage));
+		String scope =
+				StringUtils.hasText(oldSnap.getScope())
+						? oldSnap.getScope()
+						: OrderCheckoutSnapshotStatus.SCOPE_FRONT;
+		long expireAt =
+				oldSnap.getExpireAt() != null && oldSnap.getExpireAt() > 0L
+						? oldSnap.getExpireAt()
+						: 0L;
+		OrderCheckoutSnapshot neu =
+				snapshotService.createPayingSnapshot(
+						oldSnap.getCompanyId(),
+						oldSnap.getUserId(),
+						scope,
+						oldSnap.getPayType(),
+						totalFee,
+						expireAt,
+						nullToEmpty(oldSnap.getParamsJson()),
+						orderDataJson);
+		try {
+			resourceService.occupy(neu);
+		} catch (RuntimeException ex) {
+			snapshotService.markStatus(neu.getSnapshotId(), OrderCheckoutSnapshotStatus.VOIDED);
+			throw ex;
+		}
+		return ReplaceResult.ok(neu);
+	}
+
+	boolean isMaterialChange(OrderCheckoutSnapshot oldSnap, Map<String, Object> currentPage) {
+		int newFee = intVal(currentPage.get("total_fee"), oldSnap.getTotalFee());
+		if (oldSnap.getTotalFee() != null && oldSnap.getTotalFee() != newFee) {
+			return true;
+		}
+		Map<String, Object> oldOrderData = parseJsonMap(oldSnap.getOrderDataJson());
+		Map<String, Object> oldParams = parseJsonMap(oldSnap.getParamsJson());
+		String oldFingerprint = str(oldOrderData.get("fingerprint"));
+		String newFingerprint = str(currentPage.get("fingerprint"));
+		if (!Objects.equals(normalize(oldFingerprint), normalize(newFingerprint))) {
+			return true;
+		}
+		if (!Objects.equals(lineFingerprint(oldParams), lineFingerprint(currentPage))
+				|| !Objects.equals(lineFingerprint(oldOrderData), lineFingerprint(currentPage))) {
+			return true;
+		}
+		if (!Objects.equals(couponFingerprint(oldParams), couponFingerprint(currentPage))
+				|| !Objects.equals(couponFingerprint(oldOrderData), couponFingerprint(currentPage))) {
+			return true;
+		}
+		if (!Objects.equals(pointValue(oldParams), pointValue(currentPage))
+				|| !Objects.equals(pointValue(oldOrderData), pointValue(currentPage))) {
+			return true;
+		}
+		return false;
+	}
+
+	private Trade loadTrade(String tradeId) {
+		if (tradeMapper == null || !StringUtils.hasText(tradeId)) {
+			return null;
+		}
+		return tradeMapper.selectById(tradeId.trim());
+	}
+
+	private static String mergeOrderDataJson(String existingJson, Map<String, Object> currentPage) {
+		Map<String, Object> merged = mergeOrderDataMap(existingJson, currentPage);
+		ObjectMapper mapper = FALLBACK_JSON;
+		try {
+			return mapper.writeValueAsString(merged);
+		} catch (JsonProcessingException e) {
+			throw new IllegalStateException("Invalid checkout order data", e);
+		}
+	}
+
+	private static Map<String, Object> mergeOrderDataMap(String existingJson, Map<String, Object> currentPage) {
+		Map<String, Object> merged = new LinkedHashMap<>(parseJsonMap(existingJson));
+		if (currentPage != null) {
+			merged.putAll(currentPage);
+		}
+		return merged;
+	}
+
+	private static Map<String, Object> parseJsonMap(String raw) {
+		if (raw == null || raw.isBlank()) {
+			return new LinkedHashMap<>();
+		}
+		try {
+			Map<String, Object> parsed =
+					FALLBACK_JSON.readValue(raw, new TypeReference<LinkedHashMap<String, Object>>() {});
+			return parsed != null ? parsed : new LinkedHashMap<>();
+		} catch (JsonProcessingException e) {
+			return new LinkedHashMap<>();
+		}
+	}
+
+	private String toJson(Map<String, Object> map) {
+		ObjectMapper mapper = objectMapper != null ? objectMapper : FALLBACK_JSON;
+		try {
+			return mapper.writeValueAsString(map);
+		} catch (JsonProcessingException e) {
+			throw new IllegalStateException("Invalid checkout payload", e);
+		}
+	}
+
+	private static String lineFingerprint(Map<String, Object> source) {
+		if (source == null || source.isEmpty()) {
+			return "";
+		}
+		Object lines = source.get("lines");
+		if (lines == null) {
+			lines = source.get("items");
+		}
+		if (!(lines instanceof List<?> list)) {
+			return "";
+		}
+		List<String> parts = new ArrayList<>();
+		for (Object row : list) {
+			if (!(row instanceof Map<?, ?> map)) {
+				continue;
+			}
+			Object itemId = map.get("item_id");
+			if (itemId == null) {
+				itemId = map.get("itemId");
+			}
+			Object num = map.get("num");
+			if (itemId != null && num != null) {
+				parts.add(String.valueOf(itemId) + "x" + num);
+			}
+		}
+		parts.sort(String::compareTo);
+		return String.join(",", parts);
+	}
+
+	private static String couponFingerprint(Map<String, Object> source) {
+		if (source == null || source.isEmpty()) {
+			return "";
+		}
+		TreeSet<String> codes = new TreeSet<>();
+		collectCouponCodes(source.get("coupon_codes"), codes);
+		collectCouponCodes(source.get("couponCodes"), codes);
+		collectCouponCodes(source.get("coupons"), codes);
+		return String.join(",", codes);
+	}
+
+	private static void collectCouponCodes(Object raw, TreeSet<String> codes) {
+		if (raw instanceof List<?> list) {
+			for (Object item : list) {
+				if (item != null) {
+					String code = String.valueOf(item).trim();
+					if (!code.isEmpty()) {
+						codes.add(code);
+					}
+				}
+			}
+		}
+	}
+
+	private static Integer pointValue(Map<String, Object> source) {
+		if (source == null || source.isEmpty()) {
+			return null;
+		}
+		Object point = source.get("point");
+		if (point == null) {
+			point = source.get("points");
+		}
+		if (point == null) {
+			point = source.get("use_point");
+		}
+		if (point == null) {
+			return null;
+		}
+		return intVal(point, 0);
+	}
+
+	private static String normalize(String s) {
+		return s == null ? "" : s.trim();
+	}
+
+	private static String nullToEmpty(String s) {
+		return s == null ? "" : s;
+	}
+
+	private static int intVal(Object o, Integer defaultValue) {
+		int fallback = defaultValue != null ? defaultValue : 0;
+		if (o == null) {
+			return fallback;
+		}
+		if (o instanceof Number n) {
+			return n.intValue();
+		}
+		try {
+			return Integer.parseInt(String.valueOf(o).trim());
+		} catch (NumberFormatException e) {
+			return fallback;
+		}
+	}
+
+	private static String str(Object o) {
+		return o == null ? "" : String.valueOf(o).trim();
+	}
+
+	public record ReplaceResult(OrderCheckoutSnapshot snapshot, boolean needPopup, Long oldOrderId) {
+
+		public static ReplaceResult ok(OrderCheckoutSnapshot snapshot) {
+			return new ReplaceResult(snapshot, false, null);
+		}
+
+		public static ReplaceResult popup(long oldOrderId, OrderCheckoutSnapshot snapshot) {
+			return new ReplaceResult(snapshot, true, oldOrderId);
+		}
+	}
+}
