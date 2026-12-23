@@ -43,17 +43,20 @@ public class ItemsAttributesUpdateService {
 	private final ItemsAttributeValuesRepository itemsAttributeValuesRepository;
 	private final ItemRelAttributesRepository itemRelAttributesRepository;
 	private final ItemsAttributesMultiLangApplier itemsAttributesMultiLangApplier;
+	private final ItemsAttributeCategorySupport categorySupport;
 	private final TransactionTemplate transactionTemplate;
 
 	public ItemsAttributesUpdateService(ItemsAttributesRepository itemsAttributesRepository,
 			ItemsAttributeValuesRepository itemsAttributeValuesRepository,
 			ItemRelAttributesRepository itemRelAttributesRepository,
 			ItemsAttributesMultiLangApplier itemsAttributesMultiLangApplier,
+			ItemsAttributeCategorySupport categorySupport,
 			PlatformTransactionManager transactionManager) {
 		this.itemsAttributesRepository = itemsAttributesRepository;
 		this.itemsAttributeValuesRepository = itemsAttributeValuesRepository;
 		this.itemRelAttributesRepository = itemRelAttributesRepository;
 		this.itemsAttributesMultiLangApplier = itemsAttributesMultiLangApplier;
+		this.categorySupport = categorySupport;
 		this.transactionTemplate = new TransactionTemplate(transactionManager);
 	}
 
@@ -71,8 +74,17 @@ public class ItemsAttributesUpdateService {
 			throw new ResourceException("品牌名称不能重复");
 		}
 
+		// 仅商品参数必填分类：入参未传时沿用原分类（存量为空则要求本次补齐）；切到其它类型时清空分类。
+		String effectiveType = input.containsKey("attribute_type") ? stringOrNull(input.get("attribute_type")) : info.getAttributeType();
+		Long attributeCategoryId = null;
+		if ("item_params".equals(effectiveType)) {
+			attributeCategoryId = categorySupport.requireCategory(companyId,
+					ItemsAttributeCategorySupport.parseCategoryId(input), info.getAttributeCategoryId());
+		}
+
 		int now = (int) (System.currentTimeMillis() / 1000L);
 		applyMainTablePatch(info, input, now);
+		info.setAttributeCategoryId(attributeCategoryId);
 		itemsAttributesRepository.updateById(info);
 
 		String memo = info.getAttributeMemo() == null ? "" : info.getAttributeMemo();

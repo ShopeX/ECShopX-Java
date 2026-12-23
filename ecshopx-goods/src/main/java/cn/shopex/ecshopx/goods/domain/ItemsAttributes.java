@@ -27,7 +27,7 @@ import lombok.Data;
  * 商品属性表
  */
 @Data
-@MpTable(value = "items_attributes", comment = "商品属性表", indexes = {@MpIndex(name = "ix_company_id", columns = {"company_id"}), @MpIndex(name = "ix_attribute_type", columns = {"attribute_type"}), @MpIndex(name = "ix_attribute_name", columns = {"attribute_name"})})
+@MpTable(value = "items_attributes", comment = "商品属性表", indexes = {@MpIndex(name = "ix_company_id", columns = {"company_id"}), @MpIndex(name = "ix_attribute_type", columns = {"attribute_type"}), @MpIndex(name = "ix_attribute_name", columns = {"attribute_name"}), @MpIndex(name = "ix_attribute_category_id", columns = {"attribute_category_id"})})
 public class ItemsAttributes {
 
 	/** 商品属性id */
@@ -51,6 +51,10 @@ public class ItemsAttributes {
 	/** 属性展示方式 select 下拉 input 平铺 */
 	@MpField(value = "attribute_show", columnType = "string", length = 15, nullable = true, comment = "属性展示方式 select 下拉 input 平铺")
 	private String attributeShow = "select";
+
+	/** 参数分类id（仅 item_params 使用；存量可为空，新建/编辑必填） */
+	@MpField(value = "attribute_category_id", columnType = "bigint", nullable = true, comment = "参数分类id，仅商品参数item_params使用")
+	private Long attributeCategoryId;
 
 	/** 商品属性名称 */
 	@MpField(value = "attribute_name", columnType = "string", comment = "商品属性名称")

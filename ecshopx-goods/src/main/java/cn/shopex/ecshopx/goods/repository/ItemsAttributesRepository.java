@@ -58,6 +58,13 @@ public class ItemsAttributesRepository {
 		return mapper.selectList(w);
 	}
 
+	/** 某参数分类下是否还有商品参数（删分类前校验）。 */
+	public long countByCompanyAndAttributeCategoryId(long companyId, long attributeCategoryId) {
+		LambdaQueryWrapper<ItemsAttributes> w = new LambdaQueryWrapper<>();
+		w.eq(ItemsAttributes::getCompanyId, companyId).eq(ItemsAttributes::getAttributeCategoryId, attributeCategoryId);
+		return mapper.selectCount(w);
+	}
+
 	public boolean existsBrandByCompanyAndName(long companyId, String attributeName) {
 		LambdaQueryWrapper<ItemsAttributes> w = new LambdaQueryWrapper<>();
 		w.eq(ItemsAttributes::getCompanyId, companyId).eq(ItemsAttributes::getAttributeType, "brand")
@@ -117,6 +124,14 @@ public class ItemsAttributesRepository {
 	 */
 	public IPage<ItemsAttributes> selectPageByFilter(long companyId, String attributeType, String isShowOrNull,
 			String attributeNameContains, List<Long> attributeIdsOrNull, Long distributorIdEqOrNull, int pageNum, int pageSize) {
+		return selectPageByFilter(companyId, attributeType, isShowOrNull, attributeNameContains, attributeIdsOrNull,
+				distributorIdEqOrNull, null, pageNum, pageSize);
+	}
+
+	/** 同上，额外支持按参数分类过滤（attributeCategoryIdOrNull 非 null 时 eq）。 */
+	public IPage<ItemsAttributes> selectPageByFilter(long companyId, String attributeType, String isShowOrNull,
+			String attributeNameContains, List<Long> attributeIdsOrNull, Long distributorIdEqOrNull, Long attributeCategoryIdOrNull,
+			int pageNum, int pageSize) {
 		Page<ItemsAttributes> mpPage = new Page<>(pageNum, pageSize);
 		LambdaQueryWrapper<ItemsAttributes> w = new LambdaQueryWrapper<>();
 		w.eq(ItemsAttributes::getCompanyId, companyId);
@@ -142,6 +157,9 @@ public class ItemsAttributesRepository {
 		}
 		if (distributorIdEqOrNull != null) {
 			w.eq(ItemsAttributes::getDistributorId, distributorIdEqOrNull);
+		}
+		if (attributeCategoryIdOrNull != null) {
+			w.eq(ItemsAttributes::getAttributeCategoryId, attributeCategoryIdOrNull);
 		}
 		w.orderByDesc(ItemsAttributes::getCreated);
 		return mapper.selectPage(mpPage, w);

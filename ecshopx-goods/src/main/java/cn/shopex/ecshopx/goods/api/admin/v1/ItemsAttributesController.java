@@ -72,8 +72,8 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/v1/goods/attributes")
 public class ItemsAttributesController {
 
-	private static final String[] UPDATE_WHITELIST_KEYS = { "attribute_type", "attribute_name", "attribute_memo", "attribute_sort", "is_show",
-			"image_url", "is_image" };
+	private static final String[] UPDATE_WHITELIST_KEYS = { "attribute_type", "attribute_category_id", "category_id", "attribute_name",
+			"attribute_memo", "attribute_sort", "is_show", "image_url", "is_image" };
 
 	private final ItemsAttributesCreateService itemsAttributesCreateService;
 	private final ItemsAttributesUpdateService itemsAttributesUpdateService;
@@ -409,6 +409,7 @@ public class ItemsAttributesController {
 			@RequestParam(name = "attribute_name", required = false) String attributeName,
 			@RequestParam(name = "attribute_ids", required = false) String[] attributeIdsParam,
 			@RequestParam(name = "distributor_id", required = false) String distributorIdQuery,
+			@RequestParam(name = "attribute_category_id", required = false) Long attributeCategoryId,
 			@RequestParam(name = "country_code", required = false, defaultValue = "zh-CN") String countryCode) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> ud)) {
@@ -418,7 +419,7 @@ public class ItemsAttributesController {
 		long jwtDistributorId = readDistributorId(ud);
 		List<Long> attributeIdsParsed = parseAttributeIds(attributeIdsParam);
 		Map<String, Object> data = itemsAttributesQueryService.getAttrList(companyId, jwtDistributorId, attributeType, isShow,
-				attributeName, attributeIdsParsed, distributorIdQuery, page, pageSize, countryCode);
+				attributeName, attributeIdsParsed, distributorIdQuery, attributeCategoryId, page, pageSize, countryCode);
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 

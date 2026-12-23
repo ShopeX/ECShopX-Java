@@ -35,6 +35,7 @@ public final class ItemsAttributesRowMaps {
 		m.put("company_id", a.getCompanyId());
 		m.put("shop_id", a.getShopId() != null ? a.getShopId() : 0L);
 		m.put("attribute_type", a.getAttributeType());
+		m.put("attribute_category_id", a.getAttributeCategoryId());
 		m.put("attribute_name", a.getAttributeName());
 		m.put("attribute_memo", a.getAttributeMemo());
 		m.put("attribute_sort", a.getAttributeSort() != null ? a.getAttributeSort() : "");

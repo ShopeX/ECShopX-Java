@@ -38,13 +38,16 @@ public class ItemsAttributesCreateService {
 	private final ItemsAttributesRepository itemsAttributesRepository;
 	private final ItemsAttributeValuesRepository itemsAttributeValuesRepository;
 	private final ItemsAttributesMultiLangApplier itemsAttributesMultiLangApplier;
+	private final ItemsAttributeCategorySupport categorySupport;
 
 	public ItemsAttributesCreateService(ItemsAttributesRepository itemsAttributesRepository,
 			ItemsAttributeValuesRepository itemsAttributeValuesRepository,
-			ItemsAttributesMultiLangApplier itemsAttributesMultiLangApplier) {
+			ItemsAttributesMultiLangApplier itemsAttributesMultiLangApplier,
+			ItemsAttributeCategorySupport categorySupport) {
 		this.itemsAttributesRepository = itemsAttributesRepository;
 		this.itemsAttributeValuesRepository = itemsAttributeValuesRepository;
 		this.itemsAttributesMultiLangApplier = itemsAttributesMultiLangApplier;
+		this.categorySupport = categorySupport;
 	}
 
 	@Transactional(rollbackFor = Exception.class)
@@ -107,6 +110,12 @@ public class ItemsAttributesCreateService {
 				&& itemsAttributesRepository.existsBrandByCompanyAndName(companyId, attributeName)) {
 			throw new ResourceException("品牌名称不能重复");
 		}
+		// 仅商品参数必填分类；规格/品牌/单位不受影响。参数值图片 image_url 本就非必填（可空）。
+		Long attributeCategoryId = null;
+		if ("item_params".equals(attributeType)) {
+			attributeCategoryId = categorySupport.requireCategory(companyId,
+					ItemsAttributeCategorySupport.parseCategoryId(input), null);
+		}
 
 		try {
 			int now = (int) (System.currentTimeMillis() / 1000L);
@@ -114,6 +123,7 @@ public class ItemsAttributesCreateService {
 			attr.setCompanyId(companyId);
 			attr.setShopId(shopId);
 			attr.setAttributeType(attributeType);
+			attr.setAttributeCategoryId(attributeCategoryId);
 			attr.setAttributeName(attributeName);
 			attr.setAttributeMemo(attributeMemo);
 			attr.setAttributeSort(attributeSort);

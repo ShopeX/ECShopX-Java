@@ -35,7 +35,7 @@ class ItemsAttributesQueryServiceIsShowTest {
 						itemsCategoryDistributorIdResolver,
 						itemsAttributesMultiLangApplier);
 		when(itemsAttributesRepository.selectPageByFilter(
-						eq(1L), eq("item_params"), any(), isNull(), isNull(), isNull(), eq(1), eq(10)))
+						eq(1L), eq("item_params"), any(), isNull(), isNull(), isNull(), isNull(), eq(1), eq(10)))
 				.thenReturn(new Page<>());
 	}
 
@@ -44,7 +44,7 @@ class ItemsAttributesQueryServiceIsShowTest {
 		service.getAttrList(1L, 0L, "item_params", " false ", null, List.of(), null, 1, 10, "zh-CN");
 
 		verify(itemsAttributesRepository)
-				.selectPageByFilter(1L, "item_params", "false", null, null, null, 1, 10);
+				.selectPageByFilter(1L, "item_params", "false", null, null, null, null, 1, 10);
 	}
 
 	@Test
@@ -52,6 +52,6 @@ class ItemsAttributesQueryServiceIsShowTest {
 		service.getAttrList(1L, 0L, "item_params", null, List.of(), null, 1, 10, "zh-CN");
 
 		verify(itemsAttributesRepository)
-				.selectPageByFilter(1L, "item_params", null, null, null, null, 1, 10);
+				.selectPageByFilter(1L, "item_params", null, null, null, null, null, 1, 10);
 	}
 }
