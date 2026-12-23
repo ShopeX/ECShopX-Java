@@ -18,9 +18,11 @@ import cn.shopex.ecshopx.orders.domain.Trade;
 import cn.shopex.ecshopx.orders.mapper.TradeMapper;
 import cn.shopex.ecshopx.payment.service.orderclose.CloseOutcome;
 import cn.shopex.ecshopx.payment.service.orderclose.PaymentChannelClosePort;
+import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.ArgumentMatchers;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
@@ -106,6 +108,43 @@ class OrderCheckoutReplaceServiceTest {
 				ResourceException.class,
 				() -> service.repay(oldSnap, Map.of("total_fee", 80, "fingerprint", "B")));
 		verify(materializeService, never()).onPaidTrade(ArgumentMatchers.any());
+	}
+
+	@Test
+	void newSnapshotPersistsCurrentCheckoutParams() {
+		OrderCheckoutSnapshot oldSnap = snap(11L, 100, "A");
+		oldSnap.setParamsJson("{\"items\":[{\"item_id\":1,\"num\":1}]}");
+		when(closePort.closeUnpaidTrade(1L, "wxpay", "T1")).thenReturn(CloseOutcome.CLOSED);
+		OrderCheckoutSnapshot neu = snap(12L, 80, "B");
+		when(snapshotService.createPayingSnapshot(
+						anyLong(), anyLong(), any(), any(), anyInt(), anyLong(), any(), any()))
+				.thenReturn(neu);
+		Map<String, Object> currentParams =
+				Map.of("items", List.of(Map.of("item_id", 2, "num", 3)));
+		service.repay(
+				oldSnap,
+				Map.of(
+						"checkout_params",
+						currentParams,
+						"total_fee",
+						80,
+						"fingerprint",
+						"B",
+						"pay_type",
+						"wxpay"));
+		ArgumentCaptor<String> paramsCaptor = ArgumentCaptor.forClass(String.class);
+		verify(snapshotService)
+				.createPayingSnapshot(
+						anyLong(),
+						anyLong(),
+						any(),
+						any(),
+						anyInt(),
+						anyLong(),
+						paramsCaptor.capture(),
+						any());
+		assertTrue(paramsCaptor.getValue().contains("\"item_id\":2"));
+		assertTrue(paramsCaptor.getValue().contains("\"num\":3"));
 	}
 
 	@Test

@@ -14,6 +14,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.TreeSet;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
@@ -22,6 +23,8 @@ import org.springframework.util.StringUtils;
 public class OrderCheckoutReplaceService {
 
 	private static final ObjectMapper FALLBACK_JSON = new ObjectMapper();
+	private static final Set<String> ORDER_DATA_PRESENTATION_KEYS =
+			Set.of("fingerprint", "receiver_address");
 
 	private final PaymentChannelClosePort closePort;
 	private final OrderCheckoutResourceService resourceService;
@@ -89,6 +92,7 @@ public class OrderCheckoutReplaceService {
 				oldSnap.getExpireAt() != null && oldSnap.getExpireAt() > 0L
 						? oldSnap.getExpireAt()
 						: 0L;
+		String paramsJson = resolveParamsJson(currentPage);
 		OrderCheckoutSnapshot neu =
 				snapshotService.createPayingSnapshot(
 						oldSnap.getCompanyId(),
@@ -97,7 +101,7 @@ public class OrderCheckoutReplaceService {
 						payType,
 						totalFee,
 						expireAt,
-						nullToEmpty(oldSnap.getParamsJson()),
+						paramsJson,
 						orderDataJson);
 		try {
 			resourceService.occupy(neu);
@@ -154,6 +158,45 @@ public class OrderCheckoutReplaceService {
 			return payType;
 		}
 		return oldSnap.getPayType();
+	}
+
+	private String resolveParamsJson(Map<String, Object> currentPage) {
+		if (currentPage == null || currentPage.isEmpty()) {
+			return "{}";
+		}
+		Object checkoutParams = currentPage.get("checkout_params");
+		if (checkoutParams != null) {
+			return serializeCheckoutParams(checkoutParams);
+		}
+		Map<String, Object> params = new LinkedHashMap<>();
+		for (Map.Entry<String, Object> entry : currentPage.entrySet()) {
+			String key = entry.getKey();
+			if (isParamsMetaKey(key) || ORDER_DATA_PRESENTATION_KEYS.contains(key)) {
+				continue;
+			}
+			params.put(key, entry.getValue());
+		}
+		return toJson(params);
+	}
+
+	private String serializeCheckoutParams(Object checkoutParams) {
+		if (checkoutParams instanceof String raw) {
+			return raw.isBlank() ? "{}" : raw;
+		}
+		if (checkoutParams instanceof Map<?, ?> map) {
+			Map<String, Object> normalized = new LinkedHashMap<>();
+			for (Map.Entry<?, ?> entry : map.entrySet()) {
+				if (entry.getKey() != null) {
+					normalized.put(String.valueOf(entry.getKey()), entry.getValue());
+				}
+			}
+			return toJson(normalized);
+		}
+		return "{}";
+	}
+
+	private static boolean isParamsMetaKey(String key) {
+		return "pay_type".equals(key) || "total_fee".equals(key) || "checkout_params".equals(key);
 	}
 
 	private static String mergeOrderDataJson(String existingJson, Map<String, Object> currentPage) {

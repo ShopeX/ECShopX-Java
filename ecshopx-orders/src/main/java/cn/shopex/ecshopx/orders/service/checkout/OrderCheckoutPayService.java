@@ -198,9 +198,27 @@ public class OrderCheckoutPayService {
 		Map<String, Object> page = new LinkedHashMap<>();
 		page.put("pay_type", payType);
 		page.put("total_fee", totalFee);
+		Map<String, Object> checkoutParams = parseJsonObject(paramsJson);
+		if (!checkoutParams.isEmpty()) {
+			page.put("checkout_params", checkoutParams);
+		}
 		mergeJsonInto(page, paramsJson);
 		mergeJsonInto(page, orderDataJson);
 		return page;
+	}
+
+	private Map<String, Object> parseJsonObject(String raw) {
+		if (raw == null || raw.isBlank()) {
+			return new LinkedHashMap<>();
+		}
+		ObjectMapper mapper = objectMapper != null ? objectMapper : FALLBACK_JSON;
+		try {
+			@SuppressWarnings("unchecked")
+			Map<String, Object> parsed = mapper.readValue(raw, LinkedHashMap.class);
+			return parsed != null ? parsed : new LinkedHashMap<>();
+		} catch (JsonProcessingException e) {
+			throw new IllegalStateException("Invalid checkout payload", e);
+		}
 	}
 
 	private void mergeJsonInto(Map<String, Object> target, String raw) {
