@@ -24,6 +24,7 @@ import java.util.List;
  * 仅 OpenAPI 文档；自提点关联门店请求体（{@code @FlexibleBody RelDistributorRequest}，PickupLocationController:771-824）。
  * id 必填（自提点 ID 列表，自定义反序列化接受单值/数组；空/含 null → 422「自提点id必填」）；
  * rel_distributor_id 必填（关联店铺 ID；null → 422「店铺id必填」）；distributor_id 可选（distributor 操作员店铺范围）。
+ * country_code 可选（Admin 统一请求体携带，仅避免反序列化失败，不落库）。
  * distributor 操作员 scope≠rel → 422「仅允许关联当前店铺」。
  */
 @Schema(name = "DistributionPickupLocationRelBody")
@@ -40,4 +41,7 @@ public class DistributionPickupLocationRelBodyDoc {
 
 	@Schema(description = "店铺 ID（可选；distributor 操作员店铺范围，query distributor_id 优先）", nullable = true, example = "1")
 	public Long distributor_id;
+
+	@Schema(description = "国家/地区编码（可选；Admin 统一请求体携带，不落库）", nullable = true, example = "zh-CN")
+	public String country_code;
 }

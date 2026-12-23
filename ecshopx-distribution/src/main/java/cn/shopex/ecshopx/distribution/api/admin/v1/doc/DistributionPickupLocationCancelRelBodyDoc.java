@@ -23,7 +23,7 @@ import java.util.List;
 /**
  * 仅 OpenAPI 文档；自提点取消关联门店请求体（{@code @FlexibleBody CancelRelDistributorRequest}，PickupLocationController:946-999）。
  * id 必填（自提点 ID 列表，空/含 null → 422「自提点id必填」）；rel_distributor_id 必填（取消关联的店铺 ID 条件；null → 422「店铺id必填」）；
- * distributor_id 可选（distributor 操作员店铺范围）。
+ * distributor_id 可选（distributor 操作员店铺范围）。country_code 可选（Admin 统一请求体携带，不落库）。
  * 副作用：将匹配 company_id + 店铺范围 + id IN + rel_distributor_id 的行的 rel_distributor_id 置 0。
  */
 @Schema(name = "DistributionPickupLocationCancelRelBody")
@@ -40,4 +40,7 @@ public class DistributionPickupLocationCancelRelBodyDoc {
 
 	@Schema(description = "店铺 ID（可选；distributor 操作员店铺范围，query distributor_id 优先）", nullable = true, example = "1")
 	public Long distributor_id;
+
+	@Schema(description = "国家/地区编码（可选；Admin 统一请求体携带，不落库）", nullable = true, example = "zh-CN")
+	public String country_code;
 }

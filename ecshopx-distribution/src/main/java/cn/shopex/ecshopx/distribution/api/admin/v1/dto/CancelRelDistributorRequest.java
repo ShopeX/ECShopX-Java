@@ -33,4 +33,8 @@ public class CancelRelDistributorRequest {
 
 	@JsonProperty("distributor_id")
 	private Long distributorId;
+
+	/** Admin 统一请求体携带；不落库，仅避免 Jackson 反序列化失败。 */
+	@JsonProperty("country_code")
+	private String countryCode;
 }
