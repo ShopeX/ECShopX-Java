@@ -49,10 +49,18 @@ public class ItemsAttributesQueryService {
 
 	public Map<String, Object> getAttrList(long companyId, long jwtDistributorId, String attributeType, String attributeName,
 			List<Long> attributeIdFilter, String distributorIdQuery, int page, int pageSize, String countryCode) {
+		return getAttrList(
+				companyId, jwtDistributorId, attributeType, null, attributeName, attributeIdFilter, distributorIdQuery, page, pageSize,
+				countryCode);
+	}
+
+	public Map<String, Object> getAttrList(long companyId, long jwtDistributorId, String attributeType, String isShow,
+			String attributeName, List<Long> attributeIdFilter, String distributorIdQuery, int page, int pageSize, String countryCode) {
 		validatePaging(page, pageSize);
 
 		String attributeNameContains = StringUtils.hasText(attributeName) ? attributeName.trim() : null;
 		List<Long> attributeIdsOrNull = (attributeIdFilter != null && !attributeIdFilter.isEmpty()) ? attributeIdFilter : null;
+		String isShowOrNull = StringUtils.hasText(isShow) ? isShow.trim() : null;
 
 		Long distributorIdEqOrNull = null;
 		if ("brand".equals(attributeType)) {
@@ -62,8 +70,8 @@ public class ItemsAttributesQueryService {
 			}
 		}
 
-		IPage<ItemsAttributes> pageResult = itemsAttributesRepository.selectPageByFilter(companyId, attributeType, attributeNameContains,
-				attributeIdsOrNull, distributorIdEqOrNull, page, pageSize);
+		IPage<ItemsAttributes> pageResult = itemsAttributesRepository.selectPageByFilter(companyId, attributeType, isShowOrNull,
+				attributeNameContains, attributeIdsOrNull, distributorIdEqOrNull, page, pageSize);
 
 		long totalCount = pageResult.getTotal();
 		List<ItemsAttributes> records = pageResult.getRecords();

@@ -106,6 +106,17 @@ public class ItemsAttributesRepository {
 	 */
 	public IPage<ItemsAttributes> selectPageByFilter(long companyId, String attributeType, String attributeNameContains,
 			List<Long> attributeIdsOrNull, Long distributorIdEqOrNull, int pageNum, int pageSize) {
+		return selectPageByFilter(
+				companyId, attributeType, null, attributeNameContains, attributeIdsOrNull, distributorIdEqOrNull, pageNum, pageSize);
+	}
+
+	/**
+	 * 同 {@link #selectPageByFilter(long, String, String, List, Long, int, int)}，额外支持按是否用于筛选（参数类型）过滤。
+	 *
+	 * @param isShowOrNull null/空白不筛选；{@code true}/{@code 1} 匹配 {@code "true"}（高级筛选），{@code false}/{@code 0} 匹配 {@code "false"}（纯展示）
+	 */
+	public IPage<ItemsAttributes> selectPageByFilter(long companyId, String attributeType, String isShowOrNull,
+			String attributeNameContains, List<Long> attributeIdsOrNull, Long distributorIdEqOrNull, int pageNum, int pageSize) {
 		Page<ItemsAttributes> mpPage = new Page<>(pageNum, pageSize);
 		LambdaQueryWrapper<ItemsAttributes> w = new LambdaQueryWrapper<>();
 		w.eq(ItemsAttributes::getCompanyId, companyId);
@@ -114,6 +125,9 @@ public class ItemsAttributesRepository {
 			w.isNull(ItemsAttributes::getAttributeType);
 		} else {
 			w.eq(ItemsAttributes::getAttributeType, attributeType);
+		}
+		if (StringUtils.hasText(isShowOrNull)) {
+			w.eq(ItemsAttributes::getIsShow, normalizeIsShowFilter(isShowOrNull));
 		}
 		if (StringUtils.hasText(attributeNameContains)) {
 			String escaped = escapeSqlLike(attributeNameContains.trim());
@@ -147,6 +161,17 @@ public class ItemsAttributesRepository {
 			return "";
 		}
 		return raw.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
+	}
+
+	private static String normalizeIsShowFilter(String raw) {
+		String t = raw.trim();
+		if ("true".equalsIgnoreCase(t) || "1".equals(t)) {
+			return "true";
+		}
+		if ("false".equalsIgnoreCase(t) || "0".equals(t)) {
+			return "false";
+		}
+		return t;
 	}
 
 	public List<ItemsAttributes> listByCompanyAndItemSpecAttributeCodesIn(long companyId, Collection<String> attributeCodes) {

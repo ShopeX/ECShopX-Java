@@ -404,6 +404,7 @@ public class ItemsAttributesController {
 	@GetMapping(name = "属性列表")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getItemsAttrList(HttpServletRequest request,
 			@RequestParam(name = "attribute_type", required = false) String attributeType,
+			@RequestParam(name = "is_show", required = false) String isShow,
 			@RequestParam(name = "page") int page, @RequestParam(name = "pageSize") int pageSize,
 			@RequestParam(name = "attribute_name", required = false) String attributeName,
 			@RequestParam(name = "attribute_ids", required = false) String[] attributeIdsParam,
@@ -416,8 +417,8 @@ public class ItemsAttributesController {
 		long companyId = readRequiredLong(ud, "company_id");
 		long jwtDistributorId = readDistributorId(ud);
 		List<Long> attributeIdsParsed = parseAttributeIds(attributeIdsParam);
-		Map<String, Object> data = itemsAttributesQueryService.getAttrList(companyId, jwtDistributorId, attributeType, attributeName,
-				attributeIdsParsed, distributorIdQuery, page, pageSize, countryCode);
+		Map<String, Object> data = itemsAttributesQueryService.getAttrList(companyId, jwtDistributorId, attributeType, isShow,
+				attributeName, attributeIdsParsed, distributorIdQuery, page, pageSize, countryCode);
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
