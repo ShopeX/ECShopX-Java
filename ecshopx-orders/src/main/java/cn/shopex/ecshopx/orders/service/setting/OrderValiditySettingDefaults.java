@@ -37,6 +37,7 @@ public final class OrderValiditySettingDefaults {
 		m.put("auto_aftersales", Boolean.FALSE);
 		m.put("offline_aftersales", Boolean.FALSE);
 		m.put("is_refund_freight", 0);
+		m.put("create_order_after_pay", 0);
 		DEFAULTS = Collections.unmodifiableMap(m);
 	}
 

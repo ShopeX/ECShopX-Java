@@ -20,8 +20,8 @@ import io.swagger.v3.oas.annotations.media.Schema;
 
 /**
  * 仅 OpenAPI 文档；订单配置设置成功信封（**标准 ApiResult**，{@code ApiResult.ok(data)}，OrderController.setOrderSetting:1821）。
- * data = 写入后重读 readPlatformSetting（恒 9 键，与 GET /orders/setting/get 相同，见 OrdersSettingGetData）。
- * 副作用：Redis hash order_validity_setting field={companyId} **整体覆写** 7 键 JSON（缺失键归默认，非增量）+
+ * data = 写入后重读 readPlatformSetting（恒 10 键，与 GET /orders/setting/get 相同，见 OrdersSettingGetData）。
+ * 副作用：Redis hash order_validity_setting field={companyId} **整体覆写** 8 键 JSON（缺失键归默认，非增量）+
  * is_refund_freight==1 时发布 RefundFreightAutoZy 事件（异步）；ERP 校验只读。
  * @Activated(routeAlias="ordersetting.set")。
  */
@@ -34,6 +34,6 @@ public class OrdersSettingSetSuccessEnvelopeDoc {
 	@Schema(description = "提示文案，成功固定 success", example = "success")
 	public String msg;
 
-	@Schema(description = "写入后订单配置（恒 9 键，同 OrdersSettingGetData）")
+	@Schema(description = "写入后订单配置（恒 10 键，同 OrdersSettingGetData）")
 	public OrdersSettingGetSuccessEnvelopeDoc.OrdersSettingGetDataDoc data;
 }

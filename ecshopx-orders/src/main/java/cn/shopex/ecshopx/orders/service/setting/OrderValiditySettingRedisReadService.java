@@ -66,4 +66,10 @@ public class OrderValiditySettingRedisReadService {
 	public Map<String, Object> getOrderSetting(long companyId) {
 		return readPlatformSetting(companyId);
 	}
+
+	public boolean createOrderAfterPayEnabled(long companyId) {
+		Map<String, Object> setting = readPlatformSetting(companyId);
+		Object raw = setting.get("create_order_after_pay");
+		return raw != null && "1".equals(String.valueOf(raw).trim());
+	}
 }

@@ -69,6 +69,7 @@ public class AdminOrderValiditySettingSetService {
 		int autoRefuseTime = parseIntFromInput(mergedInput.get("auto_refuse_time"), 0);
 		boolean offlineAftersales = offlineAftersalesFromInput(mergedInput);
 		int isRefundFreight = parseIntFromInput(mergedInput.get("is_refund_freight"), 0);
+		int createOrderAfterPay = parseIntFromInput(mergedInput.get("create_order_after_pay"), 0);
 
 		Map<String, Object> toStore = new LinkedHashMap<>();
 		toStore.put("order_cancel_time", orderCancelTime);
@@ -78,6 +79,7 @@ public class AdminOrderValiditySettingSetService {
 		toStore.put("auto_aftersales", normalizedAutoAftersales);
 		toStore.put("offline_aftersales", offlineAftersales);
 		toStore.put("is_refund_freight", isRefundFreight);
+		toStore.put("create_order_after_pay", createOrderAfterPay == 1 ? 1 : 0);
 
 		if (orderCancelTime < 5) {
 			throw new ResourceException("订单自动取消时间需大于等于5分钟");

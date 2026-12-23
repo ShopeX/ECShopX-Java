@@ -1828,21 +1828,22 @@ public class OrderController {
 					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
 							+ "+ readCompanyIdFromJwt（DualJwtSupport.claims，Operator/POS 双 JWT，POS 优先）：claims 缺失/company_id null/非数字 → "
 							+ "UnauthorizedException「未登录」，方法级 unauthorized=true → 真实 401 包装信封（code=401001）。"
-							+ "入参双通道：merged=query/form 先入 + @FlexibleBody body 后入（**同名键 body 覆盖**）；7 键全部可选，"
+							+ "入参双通道：merged=query/form 先入 + @FlexibleBody body 后入（**同名键 body 覆盖**）；8 键全部可选，"
 							+ "**缺失键归默认后整体覆写 Redis（非增量补丁）**：order_cancel_time（分钟，宽松 parseInt 缺省 15，"
 							+ "**<5 → 嵌入 422「订单自动取消时间需大于等于5分钟」**）、order_finish_time（天，缺失/null/空白 → 7，否则原值透传）、"
-							+ "latest_aftersale_time/auto_refuse_time/is_refund_freight（宽松 parseInt 缺省 0）、"
+							+ "latest_aftersale_time/auto_refuse_time/is_refund_freight/create_order_after_pay（宽松 parseInt 缺省 0；"
+							+ "create_order_after_pay 仅 1 开启后生成订单）、"
 							+ "auto_aftersales（宽松真值；**开启时聚水潭/旺店通 ERP 已开启且有 PAYED+WAIT_PROCESS 取消申请 → "
 							+ "422「有未审核的取消订单申请，不能开启自动审批同意」**）、offline_aftersales（仅 true/\"true\" 开启）。"
-							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data=写入后重读配置（恒 9 键，同 GET /orders/setting/get）。"
-							+ "副作用：Redis hash order_validity_setting 整体覆写 7 键 JSON + **is_refund_freight 宽松 ==1 时发布 "
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data=写入后重读配置（恒 10 键，同 GET /orders/setting/get）。"
+							+ "副作用：Redis hash order_validity_setting 整体覆写 8 键 JSON + **is_refund_freight 宽松 ==1 时发布 "
 							+ "RefundFreightAutoZy 事件（异步）**；ERP 校验只读 COUNT。"
 							+ "@Activated(ordersetting.set) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
 			operationId = "ordersetting.set",
 			requestBody =
 					@io.swagger.v3.oas.annotations.parameters.RequestBody(
 							required = false,
-							description = "订单配置设置请求体（7 键全可选，缺失归默认整体覆写；同名 query/form 等价，JSON body 覆盖）",
+							description = "订单配置设置请求体（8 键全可选，缺失归默认整体覆写；同名 query/form 等价，JSON body 覆盖）",
 							content =
 									@Content(
 											mediaType = "application/json",
@@ -1852,12 +1853,13 @@ public class OrderController {
 															name = "body",
 															value =
 																	"{\"order_cancel_time\":15,\"order_finish_time\":7,\"latest_aftersale_time\":0,"
-																			+ "\"auto_refuse_time\":0,\"auto_aftersales\":false,\"offline_aftersales\":false,\"is_refund_freight\":0}"))))
+																			+ "\"auto_refuse_time\":0,\"auto_aftersales\":false,\"offline_aftersales\":false,"
+																			+ "\"is_refund_freight\":0,\"create_order_after_pay\":0}"))))
 	@ApiResponses({
 		@ApiResponse(
 				responseCode = "200",
 				description =
-						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data=写入后配置（恒 9 键）。"
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data=写入后配置（恒 10 键）。"
 								+ "失败也走 HTTP 200（Dingo {data:{message,status_code:422}}）：订单自动取消时间需大于等于5分钟 /"
 								+ " 有未审核的取消订单申请，不能开启自动审批同意。"
 								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
@@ -1874,11 +1876,12 @@ public class OrderController {
 								examples = {
 									@ExampleObject(
 											name = "success",
-											summary = "设置成功（data 9 键）",
+											summary = "设置成功（data 10 键）",
 											value =
 													"{\"code\":200,\"msg\":\"success\",\"data\":{\"order_finish_time\":7,\"order_cancel_time\":15,"
 															+ "\"notpay_order_wxapp_notice\":0,\"latest_aftersale_time\":0,\"aftersale_close_time\":7,"
-															+ "\"auto_refuse_time\":0,\"auto_aftersales\":false,\"offline_aftersales\":false,\"is_refund_freight\":0}}"),
+															+ "\"auto_refuse_time\":0,\"auto_aftersales\":false,\"offline_aftersales\":false,"
+															+ "\"is_refund_freight\":0,\"create_order_after_pay\":0}}"),
 									@ExampleObject(
 											name = "fail-cancel-time",
 											summary = "取消时间 <5 分钟（嵌入 422）",
@@ -1977,11 +1980,11 @@ public class OrderController {
 							+ "+ readCompanyIdFromJwt（DualJwtSupport.claims，Operator/POS 双 JWT，POS 优先）：claims 缺失/company_id null/非数字 → "
 							+ "UnauthorizedException「未登录」，方法级 unauthorized=true → 真实 401 包装信封（code=401001）。"
 							+ "**无任何请求参数**（query/body 均不读取；company_id 取 JWT）。GET 不读 body。"
-							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 9 键（Redis hash order_validity_setting "
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 10 键（Redis hash order_validity_setting "
 							+ "field={companyId} JSON + 默认逐键兜底，解码失败全默认）：order_finish_time（天，默认 7，存储原值透传）/"
 							+ "order_cancel_time（**分钟**，默认 15）/notpay_order_wxapp_notice（0/1，默认 0）/latest_aftersale_time（天，默认 0）/"
 							+ "aftersale_close_time（天，默认 7）/auto_refuse_time（天，默认 0）/auto_aftersales（布尔，默认 false）/"
-							+ "offline_aftersales（布尔，默认 false）/is_refund_freight（0/1，默认 0）。"
+							+ "offline_aftersales（布尔，默认 false）/is_refund_freight（0/1，默认 0）/create_order_after_pay（0/1，默认 0，1 支付后再生成订单）。"
 							+ "副作用：**无**（只读 Redis）；GET 不触发 @ShopLog。本方法无 BadRequest/Resource 路径。"
 							+ "@Activated(orders.setting.get) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
 			operationId = "orders.setting.get")
@@ -1989,7 +1992,7 @@ public class OrderController {
 		@ApiResponse(
 				responseCode = "200",
 				description =
-						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 9 键（未配置时全默认值）。"
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 10 键（未配置时全默认值）。"
 								+ "@Activated 失败：HTTP 200 + data.status_code=500 + code（400500/400002/42014）。",
 				content =
 						@Content(
@@ -2003,11 +2006,12 @@ public class OrderController {
 								examples = {
 									@ExampleObject(
 											name = "success",
-											summary = "订单配置（9 键）",
+											summary = "订单配置（10 键）",
 											value =
 													"{\"code\":200,\"msg\":\"success\",\"data\":{\"order_finish_time\":7,\"order_cancel_time\":15,"
 															+ "\"notpay_order_wxapp_notice\":0,\"latest_aftersale_time\":0,\"aftersale_close_time\":7,"
-															+ "\"auto_refuse_time\":0,\"auto_aftersales\":false,\"offline_aftersales\":false,\"is_refund_freight\":0}}"),
+															+ "\"auto_refuse_time\":0,\"auto_aftersales\":false,\"offline_aftersales\":false,"
+															+ "\"is_refund_freight\":0,\"create_order_after_pay\":0}}"),
 									@ExampleObject(
 											name = "fail-activated",
 											summary = "@Activated 菜单权限失败（status_code=500 + code）",

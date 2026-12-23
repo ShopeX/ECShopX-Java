@@ -67,5 +67,8 @@ public class OrdersSettingGetSuccessEnvelopeDoc {
 
 		@Schema(description = "退款是否退运费（0/1；默认 0；置 1 时设置端发布自动退运费事件）", example = "0")
 		public Integer is_refund_freight;
+
+		@Schema(description = "后生成订单开关（0 先生成订单，1 支付成功后再生成；缺省 0）", example = "0")
+		public Object create_order_after_pay;
 	}
 }
