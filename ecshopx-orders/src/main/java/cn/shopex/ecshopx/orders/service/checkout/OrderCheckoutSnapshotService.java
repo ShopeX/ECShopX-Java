@@ -46,6 +46,33 @@ public class OrderCheckoutSnapshotService {
 			long expireAt,
 			String paramsJson,
 			String orderDataJson) {
+		return createPayingSnapshot(
+				companyId, userId, scope, payType, totalFee, expireAt, paramsJson, orderDataJson, null);
+	}
+
+	public OrderCheckoutSnapshot createPayingSnapshot(
+			long companyId,
+			long userId,
+			String scope,
+			String payType,
+			int totalFee,
+			long expireAt,
+			String paramsJson,
+			String orderDataJson,
+			Long reservedOrderIdOverride) {
+		if (OrderCheckoutSnapshotStatus.SCOPE_SHOPADMIN.equals(scope)
+				&& reservedOrderIdOverride != null
+				&& reservedOrderIdOverride > 0L) {
+			return createOrReuseShopadminPayingSnapshot(
+					companyId,
+					userId,
+					reservedOrderIdOverride,
+					payType,
+					totalFee,
+					expireAt,
+					paramsJson,
+					orderDataJson);
+		}
 		Optional<OrderCheckoutSnapshot> active = findActive(companyId, userId, scope);
 		Optional<OrderCheckoutSnapshot> paying = activePayingSnapshot(active);
 		if (paying.isPresent()) {
@@ -59,26 +86,121 @@ public class OrderCheckoutSnapshotService {
 				return payingUnderLock.get();
 			}
 			throwIfPaidWaitOrder(underLock);
-			long snapshotId = normalOrderNumericIdService.generate(userId);
-			long reservedOrderId = normalOrderNumericIdService.generate(userId);
-			OrderCheckoutSnapshot snap = new OrderCheckoutSnapshot();
-			snap.setSnapshotId(snapshotId);
-			snap.setCompanyId(companyId);
-			snap.setUserId(userId);
-			snap.setScope(scope);
-			snap.setStatus(OrderCheckoutSnapshotStatus.PAYING);
-			snap.setReservedOrderId(reservedOrderId);
-			snap.setPayType(payType);
-			snap.setTotalFee(totalFee);
-			snap.setExpireAt(expireAt);
-			snap.setParamsJson(paramsJson);
-			snap.setOrderDataJson(orderDataJson);
-			long now = Instant.now().getEpochSecond();
-			snap.setCreatedAt(now);
-			snap.setUpdatedAt(now);
-			mapper.insert(snap);
-			return snap;
+			return insertPayingSnapshot(
+					companyId,
+					userId,
+					scope,
+					payType,
+					totalFee,
+					expireAt,
+					paramsJson,
+					orderDataJson,
+					reservedOrderIdOverride,
+					userId);
 		});
+	}
+
+	public Optional<OrderCheckoutSnapshot> findShopadminByReservedOrderId(long companyId, long reservedOrderId) {
+		List<OrderCheckoutSnapshot> rows =
+				mapper.selectList(
+						new LambdaQueryWrapper<OrderCheckoutSnapshot>()
+								.eq(OrderCheckoutSnapshot::getCompanyId, companyId)
+								.eq(OrderCheckoutSnapshot::getReservedOrderId, reservedOrderId)
+								.eq(OrderCheckoutSnapshot::getScope, OrderCheckoutSnapshotStatus.SCOPE_SHOPADMIN)
+								.orderByDesc(OrderCheckoutSnapshot::getCreatedAt));
+		return rows.stream().filter(row -> !isTerminalShopadminRow(row.getStatus())).findFirst();
+	}
+
+	public OrderCheckoutSnapshot createOrReuseShopadminPayingSnapshot(
+			long companyId,
+			long userId,
+			long reservedOrderId,
+			String payType,
+			int totalFee,
+			long expireAt,
+			String paramsJson,
+			String orderDataJson) {
+		Optional<OrderCheckoutSnapshot> existing = findShopadminByReservedOrderId(companyId, reservedOrderId);
+		if (existing.isPresent()) {
+			return reuseShopadminSnapshot(existing.get());
+		}
+		return withLock(
+				companyId,
+				userId,
+				OrderCheckoutSnapshotStatus.SCOPE_SHOPADMIN,
+				() -> {
+					Optional<OrderCheckoutSnapshot> underLock =
+							findShopadminByReservedOrderId(companyId, reservedOrderId);
+					if (underLock.isPresent()) {
+						return reuseShopadminSnapshot(underLock.get());
+					}
+					return insertPayingSnapshot(
+							companyId,
+							userId,
+							OrderCheckoutSnapshotStatus.SCOPE_SHOPADMIN,
+							payType,
+							totalFee,
+							expireAt,
+							paramsJson,
+							orderDataJson,
+							reservedOrderId,
+							userId);
+				});
+	}
+
+	private OrderCheckoutSnapshot reuseShopadminSnapshot(OrderCheckoutSnapshot snap) {
+		if (OrderCheckoutSnapshotStatus.PAID_WAIT_ORDER.equals(snap.getStatus())) {
+			throw new ResourceException("支付处理中，请稍后查询");
+		}
+		if (OrderCheckoutSnapshotStatus.PAY_FAILED_RETRYABLE.equals(snap.getStatus())) {
+			markStatus(snap.getSnapshotId(), OrderCheckoutSnapshotStatus.PAYING);
+			snap.setStatus(OrderCheckoutSnapshotStatus.PAYING);
+		}
+		return snap;
+	}
+
+	private static boolean isTerminalShopadminRow(String status) {
+		if (status == null) {
+			return true;
+		}
+		return OrderCheckoutSnapshotStatus.ORDERED.equals(status)
+				|| OrderCheckoutSnapshotStatus.VOIDED.equals(status)
+				|| OrderCheckoutSnapshotStatus.REFUNDED.equals(status);
+	}
+
+	private OrderCheckoutSnapshot insertPayingSnapshot(
+			long companyId,
+			long userId,
+			String scope,
+			String payType,
+			int totalFee,
+			long expireAt,
+			String paramsJson,
+			String orderDataJson,
+			Long reservedOrderIdOverride,
+			long idGenerationUserId) {
+		long snapshotId = normalOrderNumericIdService.generate(idGenerationUserId);
+		long reservedOrderId =
+				reservedOrderIdOverride != null && reservedOrderIdOverride > 0L
+						? reservedOrderIdOverride
+						: normalOrderNumericIdService.generate(idGenerationUserId);
+		OrderCheckoutSnapshot snap = new OrderCheckoutSnapshot();
+		snap.setSnapshotId(snapshotId);
+		snap.setCompanyId(companyId);
+		snap.setUserId(userId);
+		snap.setScope(scope);
+		snap.setStatus(OrderCheckoutSnapshotStatus.PAYING);
+		snap.setReservedOrderId(reservedOrderId);
+		snap.setPayType(payType);
+		snap.setTotalFee(totalFee);
+		snap.setExpireAt(expireAt);
+		snap.setParamsJson(paramsJson);
+		snap.setOrderDataJson(orderDataJson);
+		long now = Instant.now().getEpochSecond();
+		snap.setCreatedAt(now);
+		snap.setUpdatedAt(now);
+		mapper.insert(snap);
+		return snap;
 	}
 
 	public Optional<OrderCheckoutSnapshot> findActive(long companyId, long userId, String scope) {

@@ -101,19 +101,32 @@ public class ShopadminNormalOrderCreateTransactionalRunner {
 
 	@Transactional(rollbackFor = Exception.class)
 	public void persistPreparedSnapshot(NormalOrderCreateParams p) {
+		persistPreparedSnapshot(p, false);
+	}
+
+	/**
+	 * @param resourcesAlreadyOccupied when true, stock/coupon/point/quota were frozen at collection and
+	 *     will be confirmed by {@link cn.shopex.ecshopx.orders.service.checkout.OrderCheckoutResourceService#confirmAfterOrder}.
+	 */
+	@Transactional(rollbackFor = Exception.class)
+	public void persistPreparedSnapshot(NormalOrderCreateParams p, boolean resourcesAlreadyOccupied) {
 		orderCreatePersistencePort.persistOrder(p);
 		List<OrderResourceLine> lines = orderResourceLineFactory.fromCreateParams(p);
 		long companyId = companyIdOf(p);
 		long userId = userIdOf(p);
 		long orderId = orderIdOf(p);
-		orderStockResourcePort.freezeStock(companyId, orderId, lines);
-		orderCouponResourcePort.freezeCoupon(companyId, userId, orderId, orderResourceLineFactory.couponCodesOf(p));
-		orderPointResourcePort.freezePoint(companyId, userId, orderId, pointOf(p));
-		orderQuotaResourcePort.reserveQuota(companyId, userId, orderId, lines);
+		if (!resourcesAlreadyOccupied) {
+			orderStockResourcePort.freezeStock(companyId, orderId, lines);
+			orderCouponResourcePort.freezeCoupon(companyId, userId, orderId, orderResourceLineFactory.couponCodesOf(p));
+			orderPointResourcePort.freezePoint(companyId, userId, orderId, pointOf(p));
+			orderQuotaResourcePort.reserveQuota(companyId, userId, orderId, lines);
+		}
 		persistRulePoolSplit(p, lines);
-		orderCouponResourcePort.confirmCoupon(companyId, userId, orderId);
-		orderPointResourcePort.confirmPoint(companyId, userId, orderId, pointOf(p));
-		orderQuotaResourcePort.confirmQuota(companyId, orderId);
+		if (!resourcesAlreadyOccupied) {
+			orderCouponResourcePort.confirmCoupon(companyId, userId, orderId);
+			orderPointResourcePort.confirmPoint(companyId, userId, orderId, pointOf(p));
+			orderQuotaResourcePort.confirmQuota(companyId, orderId);
+		}
 		orderCreatePostCommitPort.runAfterOrderInsert(p);
 	}
 

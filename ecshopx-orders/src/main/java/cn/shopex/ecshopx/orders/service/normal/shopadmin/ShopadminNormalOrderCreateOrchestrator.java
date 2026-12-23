@@ -40,7 +40,6 @@ public class ShopadminNormalOrderCreateOrchestrator {
 	private final OrderCreateDistributorCheckPort orderCreateDistributorCheckPort;
 	private final OrderCreateFormatDataPort orderCreateFormatDataPort;
 	private final ShopadminNormalOrderCreateTransactionalRunner shopadminNormalOrderCreateTransactionalRunner;
-	private final ShopadminDeferredOrderCache shopadminDeferredOrderCache;
 	private final NormalOrderNumericIdService normalOrderNumericIdService;
 
 	public ShopadminNormalOrderCreateOrchestrator(
@@ -50,7 +49,6 @@ public class ShopadminNormalOrderCreateOrchestrator {
 			OrderCreateDistributorCheckPort orderCreateDistributorCheckPort,
 			OrderCreateFormatDataPort orderCreateFormatDataPort,
 			ShopadminNormalOrderCreateTransactionalRunner shopadminNormalOrderCreateTransactionalRunner,
-			ShopadminDeferredOrderCache shopadminDeferredOrderCache,
 			NormalOrderNumericIdService normalOrderNumericIdService) {
 		this.orderCreateNeedParamsPort = orderCreateNeedParamsPort;
 		this.orderCheckoutCartPort = orderCheckoutCartPort;
@@ -58,7 +56,6 @@ public class ShopadminNormalOrderCreateOrchestrator {
 		this.orderCreateDistributorCheckPort = orderCreateDistributorCheckPort;
 		this.orderCreateFormatDataPort = orderCreateFormatDataPort;
 		this.shopadminNormalOrderCreateTransactionalRunner = shopadminNormalOrderCreateTransactionalRunner;
-		this.shopadminDeferredOrderCache = shopadminDeferredOrderCache;
 		this.normalOrderNumericIdService = normalOrderNumericIdService;
 	}
 
@@ -86,9 +83,6 @@ public class ShopadminNormalOrderCreateOrchestrator {
 		if (!StringUtils.hasText(payType)) {
 			payType = "pos";
 		}
-		int totalFee = (int) Math.min(longVal(od.get("total_fee"), 0L), Integer.MAX_VALUE);
-		int ttlSeconds = resolveWaitPayTtlSeconds(od);
-		shopadminDeferredOrderCache.saveWaitPay(state, orderId, companyId, payType, totalFee, ttlSeconds);
 		return buildDeferredCreatePayload(state, orderId, companyId);
 	}
 
@@ -97,16 +91,6 @@ public class ShopadminNormalOrderCreateOrchestrator {
 		if (!"normal_shopadmin".equals(ot)) {
 			throw new ResourceException("无此类型订单！");
 		}
-	}
-
-	private static int resolveWaitPayTtlSeconds(Map<String, Object> od) {
-		long autoCancel = longVal(od.get("auto_cancel_time"), 0L);
-		long now = System.currentTimeMillis() / 1000L;
-		if (autoCancel > now) {
-			long delta = autoCancel - now;
-			return (int) Math.min(delta, Integer.MAX_VALUE);
-		}
-		return 15 * 60;
 	}
 
 	private static Map<String, Object> buildDeferredCreatePayload(
@@ -144,6 +128,10 @@ public class ShopadminNormalOrderCreateOrchestrator {
 			copyIfPresent(res, pr, "order_source");
 			copyIfPresent(res, pr, "promotion");
 			copyIfPresent(res, pr, "source_from");
+			res.put("checkout_params", new LinkedHashMap<>(pr));
+		}
+		if (od != null) {
+			res.put("checkout_order_data", new LinkedHashMap<>(od));
 		}
 		return res;
 	}

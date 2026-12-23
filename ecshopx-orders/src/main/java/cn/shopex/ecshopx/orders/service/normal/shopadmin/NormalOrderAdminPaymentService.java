@@ -26,6 +26,8 @@ import cn.shopex.ecshopx.orders.mapper.NormalOrdersMapper;
 import cn.shopex.ecshopx.orders.mapper.OrderAssociationsMapper;
 import cn.shopex.ecshopx.orders.service.admin.AdminNormalOrderDetailService;
 import cn.shopex.ecshopx.orders.service.admin.OrderAssociationEffectiveTypeService;
+import cn.shopex.ecshopx.orders.domain.OrderCheckoutSnapshot;
+import cn.shopex.ecshopx.orders.service.checkout.OrderCheckoutSnapshotService;
 import cn.shopex.ecshopx.orders.service.payment.OrderPrescriptionPaymentGuardService;
 import cn.shopex.ecshopx.orders.service.presale.OrderPresaleSnapshotSupport;
 import cn.shopex.ecshopx.orders.service.payment.OrdersPaymentDoPaymentService;
@@ -48,7 +50,7 @@ public class NormalOrderAdminPaymentService {
 	private final NormalOrdersMapper normalOrdersMapper;
 	private final OrdersPaymentDoPaymentService ordersPaymentDoPaymentService;
 	private final ShopadminDeferredOrderService shopadminDeferredOrderService;
-	private final ShopadminDeferredOrderCache shopadminDeferredOrderCache;
+	private final OrderCheckoutSnapshotService orderCheckoutSnapshotService;
 
 	public NormalOrderAdminPaymentService(
 			OrderAssociationsMapper orderAssociationsMapper,
@@ -58,7 +60,7 @@ public class NormalOrderAdminPaymentService {
 			NormalOrdersMapper normalOrdersMapper,
 			OrdersPaymentDoPaymentService ordersPaymentDoPaymentService,
 			ShopadminDeferredOrderService shopadminDeferredOrderService,
-			ShopadminDeferredOrderCache shopadminDeferredOrderCache) {
+			OrderCheckoutSnapshotService orderCheckoutSnapshotService) {
 		this.orderAssociationsMapper = orderAssociationsMapper;
 		this.orderAssociationEffectiveTypeService = orderAssociationEffectiveTypeService;
 		this.adminNormalOrderDetailService = adminNormalOrderDetailService;
@@ -66,7 +68,7 @@ public class NormalOrderAdminPaymentService {
 		this.normalOrdersMapper = normalOrdersMapper;
 		this.ordersPaymentDoPaymentService = ordersPaymentDoPaymentService;
 		this.shopadminDeferredOrderService = shopadminDeferredOrderService;
-		this.shopadminDeferredOrderCache = shopadminDeferredOrderCache;
+		this.orderCheckoutSnapshotService = orderCheckoutSnapshotService;
 	}
 
 	public Map<String, Object> payment(HttpServletRequest request, Map<String, Object> mergedInput) {
@@ -112,7 +114,7 @@ public class NormalOrderAdminPaymentService {
 								.eq(OrderAssociations::getOrderId, orderIdLong)
 								.last("LIMIT 1"));
 		if (assoc == null) {
-			if (shopadminDeferredOrderCache.get(companyId, orderIdLong) != null) {
+			if (shouldPayDeferredShopadmin(companyId, orderIdLong, mergedInput)) {
 				return shopadminDeferredOrderService.payDeferredOrder(companyId, authInfo, request, mergedInput);
 			}
 			throw new ResourceException("当前订单不存在");
@@ -400,6 +402,25 @@ public class NormalOrderAdminPaymentService {
 		} catch (NumberFormatException e) {
 			throw new UnauthorizedException("未登录");
 		}
+	}
+
+	private boolean shouldPayDeferredShopadmin(long companyId, long orderIdLong, Map<String, Object> mergedInput) {
+		if (hasShopadminCheckoutPayload(mergedInput)) {
+			return true;
+		}
+		return orderCheckoutSnapshotService.findShopadminByReservedOrderId(companyId, orderIdLong).isPresent();
+	}
+
+	private static boolean hasShopadminCheckoutPayload(Map<String, Object> mergedInput) {
+		if (mergedInput == null) {
+			return false;
+		}
+		return isMapPayload(mergedInput.get("checkout_params"))
+				|| isMapPayload(mergedInput.get("checkout_order_data"));
+	}
+
+	private static boolean isMapPayload(Object raw) {
+		return raw instanceof Map<?, ?> m && !m.isEmpty();
 	}
 
 	private static boolean supportsPaymentBundleForPayment(String effective) {

@@ -21,15 +21,11 @@ import java.util.List;
 
 /**
  * 仅 OpenAPI 文档；代客下单成功信封（**标准 ApiResult**，{@code ApiResult.ok(data)}，
- * NormalOrderController.createUserOrder:291-293）。data 恒 27 键延迟建单快照
- * （ShopadminNormalOrderCreateOrchestrator.buildDeferredCreatePayload:112-149）：
- * 固定 4 键 order_id（数字，NormalOrderNumericIdService.generate 预生成）/company_id（数字）/
- * order_status=NOTPAY/pay_status=NOTPAY + od 20 键（format/enrichment 管线固定键，类型证据 OrdersCheckoutDataDoc
- * 与 NormalOrderCreatePrePersistEnrichmentService）+ params 3 键 order_source=shop_offline/promotion=normal/source_from=dianwu。
- * **延迟建单，本端点不落库**：计价/改价/积分抵扣完成后写 Redis 待支付快照
- * （ShopadminDeferredOrderCache.saveWaitPay，key shopadmin:deferred:{company_id}:{order_id}，
- * TTL=auto_cancel_time-now，缺省 900 秒；分布式锁 120 秒），真正落库/扣库存/提交后副作用在下单支付环节
- * （ShopadminDeferredOrderService → ShopadminNormalOrderCreateTransactionalRunner.persistPreparedSnapshot:80-85）。
+ * NormalOrderController.createUserOrder:291-293）。data 为延迟建单响应
+ * （ShopadminNormalOrderCreateOrchestrator.buildDeferredCreatePayload）：
+ * 预生成 order_id、NOTPAY 状态、计价字段，以及 checkout_params/checkout_order_data
+ * （完整 params/orderData，供首次收款写入 DB 结算快照 SCOPE_SHOPADMIN）。
+ * **本端点不落库、不占用**；首次 order/payment 创建快照并 occupy，支付成功后按预留 order_id 落库。
  * items 行结构复用购物车结算行视图 OrdersCheckoutItemRow（同一 format/enrichment 管线）。
  * @Activated(routeAlias="order.create")。
  */

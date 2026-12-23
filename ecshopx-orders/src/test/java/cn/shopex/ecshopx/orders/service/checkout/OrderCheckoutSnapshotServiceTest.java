@@ -90,6 +90,26 @@ class OrderCheckoutSnapshotServiceTest {
 	}
 
 	@Test
+	void shopadminCreateUsesProvidedReservedOrderId() {
+		when(mapper.selectList(any())).thenReturn(List.of());
+		when(idService.generate(2L)).thenReturn(31L);
+		when(mapper.insert(any(OrderCheckoutSnapshot.class))).thenReturn(1);
+		OrderCheckoutSnapshot created =
+				service.createPayingSnapshot(
+						1L,
+						2L,
+						OrderCheckoutSnapshotStatus.SCOPE_SHOPADMIN,
+						"pos",
+						100,
+						9999999999L,
+						"{}",
+						"{}",
+						10088L);
+		assertEquals(31L, created.getSnapshotId());
+		assertEquals(10088L, created.getReservedOrderId());
+	}
+
+	@Test
 	void paidWaitOrderSnapshotThrowsOnCreate() {
 		OrderCheckoutSnapshot waiting = new OrderCheckoutSnapshot();
 		waiting.setSnapshotId(12L);

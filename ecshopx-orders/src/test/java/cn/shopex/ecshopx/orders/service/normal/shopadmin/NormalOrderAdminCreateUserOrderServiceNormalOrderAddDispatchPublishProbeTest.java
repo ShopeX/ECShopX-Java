@@ -1,8 +1,8 @@
 package cn.shopex.ecshopx.orders.service.normal.shopadmin;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doNothing;
@@ -51,9 +51,6 @@ class NormalOrderAdminCreateUserOrderServiceNormalOrderAddDispatchPublishProbeTe
 	private ShopadminNormalOrderCreateTransactionalRunner shopadminNormalOrderCreateTransactionalRunner;
 
 	@Mock
-	private ShopadminDeferredOrderCache shopadminDeferredOrderCache;
-
-	@Mock
 	private NormalOrderNumericIdService normalOrderNumericIdService;
 
 	private NormalOrderAdminCreateUserOrderService normalOrderAdminCreateUserOrderService;
@@ -68,7 +65,6 @@ class NormalOrderAdminCreateUserOrderServiceNormalOrderAddDispatchPublishProbeTe
 						orderCreateDistributorCheckPort,
 						orderCreateFormatDataPort,
 						shopadminNormalOrderCreateTransactionalRunner,
-						shopadminDeferredOrderCache,
 						normalOrderNumericIdService);
 
 		normalOrderAdminCreateUserOrderService =
@@ -79,8 +75,8 @@ class NormalOrderAdminCreateUserOrderServiceNormalOrderAddDispatchPublishProbeTe
 	}
 
 	@Test
-	@DisplayName("admin POST /api/v1/order/create — createUserOrder writes deferred cache, no dispatch on create")
-	void createUserOrder_whenNormalShopadmin_thenSaveWaitPayOnly() {
+	@DisplayName("admin POST /api/v1/order/create — createUserOrder returns checkout payload, no dispatch on create")
+	void createUserOrder_whenNormalShopadmin_thenCheckoutPayloadOnly() {
 		long companyId = 9L;
 		long operatorId = 42L;
 		long userId = 7L;
@@ -106,8 +102,9 @@ class NormalOrderAdminCreateUserOrderServiceNormalOrderAddDispatchPublishProbeTe
 				normalOrderAdminCreateUserOrderService.createUserOrder(
 						companyId, operatorId, request, mergedInput);
 
-		verify(shopadminDeferredOrderCache)
-				.saveWaitPay(eq(prebuiltState), eq(orderId), eq(companyId), eq("wxpay"), eq(200), anyInt());
+		verify(shopadminNormalOrderCreateTransactionalRunner).preparePricingSnapshot(prebuiltState);
 		assertEquals(orderId, res.get("order_id"));
+		assertNotNull(res.get("checkout_params"));
+		assertNotNull(res.get("checkout_order_data"));
 	}
 }

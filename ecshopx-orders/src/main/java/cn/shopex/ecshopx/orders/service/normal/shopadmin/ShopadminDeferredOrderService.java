@@ -21,9 +21,15 @@ import cn.shopex.ecshopx.common.exception.BadRequestException;
 import cn.shopex.ecshopx.common.exception.ResourceException;
 import cn.shopex.ecshopx.common.payment.PaymentSubjectDistributorIdPort;
 import cn.shopex.ecshopx.orders.domain.NormalOrders;
+import cn.shopex.ecshopx.orders.domain.OrderCheckoutSnapshot;
 import cn.shopex.ecshopx.orders.domain.Trade;
 import cn.shopex.ecshopx.orders.mapper.NormalOrdersMapper;
 import cn.shopex.ecshopx.orders.mapper.TradeMapper;
+import cn.shopex.ecshopx.orders.service.checkout.OrderCheckoutPayService;
+import cn.shopex.ecshopx.orders.service.checkout.OrderCheckoutResourceService;
+import cn.shopex.ecshopx.orders.service.checkout.OrderCheckoutSnapshotService;
+import cn.shopex.ecshopx.orders.service.checkout.OrderCheckoutSnapshotStatus;
+import cn.shopex.ecshopx.orders.service.checkout.OrderCheckoutTimeoutService;
 import cn.shopex.ecshopx.orders.service.normal.create.NormalOrderCreateState;
 import cn.shopex.ecshopx.orders.service.payment.OrdersPaymentDoPaymentService;
 import cn.shopex.ecshopx.orders.service.tradefinish.OrdersTradeFinishNormalOrderPaySuccessApplyService;
@@ -32,6 +38,9 @@ import cn.shopex.ecshopx.payment.service.orderrefund.WxpaySecapiAftersalesRefund
 import cn.shopex.ecshopx.supplier.service.SupplierOrderSplitOnNormalOrderAddService;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import java.io.IOException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.PropertyNamingStrategies;
@@ -51,7 +60,9 @@ public class ShopadminDeferredOrderService {
 	private static final ObjectMapper SNAKE_ROW =
 			new ObjectMapper().setPropertyNamingStrategy(PropertyNamingStrategies.SNAKE_CASE);
 
-	private final ShopadminDeferredOrderCache shopadminDeferredOrderCache;
+	private final OrderCheckoutSnapshotService orderCheckoutSnapshotService;
+	private final OrderCheckoutResourceService orderCheckoutResourceService;
+	private final OrderCheckoutTimeoutService orderCheckoutTimeoutService;
 	private final ShopadminNormalOrderCreateTransactionalRunner shopadminNormalOrderCreateTransactionalRunner;
 	private final NormalOrdersMapper normalOrdersMapper;
 	private final TradeMapper tradeMapper;
@@ -62,9 +73,12 @@ public class ShopadminDeferredOrderService {
 	private final WxpaySecapiAftersalesRefundRunner wxpaySecapiAftersalesRefundRunner;
 	private final AlipayTradeAftersalesRefundRunner alipayTradeAftersalesRefundRunner;
 	private final PaymentSubjectDistributorIdPort paymentSubjectDistributorIdPort;
+	private final ObjectMapper objectMapper;
 
 	public ShopadminDeferredOrderService(
-			ShopadminDeferredOrderCache shopadminDeferredOrderCache,
+			OrderCheckoutSnapshotService orderCheckoutSnapshotService,
+			OrderCheckoutResourceService orderCheckoutResourceService,
+			OrderCheckoutTimeoutService orderCheckoutTimeoutService,
 			ShopadminNormalOrderCreateTransactionalRunner shopadminNormalOrderCreateTransactionalRunner,
 			NormalOrdersMapper normalOrdersMapper,
 			TradeMapper tradeMapper,
@@ -74,8 +88,11 @@ public class ShopadminDeferredOrderService {
 			NormalOrderAddDispatchPublisher normalOrderAddDispatchPublisher,
 			WxpaySecapiAftersalesRefundRunner wxpaySecapiAftersalesRefundRunner,
 			AlipayTradeAftersalesRefundRunner alipayTradeAftersalesRefundRunner,
-			PaymentSubjectDistributorIdPort paymentSubjectDistributorIdPort) {
-		this.shopadminDeferredOrderCache = shopadminDeferredOrderCache;
+			PaymentSubjectDistributorIdPort paymentSubjectDistributorIdPort,
+			ObjectMapper objectMapper) {
+		this.orderCheckoutSnapshotService = orderCheckoutSnapshotService;
+		this.orderCheckoutResourceService = orderCheckoutResourceService;
+		this.orderCheckoutTimeoutService = orderCheckoutTimeoutService;
 		this.shopadminNormalOrderCreateTransactionalRunner = shopadminNormalOrderCreateTransactionalRunner;
 		this.normalOrdersMapper = normalOrdersMapper;
 		this.tradeMapper = tradeMapper;
@@ -86,6 +103,7 @@ public class ShopadminDeferredOrderService {
 		this.wxpaySecapiAftersalesRefundRunner = wxpaySecapiAftersalesRefundRunner;
 		this.alipayTradeAftersalesRefundRunner = alipayTradeAftersalesRefundRunner;
 		this.paymentSubjectDistributorIdPort = paymentSubjectDistributorIdPort;
+		this.objectMapper = objectMapper != null ? objectMapper : new ObjectMapper();
 	}
 
 	public Map<String, Object> payDeferredOrder(
@@ -94,16 +112,17 @@ public class ShopadminDeferredOrderService {
 			HttpServletRequest request,
 			Map<String, Object> mergedInput) {
 		long orderId = parseOrderIdLong(mergedInput.get("order_id"));
-		ShopadminDeferredOrderSnapshot snap = shopadminDeferredOrderCache.get(companyId, orderId);
-		if (snap == null) {
+		ResolveSnapshotResult resolved = resolveSnapshotForPay(companyId, orderId, mergedInput);
+		if (resolved.snapshot() == null) {
 			throw new ResourceException("当前订单不存在");
 		}
-		if (ShopadminDeferredOrderStatus.REFUNDED.equals(snap.getStatus())) {
+		OrderCheckoutSnapshot snap = resolved.snapshot();
+		if (OrderCheckoutSnapshotStatus.REFUNDED.equals(snap.getStatus())) {
 			throw new ResourceException("订单已退款");
 		}
 		String payType = resolveDeferredPayType(mergedInput, snap);
-		return shopadminDeferredOrderCache.withLock(
-				orderId, () -> executeDeferredPaymentLocked(companyId, authInfo, mergedInput, orderId, snap, payType));
+		return executeDeferredPayment(
+				companyId, authInfo, mergedInput, orderId, snap, payType, resolved.retryAfterPayFailure());
 	}
 
 	public void supplementAfterPaymentQuery(long companyId, Map<String, Object> authInfo, Trade trade) {
@@ -118,37 +137,30 @@ public class ShopadminDeferredOrderService {
 			recoverExistingOrder(companyId, orderId);
 			return;
 		}
-		ShopadminDeferredOrderSnapshot snap = shopadminDeferredOrderCache.get(companyId, orderId);
+		OrderCheckoutSnapshot snap =
+				orderCheckoutSnapshotService.findShopadminByReservedOrderId(companyId, orderId).orElse(null);
 		if (snap == null) {
 			refundWithoutSnapshot(companyId, trade, orderId);
 			return;
 		}
-		if (ShopadminDeferredOrderStatus.REFUNDED.equals(snap.getStatus())) {
+		if (OrderCheckoutSnapshotStatus.REFUNDED.equals(snap.getStatus())) {
 			return;
 		}
-		if (ShopadminDeferredOrderStatus.REFUND_FAILED.equals(snap.getStatus())) {
-			shopadminDeferredOrderCache.withLock(
-					orderId, () -> {
-						retryRefundLocked(companyId, snap, trade);
-						return null;
-					});
+		if (OrderCheckoutSnapshotStatus.REFUND_FAILED.equals(snap.getStatus())) {
+			retryRefund(companyId, snap, trade);
 			return;
 		}
-		shopadminDeferredOrderCache.withLock(
-				orderId,
-				() -> {
-					materializeFromSnapshotAfterPaid(companyId, authInfo, snap, trade);
-					return null;
-				});
+		materializeFromSnapshotAfterPaid(companyId, authInfo, reloadSnapshot(companyId, orderId, snap), trade);
 	}
 
-	private Map<String, Object> executeDeferredPaymentLocked(
+	private Map<String, Object> executeDeferredPayment(
 			long companyId,
 			Map<String, Object> authInfo,
 			Map<String, Object> mergedInput,
 			long orderId,
-			ShopadminDeferredOrderSnapshot snap,
-			String payType) {
+			OrderCheckoutSnapshot snap,
+			String payType,
+			boolean retryAfterPayFailure) {
 		NormalOrders existing = findNormalOrder(companyId, orderId);
 		if (existing != null) {
 			recoverExistingOrder(companyId, orderId);
@@ -160,17 +172,36 @@ public class ShopadminDeferredOrderService {
 			if ("REFUND".equalsIgnoreCase(safe(paidTrade.getTradeState()))) {
 				throw new ResourceException("订单已退款");
 			}
-			materializeFromSnapshotAfterPaid(companyId, authInfo, freshSnap(companyId, orderId, snap), paidTrade);
+			materializeFromSnapshotAfterPaid(
+					companyId, authInfo, reloadSnapshot(companyId, orderId, snap), paidTrade);
 			return buildPayResultFromTrade(paidTrade, mergedInput, authInfo, payType);
 		}
 
-		Map<String, Object> payData = buildPaymentDataFromSnapshot(snap, payType, mergedInput, authInfo, companyId, orderId);
+		boolean needOccupy = retryAfterPayFailure || !StringUtils.hasText(snap.getTradeId());
+		if (needOccupy) {
+			try {
+				orderCheckoutResourceService.occupy(snap);
+			} catch (RuntimeException ex) {
+				orderCheckoutSnapshotService.markStatus(
+						snap.getSnapshotId(), OrderCheckoutSnapshotStatus.VOIDED);
+				throw ex;
+			}
+		}
+
+		Map<String, Object> payData =
+				buildPaymentDataFromSnapshot(snap, payType, mergedInput, authInfo, companyId, orderId);
 		Map<String, Object> payResult;
 		try {
 			payResult = ordersPaymentDoPaymentService.doPayment(authInfo, payData, false);
 		} catch (RuntimeException e) {
+			orderCheckoutTimeoutService.markPayFailedRetryable(snap);
 			throw e;
 		}
+		if (OrderCheckoutPayService.isExplicitSyncPayFailure(payResult)) {
+			orderCheckoutTimeoutService.markPayFailedRetryable(snap);
+			return payResult;
+		}
+		bindTradeToSnapshot(snap, payResult);
 		if (!Boolean.TRUE.equals(payResult.get("pay_status"))) {
 			return payResult;
 		}
@@ -182,15 +213,14 @@ public class ShopadminDeferredOrderService {
 		if (trade == null) {
 			throw new ResourceException("支付单不存在");
 		}
-		ShopadminDeferredOrderSnapshot current = freshSnap(companyId, orderId, snap);
-		current.setTradeId(trade.getTradeId());
+		OrderCheckoutSnapshot current = reloadSnapshot(companyId, orderId, snap);
 		try {
 			persistAndFinishAfterPay(companyId, current, trade);
 		} catch (ResourceException e) {
 			refundAfterBusinessFailure(companyId, current, trade);
 			throw e;
 		} catch (RuntimeException e) {
-			markPaidWaitOrder(companyId, current, trade);
+			markPaidWaitOrder(current, trade);
 			throw new ResourceException("订单创建失败，请稍后查询");
 		}
 		enrichPayResult(payResult, payType, orderId, companyId);
@@ -198,12 +228,12 @@ public class ShopadminDeferredOrderService {
 	}
 
 	private void materializeFromSnapshotAfterPaid(
-			long companyId, Map<String, Object> authInfo, ShopadminDeferredOrderSnapshot snap, Trade trade) {
-		if (findNormalOrder(companyId, snap.getOrderId()) != null) {
-			recoverExistingOrder(companyId, snap.getOrderId());
+			long companyId, Map<String, Object> authInfo, OrderCheckoutSnapshot snap, Trade trade) {
+		if (findNormalOrder(companyId, snap.getReservedOrderId()) != null) {
+			recoverExistingOrder(companyId, snap.getReservedOrderId());
 			return;
 		}
-		if (ShopadminDeferredOrderStatus.REFUNDED.equals(snap.getStatus())) {
+		if (OrderCheckoutSnapshotStatus.REFUNDED.equals(snap.getStatus())) {
 			return;
 		}
 		try {
@@ -212,19 +242,97 @@ public class ShopadminDeferredOrderService {
 			refundAfterBusinessFailure(companyId, snap, trade);
 			throw e;
 		} catch (RuntimeException e) {
-			markPaidWaitOrder(companyId, snap, trade);
+			markPaidWaitOrder(snap, trade);
 			throw new ResourceException("订单创建失败，请稍后查询");
 		}
 	}
 
-	private void persistAndFinishAfterPay(long companyId, ShopadminDeferredOrderSnapshot snap, Trade trade) {
-		NormalOrderCreateState state = snap.toCreateState();
-		shopadminNormalOrderCreateTransactionalRunner.persistPreparedSnapshot(state);
+	private void persistAndFinishAfterPay(long companyId, OrderCheckoutSnapshot snap, Trade trade) {
+		long orderId = snap.getReservedOrderId() == null ? 0L : snap.getReservedOrderId();
+		if (findNormalOrder(companyId, orderId) != null) {
+			recoverExistingOrder(companyId, orderId);
+			if (!OrderCheckoutSnapshotStatus.ORDERED.equals(snap.getStatus())) {
+				orderCheckoutSnapshotService.markStatus(
+						snap.getSnapshotId(), OrderCheckoutSnapshotStatus.ORDERED);
+			}
+			return;
+		}
+		NormalOrderCreateState state = stateFromSnapshot(snap);
+		shopadminNormalOrderCreateTransactionalRunner.persistPreparedSnapshot(state, true);
+		orderCheckoutResourceService.confirmAfterOrder(snap);
 		applyMarkPayedIfNeeded(trade);
 		splitAndPublishOnce(state);
-		snap.setStatus(ShopadminDeferredOrderStatus.ORDERED);
-		snap.setTradeId(trade.getTradeId());
-		shopadminDeferredOrderCache.delete(companyId, snap.getOrderId());
+		orderCheckoutSnapshotService.markStatus(snap.getSnapshotId(), OrderCheckoutSnapshotStatus.ORDERED);
+	}
+
+	private ResolveSnapshotResult resolveSnapshotForPay(
+			long companyId, long orderId, Map<String, Object> mergedInput) {
+		var existing = orderCheckoutSnapshotService.findShopadminByReservedOrderId(companyId, orderId);
+		if (existing.isPresent()) {
+			OrderCheckoutSnapshot snap = existing.get();
+			boolean retry =
+					OrderCheckoutSnapshotStatus.PAY_FAILED_RETRYABLE.equals(snap.getStatus());
+			if (retry) {
+				orderCheckoutSnapshotService.markStatus(snap.getSnapshotId(), OrderCheckoutSnapshotStatus.PAYING);
+				snap.setStatus(OrderCheckoutSnapshotStatus.PAYING);
+			}
+			return new ResolveSnapshotResult(snap, retry);
+		}
+		Map<String, Object> params = checkoutParamsFrom(mergedInput);
+		Map<String, Object> orderData = checkoutOrderDataFrom(mergedInput);
+		if (params.isEmpty() && orderData.isEmpty()) {
+			return new ResolveSnapshotResult(null, false);
+		}
+		long userId = longVal(orderData.get("user_id"), longVal(params.get("user_id"), 0L));
+		if (userId <= 0L) {
+			throw new BadRequestException("用户不存在");
+		}
+		String payType = resolveDeferredPayType(mergedInput, orderData);
+		int totalFee = (int) Math.min(longVal(orderData.get("total_fee"), 0L), Integer.MAX_VALUE);
+		long expireAt = resolveExpireAtEpoch(orderData);
+		OrderCheckoutSnapshot created =
+				orderCheckoutSnapshotService.createOrReuseShopadminPayingSnapshot(
+						companyId,
+						userId,
+						orderId,
+						payType,
+						totalFee,
+						expireAt,
+						toJson(params),
+						toJson(orderData));
+		return new ResolveSnapshotResult(created, false);
+	}
+
+	private record ResolveSnapshotResult(OrderCheckoutSnapshot snapshot, boolean retryAfterPayFailure) {}
+
+	private OrderCheckoutSnapshot reloadSnapshot(
+			long companyId, long orderId, OrderCheckoutSnapshot fallback) {
+		return orderCheckoutSnapshotService
+				.findShopadminByReservedOrderId(companyId, orderId)
+				.orElse(fallback);
+	}
+
+	private NormalOrderCreateState stateFromSnapshot(OrderCheckoutSnapshot snap) {
+		NormalOrderCreateState state = new NormalOrderCreateState();
+		mergeJson(snap.getParamsJson(), state.getParams());
+		mergeJson(snap.getOrderDataJson(), state.getOrderData());
+		long orderId = snap.getReservedOrderId() == null ? 0L : snap.getReservedOrderId();
+		state.getOrderData().put("order_id", orderId);
+		return state;
+	}
+
+	private void bindTradeToSnapshot(OrderCheckoutSnapshot snap, Map<String, Object> paymentResult) {
+		String tradeId = extractTradeId(paymentResult);
+		if (!StringUtils.hasText(tradeId)) {
+			return;
+		}
+		orderCheckoutSnapshotService.bindTradeId(snap.getSnapshotId(), tradeId);
+		tradeMapper.update(
+				null,
+				new UpdateWrapper<Trade>()
+						.eq("trade_id", tradeId)
+						.set("snapshot_id", snap.getSnapshotId()));
+		snap.setTradeId(tradeId);
 	}
 
 	private void recoverExistingOrder(long companyId, long orderId) {
@@ -260,35 +368,35 @@ public class ShopadminDeferredOrderService {
 		normalOrderAddDispatchPublisher.publish(payload);
 	}
 
-	private void markPaidWaitOrder(long companyId, ShopadminDeferredOrderSnapshot snap, Trade trade) {
-		snap.setStatus(ShopadminDeferredOrderStatus.PAID_WAIT_ORDER);
-		snap.setTradeId(trade.getTradeId());
-		shopadminDeferredOrderCache.updateSnapshot(snap, ShopadminDeferredOrderStatus.COMPENSATION_TTL_SECONDS);
+	private void markPaidWaitOrder(OrderCheckoutSnapshot snap, Trade trade) {
+		orderCheckoutSnapshotService.bindTradeId(snap.getSnapshotId(), trade.getTradeId());
+		orderCheckoutSnapshotService.markStatus(
+				snap.getSnapshotId(), OrderCheckoutSnapshotStatus.PAID_WAIT_ORDER);
 	}
 
-	private void refundAfterBusinessFailure(long companyId, ShopadminDeferredOrderSnapshot snap, Trade trade) {
-		boolean ok = executeChannelRefund(companyId, snap.getOrderId(), trade);
+	private void refundAfterBusinessFailure(long companyId, OrderCheckoutSnapshot snap, Trade trade) {
+		boolean ok = executeChannelRefund(companyId, snap.getReservedOrderId(), trade);
 		if (ok) {
 			markTradeRefunded(trade.getTradeId());
-			snap.setStatus(ShopadminDeferredOrderStatus.REFUNDED);
-			shopadminDeferredOrderCache.updateSnapshot(snap, ShopadminDeferredOrderStatus.COMPENSATION_TTL_SECONDS);
+			orderCheckoutSnapshotService.markStatus(
+					snap.getSnapshotId(), OrderCheckoutSnapshotStatus.REFUNDED);
 		} else {
-			snap.setStatus(ShopadminDeferredOrderStatus.REFUND_FAILED);
-			snap.setTradeId(trade.getTradeId());
-			shopadminDeferredOrderCache.updateSnapshot(snap, ShopadminDeferredOrderStatus.COMPENSATION_TTL_SECONDS);
+			orderCheckoutSnapshotService.bindTradeId(snap.getSnapshotId(), trade.getTradeId());
+			orderCheckoutSnapshotService.markStatus(
+					snap.getSnapshotId(), OrderCheckoutSnapshotStatus.REFUND_FAILED);
 		}
 	}
 
-	private void retryRefundLocked(long companyId, ShopadminDeferredOrderSnapshot snap, Trade trade) {
-		if (findNormalOrder(companyId, snap.getOrderId()) != null) {
-			recoverExistingOrder(companyId, snap.getOrderId());
+	private void retryRefund(long companyId, OrderCheckoutSnapshot snap, Trade trade) {
+		if (findNormalOrder(companyId, snap.getReservedOrderId()) != null) {
+			recoverExistingOrder(companyId, snap.getReservedOrderId());
 			return;
 		}
-		boolean ok = executeChannelRefund(companyId, snap.getOrderId(), trade);
+		boolean ok = executeChannelRefund(companyId, snap.getReservedOrderId(), trade);
 		if (ok) {
 			markTradeRefunded(trade.getTradeId());
-			snap.setStatus(ShopadminDeferredOrderStatus.REFUNDED);
-			shopadminDeferredOrderCache.updateSnapshot(snap, ShopadminDeferredOrderStatus.COMPENSATION_TTL_SECONDS);
+			orderCheckoutSnapshotService.markStatus(
+					snap.getSnapshotId(), OrderCheckoutSnapshotStatus.REFUNDED);
 		}
 	}
 
@@ -371,13 +479,19 @@ public class ShopadminDeferredOrderService {
 						.last("LIMIT 1"));
 	}
 
-	private ShopadminDeferredOrderSnapshot freshSnap(
-			long companyId, long orderId, ShopadminDeferredOrderSnapshot fallback) {
-		ShopadminDeferredOrderSnapshot loaded = shopadminDeferredOrderCache.get(companyId, orderId);
-		return loaded != null ? loaded : fallback;
+	private static String resolveDeferredPayType(Map<String, Object> mergedInput, OrderCheckoutSnapshot snap) {
+		return resolveDeferredPayType(mergedInput, snap.getPayType());
 	}
 
-	private static String resolveDeferredPayType(Map<String, Object> mergedInput, ShopadminDeferredOrderSnapshot snap) {
+	private static String resolveDeferredPayType(Map<String, Object> mergedInput, Map<String, Object> orderData) {
+		String fallback =
+				orderData.get("pay_type") == null
+						? "pos"
+						: String.valueOf(orderData.get("pay_type")).trim().toLowerCase(Locale.ROOT);
+		return resolveDeferredPayType(mergedInput, fallback);
+	}
+
+	private static String resolveDeferredPayType(Map<String, Object> mergedInput, String snapPayType) {
 		Object authCodeRaw = mergedInput.get("auth_code");
 		if (isAuthCodePresent(authCodeRaw)) {
 			String ac = String.valueOf(authCodeRaw).trim();
@@ -392,7 +506,7 @@ public class ShopadminDeferredOrderService {
 		String payType =
 				payTypeParam != null && StringUtils.hasText(String.valueOf(payTypeParam))
 						? String.valueOf(payTypeParam).trim().toLowerCase(Locale.ROOT)
-						: snap.getPayType();
+						: snapPayType;
 		if (!DEFERRED_PAY_TYPES.contains(payType)) {
 			throw new BadRequestException("暂不支持该支付方式");
 		}
@@ -400,20 +514,20 @@ public class ShopadminDeferredOrderService {
 	}
 
 	private Map<String, Object> buildPaymentDataFromSnapshot(
-			ShopadminDeferredOrderSnapshot snap,
+			OrderCheckoutSnapshot snap,
 			String payType,
 			Map<String, Object> mergedInput,
 			Map<String, Object> authInfo,
 			long companyId,
 			long orderId) {
-		Map<String, Object> od = snap.getOrderData();
+		Map<String, Object> od = parseOrderDataMap(snap.getOrderDataJson());
 		Map<String, Object> data = new LinkedHashMap<>();
 		data.put("company_id", companyId);
 		data.put("order_id", Long.toString(orderId));
 		data.put("order_id_numeric", orderId);
 		data.put("pay_type", payType);
 		data.put("trade_source_type", "normal");
-		data.put("user_id", longVal(od.get("user_id"), 0L));
+		data.put("user_id", longVal(od.get("user_id"), snap.getUserId() == null ? 0L : snap.getUserId()));
 		data.put("distributor_id", longVal(od.get("distributor_id"), 0L));
 		data.put("shop_id", longVal(od.get("shop_id"), 0L));
 		data.put("mobile", str(od.get("mobile")));
@@ -423,11 +537,12 @@ public class ShopadminDeferredOrderService {
 		data.put("body", str(od.get("title")));
 		data.put("detail", str(od.get("title")));
 		data.put("client_ip", clientIpFrom(mergedInput));
-		int payFee = snap.getTotalFee();
+		int payFee = snap.getTotalFee() == null ? 0 : snap.getTotalFee();
 		data.put("pay_fee", payFee);
 		data.put("total_fee", payFee);
 		data.put("point_amount", intVal(od.get("point_use"), 0));
 		data.put("auto_cancel_time", od.get("auto_cancel_time"));
+		data.put("snapshot_id", snap.getSnapshotId());
 		if (mergedInput.get("auth_code") != null) {
 			data.put("auth_code", String.valueOf(mergedInput.get("auth_code")).trim());
 		}
@@ -470,7 +585,66 @@ public class ShopadminDeferredOrderService {
 				return String.valueOf(id);
 			}
 		}
-		return "";
+		Object direct = payResult.get("trade_id");
+		return direct == null ? "" : String.valueOf(direct).trim();
+	}
+
+	private Map<String, Object> checkoutParamsFrom(Map<String, Object> mergedInput) {
+		return mapFromPayload(mergedInput, "checkout_params");
+	}
+
+	private Map<String, Object> checkoutOrderDataFrom(Map<String, Object> mergedInput) {
+		return mapFromPayload(mergedInput, "checkout_order_data");
+	}
+
+	@SuppressWarnings("unchecked")
+	private static Map<String, Object> mapFromPayload(Map<String, Object> mergedInput, String key) {
+		if (mergedInput == null) {
+			return new LinkedHashMap<>();
+		}
+		Object raw = mergedInput.get(key);
+		if (raw instanceof Map<?, ?> m) {
+			return new LinkedHashMap<>((Map<String, Object>) m);
+		}
+		return new LinkedHashMap<>();
+	}
+
+	private Map<String, Object> parseOrderDataMap(String orderDataJson) {
+		Map<String, Object> out = new LinkedHashMap<>();
+		mergeJson(orderDataJson, out);
+		return out;
+	}
+
+	private void mergeJson(String raw, Map<String, Object> target) {
+		if (raw == null || raw.isBlank()) {
+			return;
+		}
+		try {
+			Map<String, Object> parsed =
+					objectMapper.readValue(raw, new TypeReference<LinkedHashMap<String, Object>>() {});
+			if (parsed != null) {
+				target.putAll(parsed);
+			}
+		} catch (IOException ex) {
+			throw new IllegalStateException("Invalid checkout snapshot JSON", ex);
+		}
+	}
+
+	private String toJson(Map<String, Object> map) {
+		try {
+			return objectMapper.writeValueAsString(map == null ? Map.of() : map);
+		} catch (JsonProcessingException e) {
+			throw new IllegalStateException("Invalid checkout payload", e);
+		}
+	}
+
+	private static long resolveExpireAtEpoch(Map<String, Object> orderData) {
+		long autoCancel = longVal(orderData.get("auto_cancel_time"), 0L);
+		long now = System.currentTimeMillis() / 1000L;
+		if (autoCancel > now) {
+			return autoCancel;
+		}
+		return now + 15L * 60L;
 	}
 
 	private static long parseOrderIdLong(Object raw) {
