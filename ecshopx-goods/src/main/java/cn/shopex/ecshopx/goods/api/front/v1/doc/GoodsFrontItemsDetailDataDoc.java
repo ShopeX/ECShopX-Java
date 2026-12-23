@@ -94,4 +94,10 @@ public class GoodsFrontItemsDetailDataDoc {
 
 	@Schema(description = "药品规格（条件：药品且 nospec 真值）", example = "10mg")
 	public String medicine_spec;
+
+	@Schema(
+			description =
+					"商品详情广告（恒在，可多条；已发布+有效期内+全部商品或当前SPU/SKU命中；sort DESC、id DESC；前端按 position 分组：naverpay_top/buy_button_top）",
+			example = "[{\"id\":1001,\"name\":\"Naverpay优惠\",\"position\":\"naverpay_top\",\"image_url\":\"https://cdn.example.com/ad.jpg\",\"link\":\"\",\"sort\":2}]")
+	public java.util.List<java.util.Map<String, Object>> detail_ads;
 }

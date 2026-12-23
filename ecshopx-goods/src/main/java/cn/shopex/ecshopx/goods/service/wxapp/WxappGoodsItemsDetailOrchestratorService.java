@@ -61,6 +61,7 @@ public class WxappGoodsItemsDetailOrchestratorService {
 	private final LangueProperties langueProperties;
 	private final WxappGoodsPresaleEnricher wxappGoodsPresaleEnricher;
 	private final cn.shopex.ecshopx.goods.service.items.GoodsExtConfigService goodsExtConfigService;
+	private final cn.shopex.ecshopx.goods.service.detailad.GoodsDetailAdFrontService goodsDetailAdFrontService;
 
 	public WxappGoodsItemsDetailOrchestratorService(MemberAccountService memberAccountService, ItemsRepository itemsRepository,
 			SupplierItemsRepository supplierItemsRepository, WxappGoodsItemsDetailPromotionActivityService wxappGoodsItemsDetailPromotionActivityService,
@@ -96,7 +97,6 @@ public class WxappGoodsItemsDetailOrchestratorService {
 				null);
 	}
 
-	@org.springframework.beans.factory.annotation.Autowired
 	public WxappGoodsItemsDetailOrchestratorService(MemberAccountService memberAccountService, ItemsRepository itemsRepository,
 			SupplierItemsRepository supplierItemsRepository, WxappGoodsItemsDetailPromotionActivityService wxappGoodsItemsDetailPromotionActivityService,
 			PlatformItemsDetailCoreService platformItemsDetailCoreService, SupplierItemsDetailCoreService supplierItemsDetailCoreService,
@@ -111,6 +111,44 @@ public class WxappGoodsItemsDetailOrchestratorService {
 			LangueProperties langueProperties,
 			WxappGoodsPresaleEnricher wxappGoodsPresaleEnricher,
 			cn.shopex.ecshopx.goods.service.items.GoodsExtConfigService goodsExtConfigService) {
+		this(
+				memberAccountService,
+				itemsRepository,
+				supplierItemsRepository,
+				wxappGoodsItemsDetailPromotionActivityService,
+				platformItemsDetailCoreService,
+				supplierItemsDetailCoreService,
+				distributorItemsDetailMergeService,
+				operatorCartCompanyProductModelReader,
+				wxappGoodsItemsDetailActivityMergeService,
+				wxappGoodsItemsDetailNormalBranchService,
+				wxappGoodsItemsDetailPostEnrichmentService,
+				skuValidMarketingActivityService,
+				objectMapper,
+				itemLogisticsStoreEnricher,
+				onlineRuleInventoryService,
+				langueProperties,
+				wxappGoodsPresaleEnricher,
+				goodsExtConfigService,
+				null);
+	}
+
+	@org.springframework.beans.factory.annotation.Autowired
+	public WxappGoodsItemsDetailOrchestratorService(MemberAccountService memberAccountService, ItemsRepository itemsRepository,
+			SupplierItemsRepository supplierItemsRepository, WxappGoodsItemsDetailPromotionActivityService wxappGoodsItemsDetailPromotionActivityService,
+			PlatformItemsDetailCoreService platformItemsDetailCoreService, SupplierItemsDetailCoreService supplierItemsDetailCoreService,
+			DistributorItemsDetailMergeService distributorItemsDetailMergeService,
+			OperatorCartCompanyProductModelReader operatorCartCompanyProductModelReader,
+			WxappGoodsItemsDetailActivityMergeService wxappGoodsItemsDetailActivityMergeService,
+			WxappGoodsItemsDetailNormalBranchService wxappGoodsItemsDetailNormalBranchService,
+			WxappGoodsItemsDetailPostEnrichmentService wxappGoodsItemsDetailPostEnrichmentService,
+			SkuValidMarketingActivityService skuValidMarketingActivityService, ObjectMapper objectMapper,
+			ItemLogisticsStoreEnricher itemLogisticsStoreEnricher,
+			OnlineRuleInventoryService onlineRuleInventoryService,
+			LangueProperties langueProperties,
+			WxappGoodsPresaleEnricher wxappGoodsPresaleEnricher,
+			cn.shopex.ecshopx.goods.service.items.GoodsExtConfigService goodsExtConfigService,
+			cn.shopex.ecshopx.goods.service.detailad.GoodsDetailAdFrontService goodsDetailAdFrontService) {
 		this.memberAccountService = memberAccountService;
 		this.itemsRepository = itemsRepository;
 		this.supplierItemsRepository = supplierItemsRepository;
@@ -129,6 +167,7 @@ public class WxappGoodsItemsDetailOrchestratorService {
 		this.langueProperties = langueProperties;
 		this.wxappGoodsPresaleEnricher = wxappGoodsPresaleEnricher;
 		this.goodsExtConfigService = goodsExtConfigService;
+		this.goodsDetailAdFrontService = goodsDetailAdFrontService;
 	}
 
 	/**
@@ -248,6 +287,13 @@ public class WxappGoodsItemsDetailOrchestratorService {
 		}
 		stripIsTotalStore(result);
 		wxappGoodsPresaleEnricher.enrichDetail(companyId, result);
+		// 商品详情广告：允许多条，按 sort DESC、id DESC 全部返回，前端按 position 分组展示
+		result.put(
+				"detail_ads",
+				goodsDetailAdFrontService == null
+						? List.of()
+						: goodsDetailAdFrontService.listForDetail(
+								companyId, parseLongValue(result.get("goods_id")), effectiveItemId));
 		return result;
 	}
 
@@ -315,6 +361,20 @@ public class WxappGoodsItemsDetailOrchestratorService {
 	/** 活动/拼团/秒杀跳过分支（与 ItemLogisticsStoreEnricher / 价库存小接口一致） */
 	private static boolean isActivitySkipType(String activityType) {
 		return "group".equals(activityType) || "single_group".equals(activityType) || "seckill".equals(activityType);
+	}
+
+	private static Long parseLongValue(Object value) {
+		if (value instanceof Number n) {
+			return n.longValue();
+		}
+		if (value != null && StringUtils.hasText(value.toString())) {
+			try {
+				return Long.parseLong(value.toString().trim());
+			} catch (NumberFormatException ignored) {
+				return null;
+			}
+		}
+		return null;
 	}
 
 	/** C 端详情与列表一致：响应不返回 is_total_store（库字段仍保留）。 */
