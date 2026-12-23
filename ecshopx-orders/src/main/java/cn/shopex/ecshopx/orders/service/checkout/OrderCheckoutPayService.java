@@ -55,37 +55,69 @@ public class OrderCheckoutPayService {
 		String paramsJson = toJson(payData.get("checkout_params"));
 		String orderDataJson = toJson(payData.get("checkout_order_data"));
 		long expireAt = resolveExpireAt(companyId);
+		String checkoutAction = str(payData.get("checkout_action"));
 
-		ResolveSnapshotResult resolved =
-				resolveOrCreateSnapshot(
-						companyId, userId, payType, totalFee, expireAt, paramsJson, orderDataJson);
-		OrderCheckoutSnapshot snap = resolved.snapshot();
-		long snapshotIdBeforeRepay = snap.getSnapshotId();
+		if (OrderCheckoutReplaceService.CHECKOUT_ACTION_VIEW_OLD_ORDER.equals(checkoutAction)) {
+			return viewOldOrderResponse(longVal(payData.get("old_order_id")));
+		}
 
-		Map<String, Object> currentPage =
-				buildCurrentPage(payType, totalFee, paramsJson, orderDataJson);
-		if (!resolved.retryAfterPayFailure()
-				&& OrderCheckoutSnapshotStatus.PAYING.equals(snap.getStatus())
-				&& StringUtils.hasText(snap.getTradeId())) {
-			OrderCheckoutReplaceService.ReplaceResult replaced =
-					replaceService.repay(snap, currentPage);
-			if (replaced.needPopup()) {
-				Map<String, Object> popup = new LinkedHashMap<>();
-				popup.put("need_popup", true);
-				popup.put("old_order_id", replaced.oldOrderId());
-				return popup;
+		boolean continueAfterPaidPopup =
+				OrderCheckoutReplaceService.CHECKOUT_ACTION_CONTINUE_PAY.equals(checkoutAction);
+
+		OrderCheckoutSnapshot snap;
+		long snapshotIdBeforeRepay;
+		boolean retryAfterPayFailure;
+		if (continueAfterPaidPopup) {
+			try {
+				snap =
+						replaceService.createPayingSnapshotForContinuePay(
+								companyId,
+								userId,
+								OrderCheckoutSnapshotStatus.SCOPE_FRONT,
+								payType,
+								totalFee,
+								expireAt,
+								paramsJson,
+								orderDataJson);
+			} catch (RuntimeException ex) {
+				long materializedOrderId = longVal(payData.get("old_order_id"));
+				if (materializedOrderId > 0L) {
+					return continuePayBlockedResponse(materializedOrderId);
+				}
+				throw ex;
 			}
-			snap = replaced.snapshot();
+			snapshotIdBeforeRepay = -1L;
+			retryAfterPayFailure = false;
+		} else {
+			ResolveSnapshotResult resolved =
+					resolveOrCreateSnapshot(
+							companyId, userId, payType, totalFee, expireAt, paramsJson, orderDataJson);
+			snap = resolved.snapshot();
+			snapshotIdBeforeRepay = snap.getSnapshotId();
+			retryAfterPayFailure = resolved.retryAfterPayFailure();
+
+			Map<String, Object> currentPage =
+					buildCurrentPage(payType, totalFee, paramsJson, orderDataJson);
+			if (!retryAfterPayFailure
+					&& OrderCheckoutSnapshotStatus.PAYING.equals(snap.getStatus())
+					&& StringUtils.hasText(snap.getTradeId())) {
+				OrderCheckoutReplaceService.ReplaceResult replaced =
+						replaceService.repay(snap, currentPage);
+				if (replaced.needPopup()) {
+					return paidPopupResponse(replaced.oldOrderId());
+				}
+				snap = replaced.snapshot();
+			}
 		}
 
 		boolean newSnapshotFromReplace = snap.getSnapshotId() != snapshotIdBeforeRepay;
 		boolean reuseExistingPayment =
-				!resolved.retryAfterPayFailure()
+				!retryAfterPayFailure
 						&& OrderCheckoutSnapshotStatus.PAYING.equals(snap.getStatus())
 						&& StringUtils.hasText(snap.getTradeId())
 						&& !newSnapshotFromReplace;
 
-		if (!reuseExistingPayment && !newSnapshotFromReplace) {
+		if (!continueAfterPaidPopup && !reuseExistingPayment && !newSnapshotFromReplace) {
 			try {
 				resourceService.occupy(snap);
 			} catch (RuntimeException ex) {
@@ -98,6 +130,30 @@ public class OrderCheckoutPayService {
 		Map<String, Object> result = paymentService.doPayment(authInfo, paymentData, false);
 		bindTradeToSnapshot(snap, result);
 		return result;
+	}
+
+	private static Map<String, Object> paidPopupResponse(Long oldOrderId) {
+		Map<String, Object> popup = new LinkedHashMap<>();
+		popup.put("need_popup", true);
+		popup.put("old_order_id", oldOrderId == null ? "" : String.valueOf(oldOrderId));
+		popup.put("actions", OrderCheckoutReplaceService.paidPopupActions());
+		return popup;
+	}
+
+	private static Map<String, Object> viewOldOrderResponse(long oldOrderId) {
+		Map<String, Object> out = new LinkedHashMap<>();
+		String id = String.valueOf(oldOrderId);
+		out.put("order_id", id);
+		out.put("old_order_id", id);
+		return out;
+	}
+
+	private static Map<String, Object> continuePayBlockedResponse(long oldOrderId) {
+		Map<String, Object> out = new LinkedHashMap<>();
+		out.put("old_order_id", String.valueOf(oldOrderId));
+		out.put("checkout_continue_blocked", true);
+		out.put("message", "上一笔已成交，当前修改因资源不足无法继续");
+		return out;
 	}
 
 	private ResolveSnapshotResult resolveOrCreateSnapshot(

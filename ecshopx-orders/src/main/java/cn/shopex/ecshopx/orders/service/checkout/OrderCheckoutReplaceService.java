@@ -22,6 +22,12 @@ import org.springframework.util.StringUtils;
 @Service
 public class OrderCheckoutReplaceService {
 
+	public static final String CHECKOUT_ACTION_CONTINUE_PAY = "continue_pay";
+	public static final String CHECKOUT_ACTION_VIEW_OLD_ORDER = "view_old_order";
+
+	private static final List<String> PAID_POPUP_ACTIONS =
+			List.of(CHECKOUT_ACTION_CONTINUE_PAY, CHECKOUT_ACTION_VIEW_OLD_ORDER);
+
 	private static final ObjectMapper FALLBACK_JSON = new ObjectMapper();
 	private static final Set<String> ORDER_DATA_PRESENTATION_KEYS =
 			Set.of("fingerprint", "receiver_address");
@@ -46,6 +52,72 @@ public class OrderCheckoutReplaceService {
 		this.materializeService = materializeService;
 		this.tradeMapper = tradeMapper;
 		this.objectMapper = objectMapper;
+	}
+
+	public static List<String> paidPopupActions() {
+		return PAID_POPUP_ACTIONS;
+	}
+
+	/**
+	 * After the old trade was paid and materialized: create a new {@code PAYING} snapshot from the
+	 * current checkout page and occupy resources (no channel close).
+	 */
+	public OrderCheckoutSnapshot createPayingSnapshotForContinuePay(
+			long companyId,
+			long userId,
+			String scope,
+			String payType,
+			int totalFee,
+			long expireAt,
+			String paramsJson,
+			String orderDataJson) {
+		Map<String, Object> currentPage = buildContinuePayPage(payType, totalFee, paramsJson, orderDataJson);
+		String resolvedPayType = StringUtils.hasText(payType) ? payType : "wxpay";
+		String resolvedParams = resolveParamsJson(currentPage);
+		String resolvedOrderData = toJson(mergeOrderDataMap("{}", currentPage));
+		OrderCheckoutSnapshot neu =
+				snapshotService.createPayingSnapshot(
+						companyId,
+						userId,
+						scope,
+						resolvedPayType,
+						totalFee,
+						expireAt,
+						resolvedParams,
+						resolvedOrderData);
+		try {
+			resourceService.occupy(neu);
+		} catch (RuntimeException ex) {
+			snapshotService.markStatus(neu.getSnapshotId(), OrderCheckoutSnapshotStatus.VOIDED);
+			throw ex;
+		}
+		return neu;
+	}
+
+	private Map<String, Object> buildContinuePayPage(
+			String payType, int totalFee, String paramsJson, String orderDataJson) {
+		Map<String, Object> page = new LinkedHashMap<>();
+		page.put("pay_type", payType);
+		page.put("total_fee", totalFee);
+		mergeJsonInto(page, paramsJson);
+		mergeJsonInto(page, orderDataJson);
+		return page;
+	}
+
+	private void mergeJsonInto(Map<String, Object> target, String raw) {
+		if (raw == null || raw.isBlank()) {
+			return;
+		}
+		ObjectMapper mapper = objectMapper != null ? objectMapper : FALLBACK_JSON;
+		try {
+			@SuppressWarnings("unchecked")
+			Map<String, Object> parsed = mapper.readValue(raw, LinkedHashMap.class);
+			if (parsed != null) {
+				target.putAll(parsed);
+			}
+		} catch (JsonProcessingException e) {
+			throw new IllegalStateException("Invalid checkout payload", e);
+		}
 	}
 
 	public ReplaceResult repay(OrderCheckoutSnapshot oldSnap, Map<String, Object> currentPage) {
