@@ -1,0 +1,122 @@
+package cn.shopex.ecshopx.orders.service.front.wxapp;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import cn.shopex.ecshopx.common.web.WxappMemberAuthAttributes;
+import cn.shopex.ecshopx.deposit.service.DepositTradeWxappPaymentService;
+import cn.shopex.ecshopx.members.mapper.MembersAssociationsMapper;
+import cn.shopex.ecshopx.members.mapper.WechatUsersMapper;
+import cn.shopex.ecshopx.orders.mapper.DistributionDistributorPeekMapper;
+import cn.shopex.ecshopx.orders.mapper.NormalOrdersMapper;
+import cn.shopex.ecshopx.orders.mapper.OrderAssociationsMapper;
+import cn.shopex.ecshopx.orders.service.admin.AdminNormalOrderDetailService;
+import cn.shopex.ecshopx.orders.service.admin.OrderAssociationEffectiveTypeService;
+import cn.shopex.ecshopx.orders.service.payment.OrderPrescriptionPaymentGuardService;
+import cn.shopex.ecshopx.orders.service.payment.OrdersPaymentDoPaymentService;
+import cn.shopex.ecshopx.orders.service.payment.OrdersPaymentTradeQueryService;
+import cn.shopex.ecshopx.orders.service.presale.OrderPresaleWxappPayFeeService;
+import jakarta.servlet.http.HttpServletRequest;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
+import org.mockito.Captor;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+
+@ExtendWith(MockitoExtension.class)
+class WxappPaymentServiceCheckoutFieldsTest {
+
+	@Mock private DepositTradeWxappPaymentService depositTradeWxappPaymentService;
+	@Mock private OrderAssociationsMapper orderAssociationsMapper;
+	@Mock private OrderAssociationEffectiveTypeService orderAssociationEffectiveTypeService;
+	@Mock private AdminNormalOrderDetailService adminNormalOrderDetailService;
+	@Mock private OrderPrescriptionPaymentGuardService orderPrescriptionPaymentGuardService;
+	@Mock private NormalOrdersMapper normalOrdersMapper;
+	@Mock private DistributionDistributorPeekMapper distributionDistributorPeekMapper;
+	@Mock private MembersAssociationsMapper membersAssociationsMapper;
+	@Mock private WechatUsersMapper wechatUsersMapper;
+	@Mock private OrderPresaleWxappPayFeeService orderPresaleWxappPayFeeService;
+	@Mock private OrdersPaymentDoPaymentService ordersPaymentDoPaymentService;
+	@Mock private OrdersPaymentTradeQueryService ordersPaymentTradeQueryService;
+
+	@Captor private ArgumentCaptor<Map<String, Object>> paymentDataCaptor;
+
+	private WxappPaymentService service;
+
+	@BeforeEach
+	void setUp() {
+		service =
+				new WxappPaymentService(
+						depositTradeWxappPaymentService,
+						orderAssociationsMapper,
+						orderAssociationEffectiveTypeService,
+						adminNormalOrderDetailService,
+						orderPrescriptionPaymentGuardService,
+						normalOrdersMapper,
+						distributionDistributorPeekMapper,
+						ordersPaymentDoPaymentService,
+						ordersPaymentTradeQueryService,
+						membersAssociationsMapper,
+						wechatUsersMapper,
+						orderPresaleWxappPayFeeService);
+	}
+
+	@Test
+	void copyCheckoutPayFieldsCopiesKnownKeysOnly() {
+		Map<String, Object> source = new LinkedHashMap<>();
+		source.put("checkout_params", Map.of("items", List.of(Map.of("item_id", 1, "num", 2))));
+		source.put("checkout_order_data", Map.of("fingerprint", "A"));
+		source.put("checkout_action", "continue_pay");
+		source.put("old_order_id", "100");
+		source.put("ignored", "x");
+		Map<String, Object> target = new LinkedHashMap<>();
+		WxappPaymentService.copyCheckoutPayFields(source, target);
+		assertThat(target)
+				.containsEntry("checkout_action", "continue_pay")
+				.containsEntry("old_order_id", "100")
+				.containsKeys("checkout_params", "checkout_order_data")
+				.doesNotContainKey("ignored");
+	}
+
+	@Test
+	void doPaymentForwardsCheckoutFieldsToOrdersPayment() {
+		HttpServletRequest request = mock(HttpServletRequest.class);
+		LinkedHashMap<String, Object> auth = new LinkedHashMap<>();
+		auth.put("company_id", 1L);
+		auth.put("user_id", 9L);
+		auth.put("open_id", "openid-1");
+		auth.put("wxapp_appid", "wxapp-1");
+		when(request.getAttribute(WxappMemberAuthAttributes.REQUEST_ATTR)).thenReturn(auth);
+		when(ordersPaymentDoPaymentService.doPayment(any(), paymentDataCaptor.capture(), anyBoolean()))
+				.thenReturn(Map.of());
+
+		Map<String, Object> query = new LinkedHashMap<>();
+		query.put("pay_type", "wxpay");
+		query.put("poiid", "POI1");
+		query.put("shop_id", "10");
+		query.put("total_fee", "9900");
+		query.put("checkout_params", Map.of());
+		query.put("checkout_order_data", Map.of("total_fee", 9900));
+		query.put("checkout_action", "view_old_order");
+		query.put("old_order_id", "20261223001");
+
+		service.doPayment(request, query);
+
+		Map<String, Object> forwarded = paymentDataCaptor.getValue();
+		assertThat(forwarded)
+				.containsEntry("checkout_action", "view_old_order")
+				.containsEntry("old_order_id", "20261223001")
+				.containsKeys("checkout_params", "checkout_order_data");
+		verify(ordersPaymentDoPaymentService).doPayment(eq(auth), any(), eq(true));
+	}
+}

@@ -1,5 +1,6 @@
 package cn.shopex.ecshopx.orders.service.checkout;
 
+import cn.shopex.ecshopx.common.exception.ResourceException;
 import cn.shopex.ecshopx.orders.domain.OrderCheckoutSnapshot;
 import cn.shopex.ecshopx.orders.domain.Trade;
 import cn.shopex.ecshopx.orders.mapper.TradeMapper;
@@ -79,7 +80,7 @@ public class OrderCheckoutPayService {
 								expireAt,
 								paramsJson,
 								orderDataJson);
-			} catch (RuntimeException ex) {
+			} catch (ResourceException ex) {
 				long materializedOrderId = longVal(payData.get("old_order_id"));
 				if (materializedOrderId > 0L) {
 					return continuePayBlockedResponse(materializedOrderId);

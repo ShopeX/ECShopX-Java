@@ -54,6 +54,11 @@ import org.springframework.util.StringUtils;
 @Service
 public class WxappPaymentService {
 
+	static final String CHECKOUT_FIELD_PARAMS = "checkout_params";
+	static final String CHECKOUT_FIELD_ORDER_DATA = "checkout_order_data";
+	static final String CHECKOUT_FIELD_ACTION = "checkout_action";
+	static final String CHECKOUT_FIELD_OLD_ORDER_ID = "old_order_id";
+
 	private final DepositTradeWxappPaymentService depositTradeWxappPaymentService;
 	private final OrderAssociationsMapper orderAssociationsMapper;
 	private final OrderAssociationEffectiveTypeService orderAssociationEffectiveTypeService;
@@ -260,7 +265,25 @@ public class WxappPaymentService {
 			data.put("client_ip", clientIpFrom(query));
 		}
 
+		copyCheckoutPayFields(query, data);
 		return ordersPaymentDoPaymentService.doPayment(auth, data, isDiscount);
+	}
+
+	static void copyCheckoutPayFields(Map<String, Object> source, Map<String, Object> target) {
+		if (source == null || target == null) {
+			return;
+		}
+		copyCheckoutFieldIfPresent(source, target, CHECKOUT_FIELD_PARAMS);
+		copyCheckoutFieldIfPresent(source, target, CHECKOUT_FIELD_ORDER_DATA);
+		copyCheckoutFieldIfPresent(source, target, CHECKOUT_FIELD_ACTION);
+		copyCheckoutFieldIfPresent(source, target, CHECKOUT_FIELD_OLD_ORDER_ID);
+	}
+
+	private static void copyCheckoutFieldIfPresent(
+			Map<String, Object> source, Map<String, Object> target, String key) {
+		if (source.containsKey(key)) {
+			target.put(key, source.get(key));
+		}
 	}
 
 	private static String firstNonEmpty(String a, String b, String c) {
@@ -743,6 +766,7 @@ public class WxappPaymentService {
 			data.put("pay_channel", "");
 		}
 
+		copyCheckoutPayFields(mergedInput, data);
 		return data;
 	}
 

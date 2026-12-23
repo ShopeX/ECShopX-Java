@@ -2,6 +2,7 @@ package cn.shopex.ecshopx.orders.service.checkout;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
@@ -11,6 +12,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import cn.shopex.ecshopx.common.exception.ResourceException;
 import cn.shopex.ecshopx.orders.domain.OrderCheckoutSnapshot;
 import cn.shopex.ecshopx.orders.service.payment.OrdersPaymentDoPaymentService;
 import java.util.List;
@@ -93,7 +95,7 @@ class OrderCheckoutPayServicePaidPopupTest {
 	void continuePayOccupyFailureReturnsOldOrderBlocked() {
 		when(replaceService.createPayingSnapshotForContinuePay(
 						anyLong(), anyLong(), any(), any(), anyInt(), anyLong(), any(), any()))
-				.thenThrow(new RuntimeException("库存不足"));
+				.thenThrow(new ResourceException("商品库存不足"));
 		Map<String, Object> payData = checkoutPayData();
 		payData.put("checkout_action", "continue_pay");
 		payData.put("old_order_id", "100");
@@ -102,6 +104,19 @@ class OrderCheckoutPayServicePaidPopupTest {
 		assertEquals("100", result.get("old_order_id"));
 		assertTrue(Boolean.TRUE.equals(result.get("checkout_continue_blocked")));
 		verify(paymentService, never()).doPayment(any(), any(), eq(false));
+	}
+
+	@Test
+	void continuePayNonResourceErrorPropagates() {
+		when(replaceService.createPayingSnapshotForContinuePay(
+						anyLong(), anyLong(), any(), any(), anyInt(), anyLong(), any(), any()))
+				.thenThrow(new IllegalStateException("Invalid checkout payload"));
+		Map<String, Object> payData = checkoutPayData();
+		payData.put("checkout_action", "continue_pay");
+		payData.put("old_order_id", "100");
+		assertThrows(
+				IllegalStateException.class,
+				() -> service.payFrontCheckout(Map.of("company_id", 1L), payData));
 	}
 
 	private static OrderCheckoutSnapshot payingSnapWithTrade() {
