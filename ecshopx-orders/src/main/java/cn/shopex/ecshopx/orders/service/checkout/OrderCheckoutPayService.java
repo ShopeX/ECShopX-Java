@@ -112,6 +112,10 @@ public class OrderCheckoutPayService {
 					return paidPopupResponse(replaced.oldOrderId());
 				}
 				snap = replaced.snapshot();
+				if (snap.getSnapshotId() != snapshotIdBeforeRepay) {
+					voidSupersededTimedOut(
+							companyId, userId, OrderCheckoutSnapshotStatus.SCOPE_FRONT, snap.getSnapshotId());
+				}
 			}
 		}
 

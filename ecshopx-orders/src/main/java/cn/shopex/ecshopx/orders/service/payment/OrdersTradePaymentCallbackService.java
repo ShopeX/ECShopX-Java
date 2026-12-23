@@ -123,6 +123,7 @@ public class OrdersTradePaymentCallbackService {
 			throw new ResourceException("更新订单不存在");
 		}
 		if (!"NOTPAY".equals(trade.getTradeState())) {
+			retryCheckoutSnapshotPayFailedIfNeeded(trade, status);
 			throw new ResourceException("更新已处理，不需要更新");
 		}
 
@@ -153,7 +154,10 @@ public class OrdersTradePaymentCallbackService {
 		}
 		int updated = tradeMapper.update(null, uw);
 		if (updated <= 0) {
-			// Concurrent or duplicate notify already claimed NOTPAY → SUCCESS.
+			Trade latest = tradeMapper.selectById(outTradeNo);
+			if (latest != null) {
+				retryCheckoutSnapshotPayFailedIfNeeded(latest, status);
+			}
 			return;
 		}
 		if ("SUCCESS".equals(status)) {
@@ -161,6 +165,19 @@ public class OrdersTradePaymentCallbackService {
 		} else if (OrderCheckoutTimeoutService.isExplicitChannelPayFailure(status)) {
 			maybeMarkCheckoutSnapshotPayFailed(trade);
 		}
+	}
+
+	private void retryCheckoutSnapshotPayFailedIfNeeded(Trade trade, String notifyStatus) {
+		if (trade == null) {
+			return;
+		}
+		boolean explicitFail =
+				OrderCheckoutTimeoutService.isExplicitChannelPayFailure(notifyStatus)
+						|| OrderCheckoutTimeoutService.isExplicitChannelPayFailure(trade.getTradeState());
+		if (!explicitFail) {
+			return;
+		}
+		maybeMarkCheckoutSnapshotPayFailed(trade);
 	}
 
 	private void maybeMarkCheckoutSnapshotPayFailed(Trade trade) {

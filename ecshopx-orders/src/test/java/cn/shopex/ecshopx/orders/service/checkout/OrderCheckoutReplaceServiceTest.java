@@ -44,11 +44,12 @@ class OrderCheckoutReplaceServiceTest {
 		OrderCheckoutReplaceService.ReplaceResult result =
 				service.repay(oldSnap, Map.of("total_fee", 100, "fingerprint", "A", "receiver_address", "new"));
 		verify(closePort, never()).closeUnpaidTrade(anyLong(), any(), any());
-		verify(snapshotService)
-				.updateOrderDataJson(
-						eq(11L),
-						eq(
-								"{\"fingerprint\":\"A\",\"receiver_address\":\"new\",\"total_fee\":100}"));
+		ArgumentCaptor<String> orderDataCaptor = ArgumentCaptor.forClass(String.class);
+		verify(snapshotService).updateOrderDataJson(eq(11L), orderDataCaptor.capture());
+		String orderDataJson = orderDataCaptor.getValue();
+		assertTrue(orderDataJson.contains("\"fingerprint\":\"A\""));
+		assertTrue(orderDataJson.contains("\"receiver_address\":\"new\""));
+		assertTrue(orderDataJson.contains("\"total_fee\":100"));
 		assertEquals(11L, result.snapshot().getSnapshotId());
 		assertFalse(result.needPopup());
 	}

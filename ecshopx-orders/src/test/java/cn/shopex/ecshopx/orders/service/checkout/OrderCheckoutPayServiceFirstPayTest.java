@@ -44,6 +44,24 @@ class OrderCheckoutPayServiceFirstPayTest {
 	}
 
 	@Test
+	void materialReplaceVoidsTimedOutInSameScope() {
+		OrderCheckoutSnapshot oldSnap = payingSnap();
+		oldSnap.setTradeId("T1");
+		OrderCheckoutSnapshot newSnap = payingSnap();
+		newSnap.setSnapshotId(12L);
+		when(snapshotService.findActive(anyLong(), anyLong(), any())).thenReturn(Optional.empty());
+		when(snapshotService.createPayingSnapshot(anyLong(), anyLong(), any(), any(), anyInt(), anyLong(), any(), any()))
+				.thenReturn(oldSnap);
+		when(replaceService.repay(eq(oldSnap), any()))
+				.thenReturn(OrderCheckoutReplaceService.ReplaceResult.ok(newSnap));
+		when(paymentService.doPayment(any(), any(), eq(false)))
+				.thenReturn(Map.of("trade_id", "T-new", "appId", "wx-app"));
+		service.payFrontCheckout(Map.of("company_id", 1L), checkoutPayData());
+		verify(snapshotService)
+				.voidTimedOutExcept(1L, 9L, OrderCheckoutSnapshotStatus.SCOPE_FRONT, 12L);
+	}
+
+	@Test
 	void occupySuccessLaunchesPaymentAndBindsTrade() {
 		OrderCheckoutSnapshot snap = payingSnap();
 		when(snapshotService.findActive(anyLong(), anyLong(), any())).thenReturn(Optional.empty());
