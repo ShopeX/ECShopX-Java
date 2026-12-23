@@ -30,6 +30,7 @@ class OrderCheckoutPayServicePaidPopupTest {
 	@Mock private OrderCheckoutResourceService resourceService;
 	@Mock private OrderCheckoutReplaceService replaceService;
 	@Mock private OrdersPaymentDoPaymentService paymentService;
+	@Mock private OrderCheckoutTimeoutService checkoutTimeoutService;
 	@InjectMocks private OrderCheckoutPayService service;
 
 	@Test

@@ -29,6 +29,7 @@ import cn.shopex.ecshopx.orders.domain.NormalOrders;
 import cn.shopex.ecshopx.orders.domain.Trade;
 import cn.shopex.ecshopx.orders.mapper.NormalOrdersMapper;
 import cn.shopex.ecshopx.orders.service.checkout.OrderCheckoutPayService;
+import cn.shopex.ecshopx.orders.service.checkout.OrderCheckoutTimeoutService;
 import cn.shopex.ecshopx.orders.service.setting.OrderValiditySettingRedisReadService;
 import cn.shopex.ecshopx.common.dispatch.OrdersTradeFinishDispatchPublisher;
 import cn.shopex.ecshopx.orders.mapper.DistributionDistributorPeekMapper;
@@ -102,6 +103,7 @@ public class OrdersPaymentDoPaymentService {
 	private final ObjectProvider<OrderCheckoutPayService> checkoutPayService;
 	private final OrderValiditySettingRedisReadService validitySettingReadService;
 	private final NormalOrdersMapper normalOrdersMapper;
+	private final ObjectProvider<OrderCheckoutTimeoutService> checkoutTimeoutService;
 
 	public OrdersPaymentDoPaymentService(
 			TradeMapper tradeMapper,
@@ -129,6 +131,62 @@ public class OrdersPaymentDoPaymentService {
 			ObjectProvider<OrderCheckoutPayService> checkoutPayService,
 			OrderValiditySettingRedisReadService validitySettingReadService,
 			NormalOrdersMapper normalOrdersMapper) {
+		this(
+				tradeMapper,
+				normalOrderNumericIdService,
+				distributionDistributorPeekMapper,
+				sensitiveFieldEncryptor,
+				companyDefaultCurrencyService,
+				transactionTemplate,
+				ordersTradeFinishDispatchPublisher,
+				objectMapper,
+				pointMemberAddPointService,
+				depositTradeConsumeService,
+				wxpayPaymentConfigValidationService,
+				alipayPaymentConfigValidationService,
+				supplierSubOrdersForPaymentLoadService,
+				ordersExternalPayParamBuildService,
+				membercardBsPayPaymentSdkService,
+				membercardAdapayPaymentSdkService,
+				sharedStringRedisTemplate,
+				companysRedisTemplate,
+				hfpayPayPort,
+				vipGradeMembercardTradePaidPort,
+				paymentSubjectDistributorIdPort,
+				presalePaymentStateService,
+				checkoutPayService,
+				validitySettingReadService,
+				normalOrdersMapper,
+				null);
+	}
+
+	public OrdersPaymentDoPaymentService(
+			TradeMapper tradeMapper,
+			NormalOrderNumericIdService normalOrderNumericIdService,
+			DistributionDistributorPeekMapper distributionDistributorPeekMapper,
+			SensitiveFieldEncryptor sensitiveFieldEncryptor,
+			CompanyDefaultCurrencyService companyDefaultCurrencyService,
+			TransactionTemplate transactionTemplate,
+			OrdersTradeFinishDispatchPublisher ordersTradeFinishDispatchPublisher,
+			ObjectMapper objectMapper,
+			PointMemberAddPointService pointMemberAddPointService,
+			DepositTradeConsumeService depositTradeConsumeService,
+			WxpayPaymentConfigValidationService wxpayPaymentConfigValidationService,
+			AlipayPaymentConfigValidationService alipayPaymentConfigValidationService,
+			SupplierSubOrdersForPaymentLoadService supplierSubOrdersForPaymentLoadService,
+			OrdersExternalPayParamBuildService ordersExternalPayParamBuildService,
+			MembercardBsPayPaymentSdkService membercardBsPayPaymentSdkService,
+			MembercardAdapayPaymentSdkService membercardAdapayPaymentSdkService,
+			@Qualifier("sharedStringRedisTemplate") StringRedisTemplate sharedStringRedisTemplate,
+			@Qualifier("companysRedisTemplate") StringRedisTemplate companysRedisTemplate,
+			ObjectProvider<OrdersMiniProgramHfpayPayPort> hfpayPayPort,
+			ObjectProvider<VipGradeMembercardTradePaidPort> vipGradeMembercardTradePaidPort,
+			PaymentSubjectDistributorIdPort paymentSubjectDistributorIdPort,
+			OrderPresalePaymentStateService presalePaymentStateService,
+			ObjectProvider<OrderCheckoutPayService> checkoutPayService,
+			OrderValiditySettingRedisReadService validitySettingReadService,
+			NormalOrdersMapper normalOrdersMapper,
+			ObjectProvider<OrderCheckoutTimeoutService> checkoutTimeoutService) {
 		this.tradeMapper = tradeMapper;
 		this.normalOrderNumericIdService = normalOrderNumericIdService;
 		this.distributionDistributorPeekMapper = distributionDistributorPeekMapper;
@@ -154,6 +212,7 @@ public class OrdersPaymentDoPaymentService {
 		this.checkoutPayService = checkoutPayService;
 		this.validitySettingReadService = validitySettingReadService;
 		this.normalOrdersMapper = normalOrdersMapper;
+		this.checkoutTimeoutService = checkoutTimeoutService;
 	}
 
 	public Map<String, Object> doPayment(Map<String, Object> authInfo, Map<String, Object> data, boolean unusedFalse) {
@@ -162,6 +221,16 @@ public class OrdersPaymentDoPaymentService {
 		if (checkoutPay != null && shouldDelegateToCheckoutPay(companyId, data)) {
 			return checkoutPay.payFrontCheckout(authInfo, data);
 		}
+		try {
+			return doPaymentAfterCheckoutGate(authInfo, data, companyId);
+		} catch (RuntimeException ex) {
+			maybeReleaseCheckoutOccupyOnExplicitFail(data);
+			throw ex;
+		}
+	}
+
+	private Map<String, Object> doPaymentAfterCheckoutGate(
+			Map<String, Object> authInfo, Map<String, Object> data, long companyId) {
 		String orderId = str(data.get("order_id"));
 		String payTypeRaw = str(data.get("pay_type"));
 		String payType = payTypeRaw.toLowerCase(Locale.ROOT);
@@ -220,8 +289,25 @@ public class OrdersPaymentDoPaymentService {
 						prepared.trade());
 
 		// TX2: persist channel outcome and finalize when already paid (e.g. micropay / barcode).
-		return transactionTemplate.execute(
-				status -> persistExternalPaymentInTx(prepared.trade(), orderId, tradeSourceType, channelResult));
+		Map<String, Object> result =
+				transactionTemplate.execute(
+						status -> persistExternalPaymentInTx(prepared.trade(), orderId, tradeSourceType, channelResult));
+		if (OrderCheckoutPayService.isExplicitSyncPayFailure(result)) {
+			maybeReleaseCheckoutOccupyOnExplicitFail(data);
+		}
+		return result;
+	}
+
+	private void maybeReleaseCheckoutOccupyOnExplicitFail(Map<String, Object> data) {
+		if (checkoutTimeoutService == null || data == null) {
+			return;
+		}
+		OrderCheckoutTimeoutService timeout = checkoutTimeoutService.getIfAvailable();
+		if (timeout == null) {
+			return;
+		}
+		long snapshotId = longVal(data.get("checkout_snapshot_id"));
+		timeout.markPayFailedRetryableBySnapshotId(snapshotId);
 	}
 
 	/**

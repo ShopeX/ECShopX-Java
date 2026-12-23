@@ -42,8 +42,14 @@ public class OrderCheckoutTimeoutService {
 		if (trade == null || trade.getSnapshotId() == null || trade.getSnapshotId() <= 0L) {
 			return;
 		}
-		OrderCheckoutSnapshot snap = snapshotService.requireBySnapshotId(trade.getSnapshotId());
-		markPayFailedRetryable(snap);
+		markPayFailedRetryableBySnapshotId(trade.getSnapshotId());
+	}
+
+	public void markPayFailedRetryableBySnapshotId(long snapshotId) {
+		if (snapshotId <= 0L) {
+			return;
+		}
+		markPayFailedRetryable(snapshotService.requireBySnapshotId(snapshotId));
 	}
 
 	public void markPayFailedRetryable(OrderCheckoutSnapshot snap) {

@@ -38,11 +38,15 @@ import java.util.Map;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
 @Service
 public class OrdersTradePaymentCallbackService {
+
+	private static final Logger log = LoggerFactory.getLogger(OrdersTradePaymentCallbackService.class);
 
 	private static final ObjectMapper SNAKE_ROW =
 			new ObjectMapper().setPropertyNamingStrategy(PropertyNamingStrategies.SNAKE_CASE);
@@ -167,11 +171,21 @@ public class OrdersTradePaymentCallbackService {
 		if (timeout == null) {
 			return;
 		}
-		try {
-			timeout.markPayFailedRetryableForTrade(trade);
-		} catch (RuntimeException ex) {
-			// Pay-fail notify must still persist trade_state; snapshot cleanup is best-effort.
+		RuntimeException last = null;
+		for (int attempt = 0; attempt < 2; attempt++) {
+			try {
+				timeout.markPayFailedRetryableForTrade(trade);
+				return;
+			} catch (RuntimeException ex) {
+				last = ex;
+			}
 		}
+		log.error(
+				"checkout snapshot pay-fail cleanup failed tradeId={} snapshotId={}",
+				trade.getTradeId(),
+				trade.getSnapshotId(),
+				last);
+		throw last;
 	}
 
 	private void publishSystemLinkTradeFinishAfterSuccess(String tradeId) {

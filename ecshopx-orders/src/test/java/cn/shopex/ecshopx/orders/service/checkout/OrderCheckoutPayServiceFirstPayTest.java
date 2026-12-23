@@ -12,6 +12,7 @@ import static org.mockito.Mockito.when;
 import cn.shopex.ecshopx.orders.domain.OrderCheckoutSnapshot;
 import cn.shopex.ecshopx.orders.service.payment.OrdersPaymentDoPaymentService;
 import java.util.Map;
+import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
@@ -25,11 +26,13 @@ class OrderCheckoutPayServiceFirstPayTest {
 	@Mock private OrderCheckoutResourceService resourceService;
 	@Mock private OrderCheckoutReplaceService replaceService;
 	@Mock private OrdersPaymentDoPaymentService paymentService;
+	@Mock private OrderCheckoutTimeoutService checkoutTimeoutService;
 	@InjectMocks private OrderCheckoutPayService service;
 
 	@Test
 	void occupyFailureDoesNotLaunchPayment() {
 		OrderCheckoutSnapshot snap = payingSnap();
+		when(snapshotService.findActive(anyLong(), anyLong(), any())).thenReturn(Optional.empty());
 		when(snapshotService.createPayingSnapshot(anyLong(), anyLong(), any(), any(), anyInt(), anyLong(), any(), any()))
 				.thenReturn(snap);
 		org.mockito.Mockito.doThrow(new RuntimeException("商品库存不足")).when(resourceService).occupy(snap);
@@ -43,12 +46,14 @@ class OrderCheckoutPayServiceFirstPayTest {
 	@Test
 	void occupySuccessLaunchesPaymentAndBindsTrade() {
 		OrderCheckoutSnapshot snap = payingSnap();
+		when(snapshotService.findActive(anyLong(), anyLong(), any())).thenReturn(Optional.empty());
 		when(snapshotService.createPayingSnapshot(anyLong(), anyLong(), any(), any(), anyInt(), anyLong(), any(), any()))
 				.thenReturn(snap);
 		when(paymentService.doPayment(any(), any(), eq(false)))
 				.thenReturn(Map.of("pay_status", false, "trade_id", "T9"));
 		Map<String, Object> result = service.payFrontCheckout(Map.of("company_id", 1L), checkoutPayData());
 		verify(resourceService).occupy(snap);
+		verify(checkoutTimeoutService).markPayFailedRetryable(snap);
 		assertEquals("T9", result.get("trade_id"));
 	}
 

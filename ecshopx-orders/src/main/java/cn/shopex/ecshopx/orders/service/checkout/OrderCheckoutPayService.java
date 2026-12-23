@@ -29,6 +29,7 @@ public class OrderCheckoutPayService {
 	private final OrderValiditySettingRedisReadService validitySettingReadService;
 	private final TradeMapper tradeMapper;
 	private final ObjectMapper objectMapper;
+	private final OrderCheckoutTimeoutService checkoutTimeoutService;
 
 	public OrderCheckoutPayService(
 			OrderCheckoutSnapshotService snapshotService,
@@ -37,7 +38,8 @@ public class OrderCheckoutPayService {
 			OrdersPaymentDoPaymentService paymentService,
 			OrderValiditySettingRedisReadService validitySettingReadService,
 			TradeMapper tradeMapper,
-			ObjectMapper objectMapper) {
+			ObjectMapper objectMapper,
+			OrderCheckoutTimeoutService checkoutTimeoutService) {
 		this.snapshotService = snapshotService;
 		this.resourceService = resourceService;
 		this.replaceService = replaceService;
@@ -45,6 +47,7 @@ public class OrderCheckoutPayService {
 		this.validitySettingReadService = validitySettingReadService;
 		this.tradeMapper = tradeMapper;
 		this.objectMapper = objectMapper;
+		this.checkoutTimeoutService = checkoutTimeoutService;
 	}
 
 	public Map<String, Object> payFrontCheckout(Map<String, Object> authInfo, Map<String, Object> payData) {
@@ -119,7 +122,8 @@ public class OrderCheckoutPayService {
 						&& StringUtils.hasText(snap.getTradeId())
 						&& !newSnapshotFromReplace;
 
-		if (!continueAfterPaidPopup && !reuseExistingPayment && !newSnapshotFromReplace) {
+		if (needsOccupyBeforePayment(
+				continueAfterPaidPopup, retryAfterPayFailure, reuseExistingPayment, newSnapshotFromReplace)) {
 			try {
 				resourceService.occupy(snap);
 			} catch (RuntimeException ex) {
@@ -129,9 +133,40 @@ public class OrderCheckoutPayService {
 		}
 
 		Map<String, Object> paymentData = buildPaymentData(payData, snap, payFee);
-		Map<String, Object> result = paymentService.doPayment(authInfo, paymentData, false);
+		Map<String, Object> result;
+		try {
+			result = paymentService.doPayment(authInfo, paymentData, false);
+		} catch (RuntimeException ex) {
+			releaseOccupyAfterExplicitPayFail(snap);
+			throw ex;
+		}
+		if (isExplicitSyncPayFailure(result)) {
+			releaseOccupyAfterExplicitPayFail(snap);
+		}
 		bindTradeToSnapshot(snap, result);
 		return result;
+	}
+
+	static boolean needsOccupyBeforePayment(
+			boolean continueAfterPaidPopup,
+			boolean retryAfterPayFailure,
+			boolean reuseExistingPayment,
+			boolean newSnapshotFromReplace) {
+		if (continueAfterPaidPopup || reuseExistingPayment || newSnapshotFromReplace) {
+			return retryAfterPayFailure;
+		}
+		return true;
+	}
+
+	public static boolean isExplicitSyncPayFailure(Map<String, Object> paymentResult) {
+		return paymentResult != null && Boolean.FALSE.equals(paymentResult.get("pay_status"));
+	}
+
+	private void releaseOccupyAfterExplicitPayFail(OrderCheckoutSnapshot snap) {
+		if (checkoutTimeoutService == null || snap == null) {
+			return;
+		}
+		checkoutTimeoutService.markPayFailedRetryable(snap);
 	}
 
 	private static Map<String, Object> paidPopupResponse(Long oldOrderId) {
@@ -234,6 +269,7 @@ public class OrderCheckoutPayService {
 		String reservedOrderId = String.valueOf(snap.getReservedOrderId());
 		out.put("order_id", reservedOrderId);
 		out.put("order_id_numeric", snap.getReservedOrderId());
+		out.put("checkout_snapshot_id", snap.getSnapshotId());
 		out.put("pay_fee", payFee);
 		out.remove("checkout_params");
 		out.remove("checkout_order_data");
