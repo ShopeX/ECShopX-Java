@@ -264,6 +264,24 @@ class GoodsPresaleDisplayServiceTest {
 		assertThat(presale).containsEntry("presale_stock", 12).doesNotContainKey("spec_items");
 	}
 
+	@Test
+	void applyPresaleToDetailSingleSpecPutsFrozenOnPresaleRoot() {
+		when(presaleConfigRepository.findByCompanyAndGoods(COMPANY_ID, GOODS_ID)).thenReturn(activeDepositConfig());
+		Items sku = sku(3001L, 12);
+		sku.setPresaleStockFrozen(4);
+		when(itemsRepository.listByCompanyIdAndGoodsId(COMPANY_ID, GOODS_ID, false)).thenReturn(List.of(sku));
+
+		Map<String, Object> detail = new LinkedHashMap<>();
+		detail.put("goods_id", GOODS_ID);
+		detail.put("item_id", 3001L);
+		detail.put("nospec", true);
+		service.applyPresaleToDetail(COMPANY_ID, GOODS_ID, NOW, detail);
+
+		@SuppressWarnings("unchecked")
+		Map<String, Object> presale = (Map<String, Object>) detail.get("presale");
+		assertThat(presale).containsEntry("presale_stock", 12).containsEntry("presale_stock_frozen", 4);
+	}
+
 	/** 定金窗已过、尾款未过：仍返回预售字段，但不可买。 */
 	@Test
 	void depositEndedTailOpenStillShowsPresaleButNotBuyable() {

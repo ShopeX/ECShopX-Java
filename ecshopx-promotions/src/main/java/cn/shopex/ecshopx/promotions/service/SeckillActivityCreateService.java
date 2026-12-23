@@ -908,6 +908,7 @@ public class SeckillActivityCreateService {
 		m.put("item_pic", r.getItemPic());
 		m.put("activity_price", r.getActivityPrice());
 		m.put("activity_store", r.getActivityStore());
+		m.put("activity_store_frozen", r.getActivityStoreFrozen() != null ? r.getActivityStoreFrozen() : 0);
 		m.put("limit_num", r.getLimitNum());
 		m.put("sales_store", r.getSalesStore());
 		m.put("sort", r.getSort());

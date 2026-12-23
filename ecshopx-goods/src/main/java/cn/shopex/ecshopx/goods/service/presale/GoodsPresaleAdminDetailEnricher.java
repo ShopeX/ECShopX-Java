@@ -62,23 +62,35 @@ public class GoodsPresaleAdminDetailEnricher {
 
 		List<Items> skus = itemsRepository.listByCompanyIdAndGoodsId(companyId, stockGoodsId, false);
 		Map<Long, Integer> stockByItemId = new LinkedHashMap<>();
+		Map<Long, Integer> frozenByItemId = new LinkedHashMap<>();
 		for (Items sku : skus) {
 			int stock = sku.getPresaleStock() == null ? 0 : sku.getPresaleStock();
+			int frozen = sku.getPresaleStockFrozen() == null ? 0 : sku.getPresaleStockFrozen();
 			stockByItemId.put(sku.getItemId(), stock);
+			frozenByItemId.put(sku.getItemId(), frozen);
 		}
-		mergeSupplierPresaleStocks(companyId, detail, stockByItemId);
+		mergeSupplierPresaleStocks(companyId, detail, stockByItemId, frozenByItemId);
 		boolean multiSpec = isMultiSpec(detail.get("nospec"));
 		if (multiSpec) {
-			mergePresaleStockIntoSpecItems(detail, stockByItemId);
+			mergePresaleStockIntoSpecItems(detail, stockByItemId, frozenByItemId);
 		} else if (!skus.isEmpty()) {
-			presale.put("presale_stock", stockByItemId.getOrDefault(skus.get(0).getItemId(), 0));
+			long skuId = skus.get(0).getItemId();
+			presale.put("presale_stock", stockByItemId.getOrDefault(skuId, 0));
+			presale.put("presale_stock_frozen", frozenByItemId.getOrDefault(skuId, 0));
 		} else if (stockByItemId.size() == 1) {
 			presale.put("presale_stock", stockByItemId.values().iterator().next());
+			presale.put(
+					"presale_stock_frozen",
+					frozenByItemId.isEmpty() ? 0 : frozenByItemId.values().iterator().next());
 		}
 	}
 
 	/** 供应商编辑态或商品池供应商副本：平台 SKU 无预售库存时回落 supplier_items（ECX-11603）。 */
-	private void mergeSupplierPresaleStocks(long companyId, Map<String, Object> detail, Map<Long, Integer> stockByItemId) {
+	private void mergeSupplierPresaleStocks(
+			long companyId,
+			Map<String, Object> detail,
+			Map<Long, Integer> stockByItemId,
+			Map<Long, Integer> frozenByItemId) {
 		if (!isSupplierSideDetail(detail)) {
 			return;
 		}
@@ -88,9 +100,9 @@ public class GoodsPresaleAdminDetailEnricher {
 			long itemId = toLong(detail.get("item_id"));
 			if (itemId > 0) {
 				if (supplierNativeSkuIds) {
-					putSupplierPresaleStock(companyId, itemId, stockByItemId);
+					putSupplierPresaleStock(companyId, itemId, stockByItemId, frozenByItemId);
 				} else {
-					fillPlatformPresaleStockFromSupplier(companyId, itemId, stockByItemId);
+					fillPlatformPresaleStockFromSupplier(companyId, itemId, stockByItemId, frozenByItemId);
 				}
 			}
 			return;
@@ -104,14 +116,18 @@ public class GoodsPresaleAdminDetailEnricher {
 				continue;
 			}
 			if (supplierNativeSkuIds) {
-				putSupplierPresaleStock(companyId, rowItemId, stockByItemId);
+				putSupplierPresaleStock(companyId, rowItemId, stockByItemId, frozenByItemId);
 			} else {
-				fillPlatformPresaleStockFromSupplier(companyId, rowItemId, stockByItemId);
+				fillPlatformPresaleStockFromSupplier(companyId, rowItemId, stockByItemId, frozenByItemId);
 			}
 		}
 	}
 
-	private void fillPlatformPresaleStockFromSupplier(long companyId, long platformItemId, Map<Long, Integer> stockByItemId) {
+	private void fillPlatformPresaleStockFromSupplier(
+			long companyId,
+			long platformItemId,
+			Map<Long, Integer> stockByItemId,
+			Map<Long, Integer> frozenByItemId) {
 		int existing = stockByItemId.getOrDefault(platformItemId, 0);
 		if (existing > 0) {
 			return;
@@ -124,13 +140,22 @@ public class GoodsPresaleAdminDetailEnricher {
 				supplierItemsRepository.getByItemIdAndCompany(platformSku.getSupplierItemId().longValue(), companyId);
 		if (supplierSku != null && supplierSku.getPresaleStock() != null) {
 			stockByItemId.put(platformItemId, supplierSku.getPresaleStock());
+			frozenByItemId.put(
+					platformItemId,
+					supplierSku.getPresaleStockFrozen() == null ? 0 : supplierSku.getPresaleStockFrozen());
 		}
 	}
 
-	private void putSupplierPresaleStock(long companyId, long supplierItemId, Map<Long, Integer> stockByItemId) {
+	private void putSupplierPresaleStock(
+			long companyId,
+			long supplierItemId,
+			Map<Long, Integer> stockByItemId,
+			Map<Long, Integer> frozenByItemId) {
 		SupplierItems row = supplierItemsRepository.getByItemIdAndCompany(supplierItemId, companyId);
 		if (row != null && row.getPresaleStock() != null) {
 			stockByItemId.put(supplierItemId, row.getPresaleStock());
+			frozenByItemId.put(
+					supplierItemId, row.getPresaleStockFrozen() == null ? 0 : row.getPresaleStockFrozen());
 		}
 	}
 
@@ -164,7 +189,10 @@ public class GoodsPresaleAdminDetailEnricher {
 		return m;
 	}
 
-	private void mergePresaleStockIntoSpecItems(Map<String, Object> detail, Map<Long, Integer> stockByItemId) {
+	private void mergePresaleStockIntoSpecItems(
+			Map<String, Object> detail,
+			Map<Long, Integer> stockByItemId,
+			Map<Long, Integer> frozenByItemId) {
 		Object raw = detail.get("spec_items");
 		if (!(raw instanceof List<?> list)) {
 			return;
@@ -177,6 +205,7 @@ public class GoodsPresaleAdminDetailEnricher {
 			Map<String, Object> row = (Map<String, Object>) rowMap;
 			long itemId = toLong(row.get("item_id"));
 			row.put("presale_stock", stockByItemId.getOrDefault(itemId, 0));
+			row.put("presale_stock_frozen", frozenByItemId.getOrDefault(itemId, 0));
 		}
 	}
 

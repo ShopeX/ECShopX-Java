@@ -178,6 +178,37 @@ class DistributorItemsRelListCoreServiceTest {
 	}
 
 	@Test
+	@DisplayName("SKU 覆盖后门店 store_frozen 与门店账面同池，平台冻结写入 platform/logistics")
+	void applyDistributorSkuReplace_writesShopFrozenFromDistributorItems() {
+		DistributorItems di = new DistributorItems();
+		di.setItemId(7666L);
+		di.setStore(5L);
+		di.setStoreFrozen(2L);
+		di.setPrice(19900L);
+		di.setIsTotalStore(false);
+		di.setIsCanSale(true);
+		di.setGoodsCanSale(true);
+		when(distributorItemsRepository.listByDistributorAndItemIds(eq(38L), eq(289L), any()))
+				.thenReturn(List.of(di));
+
+		List<Map<String, Object>> rows = new ArrayList<>();
+		Map<String, Object> row = new HashMap<>();
+		row.put("item_id", 7666L);
+		row.put("store", 94);
+		row.put("store_frozen", 7);
+		row.put("price", 8800);
+		rows.add(row);
+
+		service.applyDistributorSkuReplace(38L, 289L, rows, true);
+
+		assertEquals(5, rows.get(0).get("store"));
+		assertEquals(2, rows.get(0).get("store_frozen"));
+		assertEquals(94, rows.get(0).get("platform_store"));
+		assertEquals(7, rows.get(0).get("platform_store_frozen"));
+		assertEquals(7, rows.get(0).get("logistics_store_frozen"));
+	}
+
+	@Test
 	@DisplayName("SPU 列表分别汇总平台库存与门店库存")
 	void dealListStoreBySpuForDistributor_sumsPlatformAndShopSeparately() {
 		cn.shopex.ecshopx.goods.domain.Items sku1 = new cn.shopex.ecshopx.goods.domain.Items();

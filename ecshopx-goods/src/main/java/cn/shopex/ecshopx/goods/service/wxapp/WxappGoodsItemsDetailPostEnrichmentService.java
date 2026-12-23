@@ -199,6 +199,10 @@ public class WxappGoodsItemsDetailPostEnrichmentService {
 	private void post20StoreSalesAlign(Map<String, Object> result) {
 		Object v = result.get("item_total_store");
 		result.put("store", v != null ? v : result.get("store"));
+		Object vf = result.get("item_total_store_frozen");
+		if (vf != null) {
+			result.put("store_frozen", vf);
+		}
 		Object vs = result.get("item_total_sales");
 		result.put("sales", vs != null ? vs : result.get("sales"));
 	}

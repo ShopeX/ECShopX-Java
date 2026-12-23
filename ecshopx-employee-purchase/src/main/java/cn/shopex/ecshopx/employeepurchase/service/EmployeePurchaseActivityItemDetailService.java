@@ -150,6 +150,7 @@ public class EmployeePurchaseActivityItemDetailService {
 					overlayActivityItemSaleFields(specItem, row, ifShareStore);
 				}
 				int sumStore = 0;
+				int sumFrozen = 0;
 				for (Object el : rawList) {
 					if (!(el instanceof Map<?, ?>)) {
 						continue;
@@ -157,8 +158,10 @@ public class EmployeePurchaseActivityItemDetailService {
 					@SuppressWarnings("unchecked")
 					Map<String, Object> specItem = (Map<String, Object>) el;
 					sumStore += intValueStore(specItem.get("store"));
+					sumFrozen += intValueStore(specItem.get("store_frozen"));
 				}
 				result.put("store", sumStore);
+				result.put("store_frozen", sumFrozen);
 			}
 		}
 
@@ -249,13 +252,17 @@ public class EmployeePurchaseActivityItemDetailService {
 			Map<String, Object> target, ActivityItems row, boolean ifShareStore) {
 		if (isOnShelf(row)) {
 			target.put("activity_price", row.getActivityPrice());
+			int frozen = row.getActivityStoreFrozen() != null ? row.getActivityStoreFrozen() : 0;
+			target.put("activity_store_frozen", frozen);
 			if (!ifShareStore) {
 				target.put("store", row.getActivityStore() != null ? row.getActivityStore() : 0);
+				target.put("store_frozen", frozen);
 			}
 			putActivityItemLimitFields(target, row);
 			return;
 		}
 		target.put("store", 0);
+		target.put("store_frozen", 0);
 		target.put("approve_status", "instock");
 		putActivityItemLimitFields(target, null);
 	}

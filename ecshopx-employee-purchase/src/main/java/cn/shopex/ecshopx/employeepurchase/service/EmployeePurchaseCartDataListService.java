@@ -145,6 +145,12 @@ public class EmployeePurchaseCartDataListService {
 				}
 				if (!Boolean.TRUE.equals(ifShareStore) && ai.getActivityStore() != null) {
 					item.put("store", ai.getActivityStore());
+					item.put(
+							"store_frozen",
+							ai.getActivityStoreFrozen() != null ? ai.getActivityStoreFrozen() : 0);
+					item.put(
+							"activity_store_frozen",
+							ai.getActivityStoreFrozen() != null ? ai.getActivityStoreFrozen() : 0);
 				}
 			} else {
 				item.put("sale_price", origPrice);

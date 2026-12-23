@@ -134,16 +134,42 @@ public class SupplierItemsListQueryRepository {
 			}
 		}
 		Map<Long, Integer> sum = sumStoreByGoodsIds(companyId, goodsIds);
+		Map<Long, Integer> frozenSum = sumStoreFrozenByGoodsIds(companyId, goodsIds);
 		for (Map<String, Object> r : rows) {
 			r.put("store", 0);
+			r.put("store_frozen", 0);
 			Object g = r.get("goods_id");
 			if (g instanceof Number n) {
 				Long gid = n.longValue();
 				if (gid > 0 && sum.containsKey(gid)) {
 					r.put("store", sum.get(gid));
+					r.put("store_frozen", frozenSum.getOrDefault(gid, 0));
 				}
 			}
 		}
+	}
+
+	private Map<Long, Integer> sumStoreFrozenByGoodsIds(long companyId, Collection<Long> goodsIds) {
+		Map<Long, Integer> sums = new LinkedHashMap<>();
+		if (goodsIds == null || goodsIds.isEmpty()) {
+			return sums;
+		}
+		for (Long gid : goodsIds) {
+			if (gid == null || gid <= 0) {
+				continue;
+			}
+			LambdaQueryWrapper<SupplierItems> w = Wrappers.lambdaQuery();
+			w.eq(SupplierItems::getCompanyId, companyId).eq(SupplierItems::getGoodsId, gid);
+			List<SupplierItems> skuRows = mapper.selectList(w);
+			int total = 0;
+			for (SupplierItems row : skuRows) {
+				if (row.getStoreFrozen() != null) {
+					total += row.getStoreFrozen();
+				}
+			}
+			sums.put(gid, total);
+		}
+		return sums;
 	}
 
 	private Map<Long, Integer> sumStoreByGoodsIds(long companyId, Collection<Long> goodsIds) {

@@ -22,8 +22,10 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * POS/店务 onsale 双池契约（F-236）：{@code store}=门店可售池；{@code offline_warehouse_enabled}=SKU 线下规则是否允许云仓兜底；
- * {@code platform_store}=本路径可买云仓量（门店有货→0；门店无货且规则允许→仓池）。总部展示用 {@code logistics_store}。
+	 * POS/店务 onsale 双池契约（F-236）：{@code store}/{@code store_frozen}=门店账面/冻结；
+	 * {@code offline_warehouse_enabled}=SKU 线下规则是否允许云仓兜底；
+	 * {@code platform_store}/{@code platform_store_frozen}=本路径仓池账面/冻结（门店可用有货→0；门店可用无货且规则允许→仓池）。
+	 * 总部展示用 {@code logistics_store}。
  */
 public final class OfflineOnsaleStoreSupport {
 
@@ -41,21 +43,33 @@ public final class OfflineOnsaleStoreSupport {
 		for (Map<String, Object> row : rows) {
 			long itemId = longVal(row.get("item_id"));
 			if (itemId <= 0L) {
-				row.put("platform_store", 0);
-				row.put("offline_warehouse_enabled", false);
-				continue;
-			}
-			EffectiveSource src =
-					inventoryRuleOverrideService.getOfflineEffectiveSource(companyId, distributorId, itemId);
-			boolean warehouseSellable = src.offlineWarehouseSellable();
-			row.put("offline_warehouse_enabled", warehouseSellable);
-			int shopStore = Math.max(0, intVal(row.get("store")));
-			if (shopStore > 0) {
-				row.put("platform_store", 0);
-				continue;
-			}
-			int warehousePool = Math.max(0, intVal(row.get("platform_store")));
-			row.put("platform_store", warehouseSellable ? warehousePool : 0);
+					row.put("platform_store", 0);
+					row.put("platform_store_frozen", 0);
+					row.put("offline_warehouse_enabled", false);
+					continue;
+				}
+				EffectiveSource src =
+						inventoryRuleOverrideService.getOfflineEffectiveSource(companyId, distributorId, itemId);
+				boolean warehouseSellable = src.offlineWarehouseSellable();
+				row.put("offline_warehouse_enabled", warehouseSellable);
+				int shopAvailable = Math.max(0, intVal(row.get("store")) - intVal(row.get("store_frozen")));
+				if (shopAvailable > 0) {
+					row.put("platform_store", 0);
+					row.put("platform_store_frozen", 0);
+					continue;
+				}
+				int warehousePool = Math.max(0, intVal(row.get("platform_store")));
+				int warehouseFrozen = Math.max(0, intVal(row.get("logistics_store_frozen")));
+				if (warehouseFrozen == 0) {
+					warehouseFrozen = Math.max(0, intVal(row.get("platform_store_frozen")));
+				}
+				if (warehouseSellable) {
+					row.put("platform_store", warehousePool);
+					row.put("platform_store_frozen", warehouseFrozen);
+				} else {
+					row.put("platform_store", 0);
+					row.put("platform_store_frozen", 0);
+				}
 		}
 	}
 

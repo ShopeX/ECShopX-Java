@@ -37,9 +37,13 @@ public class WxappGoodsItemsDetailActivityMergeService {
 		Map<String, Object> activityRow = listGet(listMap, currentItemId);
 		result = replaceItemInfo(result, activityRow, activityType);
 		result.put("item_total_store", result.get("store"));
+		if (result.containsKey("store_frozen")) {
+			result.put("item_total_store_frozen", result.get("store_frozen"));
+		}
 		Object specRaw = result.get("spec_items");
 		if (specRaw instanceof List<?> specList && !specList.isEmpty()) {
 			long totalStore = 0L;
+			long totalFrozen = 0L;
 			List<Map<String, Object>> specMaps = new ArrayList<>();
 			for (Object o : specList) {
 				if (o instanceof Map<?, ?> rm) {
@@ -59,6 +63,7 @@ public class WxappGoodsItemsDetailActivityMergeService {
 				}
 				replaceItemInfo(row, ai, activityType);
 				totalStore += toLongOrZero(row.get("store"));
+				totalFrozen += toLongOrZero(row.get("store_frozen"));
 			}
 			specMaps.sort((a, b) -> toBigDecimalOrZero(a.get("act_price")).compareTo(toBigDecimalOrZero(b.get("act_price"))));
 			result.put("spec_items", specMaps);
@@ -68,6 +73,8 @@ public class WxappGoodsItemsDetailActivityMergeService {
 					result.put(e.getKey(), e.getValue());
 				}
 				result.put("item_total_store", totalStore);
+				result.put("item_total_store_frozen", totalFrozen);
+				result.put("store_frozen", totalFrozen);
 			}
 		}
 		if ("group".equals(activityType)) {
@@ -97,6 +104,8 @@ public class WxappGoodsItemsDetailActivityMergeService {
 		Object st = activityItemInfo.get("store");
 		if (st != null) {
 			itemInfo.put("store", st);
+			Object frozen = activityItemInfo.get("activity_store_frozen");
+			itemInfo.put("store_frozen", frozen != null ? frozen : 0);
 		}
 		if ("limited_time_sale".equals(activityType) || "seckill".equals(activityType)) {
 			itemInfo.put("seckill_id", activityItemInfo.get("seckill_id"));

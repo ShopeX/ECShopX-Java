@@ -42,6 +42,7 @@ public final class SeckillRelGoodsListRowMapper {
 		result.put("item_title", e.getItemTitle());
 		result.put("activity_price", e.getActivityPrice() != null ? e.getActivityPrice() : 0);
 		result.put("activity_store", e.getActivityStore() != null ? e.getActivityStore() : 0);
+		result.put("activity_store_frozen", e.getActivityStoreFrozen() != null ? e.getActivityStoreFrozen() : 0);
 		result.put("activity_start_time", e.getActivityStartTime() != null ? e.getActivityStartTime() : 0);
 		result.put("activity_end_time", e.getActivityEndTime() != null ? e.getActivityEndTime() : 0);
 		result.put(
@@ -84,6 +85,7 @@ public final class SeckillRelGoodsListRowMapper {
 		activityPayload.put("seckill_id", result.get("seckill_id"));
 		activityPayload.put("activity_price", result.get("activity_price"));
 		activityPayload.put("activity_store", result.get("activity_store"));
+		activityPayload.put("activity_store_frozen", result.get("activity_store_frozen"));
 		activityPayload.put("activity_start_time", result.get("activity_start_time"));
 		activityPayload.put("activity_end_time", result.get("activity_end_time"));
 		activityPayload.put("activity_release_time", result.get("activity_release_time"));

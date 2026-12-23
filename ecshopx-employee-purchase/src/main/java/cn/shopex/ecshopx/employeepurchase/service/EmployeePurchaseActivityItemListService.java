@@ -271,6 +271,7 @@ public class EmployeePurchaseActivityItemListService {
 		}
 
 		result.put("list", list);
+		overlayIndependentActivityStore(result, companyId, activityId);
 		return result;
 	}
 
@@ -401,6 +402,61 @@ public class EmployeePurchaseActivityItemListService {
 			return;
 		}
 		result.put("purchase_mode", activity.getPurchaseMode());
+		result.put("if_share_store", Boolean.TRUE.equals(activity.getIfShareStore()));
+	}
+
+	/** 独立库存时，C 端列表账面/冻结改用活动池，和详情 overlay 一致。 */
+	private void overlayIndependentActivityStore(Map<String, Object> result, long companyId, long activityId) {
+		Activities activity =
+				activitiesMapper.selectOne(
+						Wrappers.<Activities>lambdaQuery()
+								.eq(Activities::getCompanyId, companyId)
+								.eq(Activities::getId, activityId)
+								.last("LIMIT 1"));
+		if (activity == null || Boolean.TRUE.equals(activity.getIfShareStore())) {
+			return;
+		}
+		Object listObj = result.get("list");
+		if (!(listObj instanceof List<?> list)) {
+			return;
+		}
+		for (Object el : list) {
+			if (!(el instanceof Map<?, ?>)) {
+				continue;
+			}
+			@SuppressWarnings("unchecked")
+			Map<String, Object> row = (Map<String, Object>) el;
+			overlayActivityPool(row);
+			Object specObj = row.get("spec_items");
+			if (specObj instanceof List<?> specs) {
+				for (Object specEl : specs) {
+					if (specEl instanceof Map<?, ?>) {
+						@SuppressWarnings("unchecked")
+						Map<String, Object> spec = (Map<String, Object>) specEl;
+						overlayActivityPool(spec);
+					}
+				}
+			}
+		}
+	}
+
+	private static void overlayActivityPool(Map<String, Object> row) {
+		row.put("store", intOrZero(row.get("activity_store")));
+		row.put("store_frozen", intOrZero(row.get("activity_store_frozen")));
+	}
+
+	private static int intOrZero(Object v) {
+		if (v instanceof Number n) {
+			return n.intValue();
+		}
+		if (v == null) {
+			return 0;
+		}
+		try {
+			return Integer.parseInt(v.toString().trim());
+		} catch (NumberFormatException e) {
+			return 0;
+		}
 	}
 
 	private static long toLong(Object v) {

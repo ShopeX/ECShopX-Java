@@ -80,6 +80,33 @@ class GoodsPresaleAdminDetailEnricherTest {
 	}
 
 	@Test
+	void nospec_putsPresaleStockFrozenOnPresaleObject() {
+		stubLookup(GOODS_ID);
+		GoodsPresaleConfig cfg = new GoodsPresaleConfig();
+		cfg.setEnabled(true);
+		cfg.setPresaleType("full");
+		cfg.setFullStart(1);
+		cfg.setFullEnd(2);
+		when(presaleConfigRepository.findByCompanyAndGoods(COMPANY_ID, GOODS_ID)).thenReturn(cfg);
+		Items sku = new Items();
+		sku.setItemId(GOODS_ID);
+		sku.setPresaleStock(88);
+		sku.setPresaleStockFrozen(11);
+		when(itemsRepository.listByCompanyIdAndGoodsId(eq(COMPANY_ID), eq(GOODS_ID), eq(false)))
+				.thenReturn(List.of(sku));
+
+		Map<String, Object> detail = new LinkedHashMap<>();
+		detail.put("goods_id", GOODS_ID);
+		detail.put("nospec", true);
+		detail.put("spec_items", new ArrayList<>());
+		enricher.applyToAdminDetail(COMPANY_ID, detail);
+
+		@SuppressWarnings("unchecked")
+		Map<String, Object> presale = (Map<String, Object>) detail.get("presale");
+		assertThat(presale).containsEntry("presale_stock", 88).containsEntry("presale_stock_frozen", 11);
+	}
+
+	@Test
 	void multiSpec_putsPresaleStockOnSpecItemsRows() {
 		stubLookup(GOODS_ID);
 		GoodsPresaleConfig cfg = new GoodsPresaleConfig();

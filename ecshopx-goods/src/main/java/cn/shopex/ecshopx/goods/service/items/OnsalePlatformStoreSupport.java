@@ -33,6 +33,7 @@ public final class OnsalePlatformStoreSupport {
 		}
 		for (Map<String, Object> row : list) {
 			row.put("platform_store", resolvePlatformStoreForSkuRow(row));
+			row.put("platform_store_frozen", resolvePlatformFrozenForSkuRow(row));
 		}
 		return list;
 	}
@@ -51,6 +52,22 @@ public final class OnsalePlatformStoreSupport {
 			return 0;
 		}
 		return Math.max(0, intVal(row.get("store")));
+	}
+
+	public static int resolvePlatformFrozenForSkuRow(Map<String, Object> row) {
+		if (row == null) {
+			return 0;
+		}
+		if (row.containsKey("logistics_store_frozen")) {
+			return Math.max(0, intVal(row.get("logistics_store_frozen")));
+		}
+		if (DistributorPlatformStoreBuySupport.isSkuHeadquartersShipment(row)) {
+			return Math.max(0, intVal(row.get("store_frozen")));
+		}
+		if (row.containsKey("distributor_store")) {
+			return 0;
+		}
+		return Math.max(0, intVal(row.get("store_frozen")));
 	}
 
 	/** 仓库/物流池可买库存（账面减冻结），与 {@link #resolvePlatformStoreForSkuRow} 账面口径配对。 */

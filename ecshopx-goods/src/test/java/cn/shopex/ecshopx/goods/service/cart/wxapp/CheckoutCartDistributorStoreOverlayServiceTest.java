@@ -170,6 +170,30 @@ class CheckoutCartDistributorStoreOverlayServiceTest {
 	}
 
 	@Test
+	void applyForSkuMaps_presale_writesPresaleFrozenOntoStoreFrozen() {
+		DistributorItems di = new DistributorItems();
+		di.setIsTotalStore(true);
+		di.setStore(0L);
+		di.setPrice(0L);
+		when(distributorItemSkuInfoForStoreService.findRow(38L, 8116L, 129L)).thenReturn(di);
+
+		Map<String, Object> row = new LinkedHashMap<>();
+		row.put("item_id", 8116L);
+		row.put("supplier_id", 7L);
+		row.put("is_presale", Boolean.TRUE);
+		row.put("presale_stock", 8);
+		row.put("presale_stock_frozen", 3);
+		row.put("store", 8);
+		row.put("price", 8800);
+
+		service.applyForSkuMaps(38L, 129L, List.of(row));
+
+		assertEquals(8, row.get("store"));
+		assertEquals(3, row.get("store_frozen"));
+		assertEquals(3, row.get("presale_stock_frozen"));
+	}
+
+	@Test
 	void applyForSkuMaps_supplierSku_usesShopPriceAndMergedStock() {
 		DistributorItems di = new DistributorItems();
 		di.setIsTotalStore(true);

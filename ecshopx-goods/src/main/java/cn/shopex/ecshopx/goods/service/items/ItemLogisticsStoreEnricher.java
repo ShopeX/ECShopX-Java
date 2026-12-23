@@ -207,9 +207,11 @@ public class ItemLogisticsStoreEnricher {
 			}
 		}
 		Map<Long, Integer> logisticsByItem = mapLogisticsStoreByPlatformItemIds(companyId, itemIds);
+		Map<Long, Integer> logisticsFrozenByItem = mapLogisticsFrozenByPlatformItemIds(companyId, itemIds);
 		for (Map<String, Object> row : rows) {
 			long id = toLong(row.get("item_id"));
 			row.put("logistics_store", logisticsByItem.getOrDefault(id, 0));
+			row.put("logistics_store_frozen", logisticsFrozenByItem.getOrDefault(id, 0));
 		}
 	}
 
@@ -301,6 +303,7 @@ public class ItemLogisticsStoreEnricher {
 				continue;
 			}
 			row.put("store", toInt(row.get("store")) + toInt(row.get("logistics_store")));
+			row.put("store_frozen", toInt(row.get("store_frozen")) + toInt(row.get("logistics_store_frozen")));
 		}
 	}
 
@@ -336,6 +339,9 @@ public class ItemLogisticsStoreEnricher {
 			return;
 		}
 		detail.put("store", toInt(detail.get("store")) + toInt(detail.get("logistics_store")));
+		detail.put(
+				"store_frozen",
+				toInt(detail.get("store_frozen")) + toInt(detail.get("logistics_store_frozen")));
 		int totalStore = toInt(detail.get("item_total_store"));
 		detail.put("item_total_store", toInt(detail.get("store")));
 		List<Map<String, Object>> specItems = extractSpecItems(detail.get("spec_items"));
@@ -344,6 +350,9 @@ public class ItemLogisticsStoreEnricher {
 		}
 		for (Map<String, Object> row : specItems) {
 			row.put("store", toInt(row.get("store")) + toInt(row.get("logistics_store")));
+			row.put(
+					"store_frozen",
+					toInt(row.get("store_frozen")) + toInt(row.get("logistics_store_frozen")));
 			totalStore += toInt(row.get("logistics_store"));
 		}
 		detail.put("item_total_store", totalStore);
@@ -430,6 +439,9 @@ public class ItemLogisticsStoreEnricher {
 			}
 			line.put("logistics_store_frozen", logisticsFrozen);
 			line.put("store", cap.combineDisplayStore(local, logistics));
+			line.put(
+					"store_frozen",
+					cap.combineDisplayStore(toInt(line.get("store_frozen")), logisticsFrozen));
 		}
 	}
 
@@ -486,9 +498,11 @@ public class ItemLogisticsStoreEnricher {
 
 	private void applyCombineToRow(Map<String, Object> row, DistributorDeliveryCapability cap, boolean touchTotal) {
 		int logistics = toInt(row.get("logistics_store"));
+		int logisticsFrozen = toInt(row.get("logistics_store_frozen"));
 		Object storeRaw = row.get("store");
 		if (!(logistics <= 0 && storeRaw == null)) {
 			row.put("store", cap.combineDisplayStore(toInt(storeRaw), logistics));
+			row.put("store_frozen", cap.combineDisplayStore(toInt(row.get("store_frozen")), logisticsFrozen));
 		}
 		if (touchTotal && row.containsKey("item_total_store")) {
 			Object totalRaw = row.get("item_total_store");

@@ -276,6 +276,7 @@ public class PlatformItemsDetailCoreService {
 		if (multiSpec && !skuRows.isEmpty()) {
 			List<String> approveRank = new ArrayList<>();
 			int totalStore = 0;
+			int totalFrozen = 0;
 			int totalSales = 0;
 			for (Items sku : skuRows) {
 				Map<Long, Map<String, Object>> bySpec = ad.itemSpecNested.getOrDefault(sku.getItemId(), Map.of());
@@ -301,10 +302,12 @@ public class PlatformItemsDetailCoreService {
 				specItems.add(row);
 				approveRank.add(str(row.get("approve_status")));
 				totalStore += sku.getStore() != null ? sku.getStore() : 0;
+				totalFrozen += sku.getStoreFrozen() != null ? sku.getStoreFrozen() : 0;
 				totalSales += sku.getSales() != null ? sku.getSales() : 0;
 			}
 			detail.put("approve_status", aggregateApproveStatus(approveRank));
 			detail.put("item_total_store", totalStore);
+			detail.put("store_frozen", totalFrozen);
 			detail.put("item_total_sales", totalSales);
 		} else {
 			detail.put("spec_items", List.of());

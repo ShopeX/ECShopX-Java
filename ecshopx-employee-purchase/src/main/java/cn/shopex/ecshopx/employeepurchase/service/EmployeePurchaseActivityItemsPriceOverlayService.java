@@ -65,7 +65,8 @@ public class EmployeePurchaseActivityItemsPriceOverlayService {
 								.select(
 										ActivityItems::getItemId,
 										ActivityItems::getActivityPrice,
-										ActivityItems::getActivityStore));
+										ActivityItems::getActivityStore,
+										ActivityItems::getActivityStoreFrozen));
 		if (list == null || list.isEmpty()) {
 			return;
 		}
@@ -87,6 +88,7 @@ public class EmployeePurchaseActivityItemsPriceOverlayService {
 			}
 			row.put("activity_price", intOrZero(act.getActivityPrice()));
 			row.put("activity_store", intOrZero(act.getActivityStore()));
+			row.put("activity_store_frozen", intOrZero(act.getActivityStoreFrozen()));
 		}
 	}
 

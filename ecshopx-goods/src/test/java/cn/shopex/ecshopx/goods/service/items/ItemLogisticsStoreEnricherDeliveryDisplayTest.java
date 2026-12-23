@@ -166,6 +166,20 @@ class ItemLogisticsStoreEnricherDeliveryDisplayTest {
 	}
 
 	@Test
+	void applyFrontDisplay_sumMode_combinesFrozenWithDisplayStore() {
+		when(distributorDeliveryCapabilityService.resolveForFront(141L, 0L))
+				.thenReturn(DistributorDeliveryCapability.of(true, true, false));
+		Map<String, Object> detail = supplierRow();
+		detail.put("store", 10);
+		detail.put("store_frozen", 3);
+		detail.put("logistics_store", 30);
+		detail.put("logistics_store_frozen", 8);
+		enricher.applyFrontDisplayStoreTotal(141L, 0L, detail);
+		assertEquals(40, detail.get("store"));
+		assertEquals(11, detail.get("store_frozen"));
+	}
+
+	@Test
 	void applyFrontDisplay_skipsSeckillActivity() {
 		Map<String, Object> detail = supplierRow();
 		detail.put("store", 5);

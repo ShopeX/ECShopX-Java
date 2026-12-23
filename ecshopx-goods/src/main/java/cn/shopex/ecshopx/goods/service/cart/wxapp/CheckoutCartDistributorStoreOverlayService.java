@@ -200,8 +200,18 @@ public class CheckoutCartDistributorStoreOverlayService {
 		if (presale < 0) {
 			return;
 		}
+		int frozen = intVal(target.get("presale_stock_frozen"), -1);
+		if (frozen < 0 && skuFallback != null) {
+			frozen = intVal(skuFallback.get("presale_stock_frozen"), 0);
+		}
+		if (frozen < 0) {
+			frozen = 0;
+		}
 		target.put("store", presale);
 		target.put("logistics_store", presale);
+		target.put("presale_stock_frozen", frozen);
+		target.put("store_frozen", frozen);
+		target.put("logistics_store_frozen", frozen);
 	}
 
 	private static String stringVal(Object v) {

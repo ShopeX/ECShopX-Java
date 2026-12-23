@@ -91,6 +91,7 @@ public class PromotionGroupsActivityAdminRowAssembler {
 		item.put("item_id", e.getGoodsId());
 		item.put("act_price", e.getActPrice());
 		item.put("store", e.getStore());
+		item.put("store_frozen", 0);
 		item.put("item_spec_desc", "");
 		item.put("item_title", "");
 		item.put("item_pic", "");
@@ -102,6 +103,8 @@ public class PromotionGroupsActivityAdminRowAssembler {
 		item.put("item_id", rel.getItemId());
 		item.put("act_price", rel.getActivityPrice());
 		item.put("store", rel.getActivityStore());
+		item.put("store_frozen", rel.getActivityStoreFrozen() != null ? rel.getActivityStoreFrozen() : 0L);
+		item.put("activity_store_frozen", rel.getActivityStoreFrozen() != null ? rel.getActivityStoreFrozen() : 0L);
 		item.put("item_spec_desc", rel.getItemSpecDesc() != null ? rel.getItemSpecDesc() : "");
 		item.put("item_title", rel.getItemTitle() != null ? rel.getItemTitle() : "");
 		item.put("item_pic", rel.getItemPic() != null ? rel.getItemPic() : "");

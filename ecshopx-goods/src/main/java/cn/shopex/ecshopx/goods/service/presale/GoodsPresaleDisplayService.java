@@ -69,6 +69,7 @@ public class GoodsPresaleDisplayService {
 			long stockTotal = sumPresaleStock(companyId, skus);
 			long availableTotal = sumPresaleAvailable(companyId, skus);
 			view.put("presale_stock_total", stockTotal);
+			view.put("presale_stock_frozen_total", sumPresaleFrozen(companyId, skus));
 			putPresalePayableFields(view, config, listCardPriceFen(skus));
 			boolean inWindow = "in_progress".equals(view.get("presale_status"));
 			view.put("buyable", inWindow && availableTotal > 0);
@@ -163,9 +164,16 @@ public class GoodsPresaleDisplayService {
 		if (isMultiSpec(detail.get("nospec"))) {
 			mergePresaleFieldsIntoDetailSpecItems(companyId, detail, skus, config, null);
 			presale.put("presale_stock_total", sumPresaleStock(companyId, skus));
+			presale.put("presale_stock_frozen_total", sumPresaleFrozen(companyId, skus));
 		} else {
 			resolveAnchorSku(skus, anchor)
-					.ifPresent(sku -> presale.put("presale_stock", resolvePresaleStock(companyId, sku)));
+					.ifPresent(
+							sku -> {
+								presale.put("presale_stock", resolvePresaleStock(companyId, sku));
+								presale.put(
+										"presale_stock_frozen",
+										presaleSkuStockResolver.resolveFrozen(companyId, sku));
+							});
 		}
 		refreshPresalePayableForDetailRoot(companyId, distributorId, detail, presale, config, skus, anchor);
 	}
@@ -204,6 +212,17 @@ public class GoodsPresaleDisplayService {
 		long total = 0L;
 		for (Items sku : skus) {
 			total += resolvePresaleStock(companyId, sku);
+		}
+		return total;
+	}
+
+	private long sumPresaleFrozen(long companyId, List<Items> skus) {
+		if (skus == null || skus.isEmpty()) {
+			return 0L;
+		}
+		long total = 0L;
+		for (Items sku : skus) {
+			total += presaleSkuStockResolver.resolveFrozen(companyId, sku);
 		}
 		return total;
 	}
@@ -331,6 +350,7 @@ public class GoodsPresaleDisplayService {
 		int stock = resolvePresaleStock(companyId, sku);
 		int available = presaleSkuStockResolver.resolveAvailable(companyId, sku);
 		target.put("presale_stock", stock);
+		target.put("presale_stock_frozen", presaleSkuStockResolver.resolveFrozen(companyId, sku));
 		int mergedPrice = toInt(target.get("price"));
 		putPresalePayableFields(target, config, resolvePresalePriceFen(companyId, sku, distributorId, mergedPrice));
 		if (qtyByItemId != null && qtyByItemId.containsKey(sku.getItemId())) {

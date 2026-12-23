@@ -73,4 +73,41 @@ class OfflineOnsaleStoreSupportTest {
 		assertEquals(0, rows.get(0).get("platform_store"));
 		assertFalse((Boolean) rows.get(0).get("offline_warehouse_enabled"));
 	}
+
+	@Test
+	void shopFullyFrozen_exposesWarehousePool() {
+		when(inventoryRuleOverrideService.getOfflineEffectiveSource(COMPANY, DIST, ITEM))
+				.thenReturn(new EffectiveSource(true, true, true, EffectiveSource.SOURCE_GLOBAL));
+		List<Map<String, Object>> rows = new ArrayList<>();
+		Map<String, Object> row = new HashMap<>();
+		row.put("item_id", ITEM);
+		row.put("store", 5);
+		row.put("store_frozen", 5);
+		row.put("platform_store", 7);
+		row.put("logistics_store_frozen", 2);
+		rows.add(row);
+		OfflineOnsaleStoreSupport.applyOfflineWarehouseStoreForOnsaleSkuList(
+				COMPANY, DIST, rows, inventoryRuleOverrideService);
+		assertEquals(7, rows.get(0).get("platform_store"));
+		assertEquals(2, rows.get(0).get("platform_store_frozen"));
+		assertTrue((Boolean) rows.get(0).get("offline_warehouse_enabled"));
+	}
+
+	@Test
+	void shopHasAvailable_clearsPlatformFrozen() {
+		when(inventoryRuleOverrideService.getOfflineEffectiveSource(COMPANY, DIST, ITEM))
+				.thenReturn(new EffectiveSource(true, true, true, EffectiveSource.SOURCE_GLOBAL));
+		List<Map<String, Object>> rows = new ArrayList<>();
+		Map<String, Object> row = new HashMap<>();
+		row.put("item_id", ITEM);
+		row.put("store", 5);
+		row.put("store_frozen", 1);
+		row.put("platform_store", 100);
+		row.put("logistics_store_frozen", 9);
+		rows.add(row);
+		OfflineOnsaleStoreSupport.applyOfflineWarehouseStoreForOnsaleSkuList(
+				COMPANY, DIST, rows, inventoryRuleOverrideService);
+		assertEquals(0, rows.get(0).get("platform_store"));
+		assertEquals(0, rows.get(0).get("platform_store_frozen"));
+	}
 }

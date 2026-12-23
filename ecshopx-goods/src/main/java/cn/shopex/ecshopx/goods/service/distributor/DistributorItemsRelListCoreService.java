@@ -540,9 +540,12 @@ public class DistributorItemsRelListCoreService {
 
 			int platformPrice = intVal(row.get("price"));
 			int platformStore = intVal(row.get("store"));
+			int platformFrozen = intVal(row.get("store_frozen"));
 			row.put("platform_price", platformPrice);
 			row.put("platform_store", platformStore);
+			row.put("platform_store_frozen", platformFrozen);
 			row.put("logistics_store", platformStore);
+			row.put("logistics_store_frozen", platformFrozen);
 
 			if (di != null) {
 				boolean totalStore = Boolean.TRUE.equals(di.getIsTotalStore());
@@ -550,7 +553,9 @@ public class DistributorItemsRelListCoreService {
 					row.put("price", di.getPrice().intValue());
 				}
 				int shopStore = di.getStore() != null ? di.getStore().intValue() : 0;
+				int shopFrozen = di.getStoreFrozen() != null ? di.getStoreFrozen().intValue() : 0;
 				row.put("store", shopStore);
+				row.put("store_frozen", shopFrozen);
 				row.put("distributor_store", shopStore);
 				if (replaceApprove) {
 					if (Boolean.FALSE.equals(di.getIsCanSale()) || (di.getIsCanSale() == null)) {
@@ -564,6 +569,7 @@ public class DistributorItemsRelListCoreService {
 				row.put("is_total_store", totalStore);
 			} else {
 				row.put("distributor_store", -1);
+				row.put("store_frozen", 0);
 				row.put("is_can_sale", false);
 				row.put("goods_can_sale", false);
 				row.put("is_total_store", false);

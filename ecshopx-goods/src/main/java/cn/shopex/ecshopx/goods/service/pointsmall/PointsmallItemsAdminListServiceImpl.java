@@ -594,6 +594,7 @@ public class PointsmallItemsAdminListServiceImpl implements PointsmallItemsAdmin
 		m.put("consume_type", e.getConsumeType() != null ? e.getConsumeType() : "every");
 		putBool(m, "is_show_specimg", e.getIsShowSpecimg());
 		putNum(m, "store", e.getStore());
+		putNum(m, "store_frozen", e.getStoreFrozen() != null ? e.getStoreFrozen() : 0);
 		m.put("barcode", nzStr(e.getBarcode()));
 		putNullableInt(m, "sales", e.getSales());
 		m.put("approve_status", nzStr(e.getApproveStatus()));

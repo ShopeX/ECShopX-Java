@@ -229,6 +229,7 @@ public class PointsmallItemsAdminDetailServiceImpl implements PointsmallItemsAdm
 		List<Map<String, Object>> specItems = new ArrayList<>();
 		List<String> approveStatuses = new ArrayList<>();
 		int totalStore = 0;
+		int totalFrozen = 0;
 		for (PointsmallItems sku : skuRows) {
 			Long sid = sku.getItemId();
 			if (sid == null) {
@@ -242,11 +243,13 @@ public class PointsmallItemsAdminDetailServiceImpl implements PointsmallItemsAdm
 			approveStatuses.add(nz(sku.getApproveStatus()));
 			Integer st = sku.getStore();
 			totalStore += st != null ? st : 0;
+			totalFrozen += sku.getStoreFrozen() != null ? sku.getStoreFrozen() : 0;
 
 			LinkedHashMap<String, Object> row = new LinkedHashMap<>();
 			row.put("item_id", sid);
 			row.put("price", sku.getPrice());
 			row.put("store", sku.getStore());
+			row.put("store_frozen", sku.getStoreFrozen() != null ? sku.getStoreFrozen() : 0);
 			row.put("cost_price", sku.getCostPrice());
 			row.put("item_bn", nz(sku.getItemBn()));
 			row.put("barcode", nz(sku.getBarcode()));
@@ -265,6 +268,7 @@ public class PointsmallItemsAdminDetailServiceImpl implements PointsmallItemsAdm
 		m.put("spec_items", specItems);
 		m.put("approve_status", aggregateApproveStatus(approveStatuses));
 		m.put("item_total_store", totalStore);
+		m.put("store_frozen", totalFrozen);
 
 		loadItemCategoryIds(m, mainItemId, companyId);
 	}
@@ -399,6 +403,7 @@ public class PointsmallItemsAdminDetailServiceImpl implements PointsmallItemsAdm
 		m.put("consume_type", nz(e.getConsumeType()));
 		putBool(m, "is_show_specimg", e.getIsShowSpecimg());
 		putNum(m, "store", e.getStore());
+		putNum(m, "store_frozen", e.getStoreFrozen() != null ? e.getStoreFrozen() : 0);
 		m.put("barcode", nz(e.getBarcode()));
 		putNullableInt(m, "sales", e.getSales());
 		m.put("approve_status", nz(e.getApproveStatus()));

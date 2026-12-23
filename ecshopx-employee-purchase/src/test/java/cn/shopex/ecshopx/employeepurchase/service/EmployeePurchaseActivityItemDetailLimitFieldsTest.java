@@ -102,4 +102,21 @@ class EmployeePurchaseActivityItemDetailLimitFieldsTest {
 		assertEquals(5000, target.get("limit_fee"));
 		assertFalse(target.containsKey("approve_status"));
 	}
+
+	@Test
+	void overlay_onShelfIndependentStock_writesActivityFrozenOntoStoreFrozen() {
+		ActivityItems on = new ActivityItems();
+		on.setShelfStatus(1);
+		on.setActivityPrice(2100);
+		on.setActivityStore(8);
+		on.setActivityStoreFrozen(3);
+		Map<String, Object> target = new LinkedHashMap<>();
+		target.put("store_frozen", 9);
+
+		EmployeePurchaseActivityItemDetailService.overlayActivityItemSaleFields(target, on, false);
+
+		assertEquals(8, target.get("store"));
+		assertEquals(3, target.get("store_frozen"));
+		assertEquals(3, target.get("activity_store_frozen"));
+	}
 }

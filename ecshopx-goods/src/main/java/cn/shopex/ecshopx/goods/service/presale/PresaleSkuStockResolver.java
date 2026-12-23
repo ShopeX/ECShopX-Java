@@ -55,6 +55,28 @@ public class PresaleSkuStockResolver {
 		return fromPlatform;
 	}
 
+	/** 与 {@link #resolve} 同池的预售冻结库存。 */
+	public int resolveFrozen(long companyId, Items sku) {
+		if (sku == null) {
+			return 0;
+		}
+		Integer platformStock = sku.getPresaleStock();
+		int frozen = sku.getPresaleStockFrozen() == null ? 0 : sku.getPresaleStockFrozen();
+		Integer supplierItemId = sku.getSupplierItemId();
+		if (supplierItemId == null || supplierItemId <= 0) {
+			return frozen;
+		}
+		SupplierItems supplierSku =
+				supplierItemsRepository.getByItemIdAndCompany(supplierItemId.longValue(), companyId);
+		if (supplierSku == null || supplierSku.getPresaleStock() == null) {
+			return frozen;
+		}
+		if (platformStock == null) {
+			return supplierSku.getPresaleStockFrozen() == null ? 0 : supplierSku.getPresaleStockFrozen();
+		}
+		return frozen;
+	}
+
 	/** 预售可用库存 = 账面 − 对应冻结。 */
 	public int resolveAvailable(long companyId, Items sku) {
 		if (sku == null) {

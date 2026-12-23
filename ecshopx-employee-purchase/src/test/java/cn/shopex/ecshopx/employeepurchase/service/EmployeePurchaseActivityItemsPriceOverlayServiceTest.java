@@ -50,6 +50,7 @@ class EmployeePurchaseActivityItemsPriceOverlayServiceTest {
 		ai.setItemId(10L);
 		ai.setActivityPrice(2100);
 		ai.setActivityStore(8);
+		ai.setActivityStoreFrozen(2);
 		when(activityItemsMapper.selectList(any())).thenReturn(List.of(ai));
 
 		Map<String, Object> matched = row(10L, 9900);
@@ -62,6 +63,7 @@ class EmployeePurchaseActivityItemsPriceOverlayServiceTest {
 
 		assertEquals(2100, matched.get("activity_price"));
 		assertEquals(8, matched.get("activity_store"));
+		assertEquals(2, matched.get("activity_store_frozen"));
 		assertEquals(8800, other.get("activity_price"));
 		assertFalse(other.containsKey("activity_store"));
 	}
