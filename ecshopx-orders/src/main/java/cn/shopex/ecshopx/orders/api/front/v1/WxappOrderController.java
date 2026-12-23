@@ -3955,7 +3955,8 @@ public class WxappOrderController {
 							+ "与 /order 差异：**pay_type 缺省空串**（仅建单，支付走 /wxapp/payment）；order_type 键缺失/null 才缺省 service（空串 → 422）；"
 							+ "不处理 epidemic_register_info；promoter_user_id 显式归一。创单校验链同 /order（isCheck=true **落库**：订单/行/库存/积分/拼团/员工购）。"
 							+ "**自动支付分支**：请求 pay_type=point 且 total_fee=0 且非处方 → 本地积分完结（pay_status=true+trade_info）；paypal 返回通道形态。"
-							+ "主形态 data 恒 5 键 {order_id,pay_type,order_type,team_id,total_fee}。"
+							+ "主形态 data 恒 5 键 {order_id,pay_type,order_type,team_id,total_fee}；"
+							+ "后支付创单开关开启且命中范围时 data 含 order_created=false、checkout_params、checkout_order_data（无正式 order_id）。"
 							+ "副作用：创建订单全链写库 + 流程日志/支付提醒异步 dispatch。失败：嵌入 422（创单/自动支付段）/ 嵌入 400（身份证/推荐加购）。",
 			operationId = "h5app.wxapp.order_new.create",
 			requestBody =

@@ -43,7 +43,9 @@ import cn.shopex.ecshopx.dispatch.InMemoryDispatchRegistry;
 import cn.shopex.ecshopx.dispatch.ListenerDispatchOptions;
 import cn.shopex.ecshopx.dispatch.RetryPolicy;
 import cn.shopex.ecshopx.members.service.account.MemberAccountService;
+import cn.shopex.ecshopx.orders.service.checkout.OrderCheckoutRestoreService;
 import cn.shopex.ecshopx.orders.service.epidemic.OrderEpidemicRegisterValidateService;
+import cn.shopex.ecshopx.orders.service.setting.OrderValiditySettingRedisReadService;
 import cn.shopex.ecshopx.orders.service.epidemic.OrderEpidemicRegisterWxappAfterOrderService;
 import cn.shopex.ecshopx.orders.service.front.wxapp.strategy.WxappNormalOrderCreateStrategy;
 import cn.shopex.ecshopx.orders.service.payment.OrdersPaymentDoPaymentService;
@@ -140,6 +142,12 @@ class WxappOrderCreateServiceCreateNewOrderNormalOrderAddDispatchPublishProbeTes
 	private WxappNormalOrderCreateTransactionalRunner wxappNormalOrderCreateTransactionalRunner;
 
 	@Mock
+	private OrderValiditySettingRedisReadService orderValiditySettingRedisReadService;
+
+	@Mock
+	private OrderCheckoutRestoreService orderCheckoutRestoreService;
+
+	@Mock
 	private DispatchFacade dispatchFacade;
 
 	@Mock
@@ -181,7 +189,9 @@ class WxappOrderCreateServiceCreateNewOrderNormalOrderAddDispatchPublishProbeTes
 						mock(cn.shopex.ecshopx.common.goods.GoodsRecommendCheckoutMergePort.class),
 						mock(cn.shopex.ecshopx.common.order.normal.OrderCreatePresaleCartPort.class),
 						mock(cn.shopex.ecshopx.orders.service.normal.create.OrderPresaleCheckoutPreviewEnrichmentService.class),
-						mock(cn.shopex.ecshopx.orders.service.normal.create.NormalOrderPointDeductFormatter.class));
+						mock(cn.shopex.ecshopx.orders.service.normal.create.NormalOrderPointDeductFormatter.class),
+						orderValiditySettingRedisReadService,
+						orderCheckoutRestoreService);
 		WxappPhysicalNormalOrderCreateSupport wxappPhysicalNormalOrderCreateSupport =
 				new WxappPhysicalNormalOrderCreateSupport(wxappNormalOrderCreateOrchestrator);
 		WxappNormalOrderCreateStrategy wxappNormalOrderCreateStrategy =

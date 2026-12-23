@@ -29,9 +29,12 @@ import cn.shopex.ecshopx.common.order.normal.OrderCreateFormatDataPort;
 import cn.shopex.ecshopx.common.order.normal.OrderCreateGroupsNormalCheckoutPort;
 import cn.shopex.ecshopx.common.order.normal.OrderCreateItemCheckPort;
 import cn.shopex.ecshopx.common.order.normal.OrderCreateNeedParamsPort;
+import cn.shopex.ecshopx.orders.service.checkout.OrderCheckoutRestoreService;
+import cn.shopex.ecshopx.orders.service.checkout.OrderCheckoutScope;
 import cn.shopex.ecshopx.orders.service.normal.create.NormalOrderCreateState;
 import cn.shopex.ecshopx.orders.service.normal.create.NormalOrderPointDeductFormatter;
 import cn.shopex.ecshopx.orders.service.normal.create.OrderPresaleCheckoutPreviewEnrichmentService;
+import cn.shopex.ecshopx.orders.service.setting.OrderValiditySettingRedisReadService;
 import cn.shopex.ecshopx.supplier.service.SupplierOrderSplitOnNormalOrderAddService;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.LinkedHashMap;
@@ -68,6 +71,10 @@ public class WxappNormalOrderCreateOrchestrator {
 
 	private final NormalOrderPointDeductFormatter normalOrderPointDeductFormatter;
 
+	private final OrderValiditySettingRedisReadService orderValiditySettingRedisReadService;
+
+	private final OrderCheckoutRestoreService orderCheckoutRestoreService;
+
 	public WxappNormalOrderCreateOrchestrator(
 			OrderCreateNeedParamsPort orderCreateNeedParamsPort,
 			OrderCheckoutCartPort orderCheckoutCartPort,
@@ -85,7 +92,9 @@ public class WxappNormalOrderCreateOrchestrator {
 			GoodsRecommendCheckoutMergePort goodsRecommendCheckoutMergePort,
 			cn.shopex.ecshopx.common.order.normal.OrderCreatePresaleCartPort presaleCartPort,
 			OrderPresaleCheckoutPreviewEnrichmentService orderPresaleCheckoutPreviewEnrichmentService,
-			NormalOrderPointDeductFormatter normalOrderPointDeductFormatter) {
+			NormalOrderPointDeductFormatter normalOrderPointDeductFormatter,
+			OrderValiditySettingRedisReadService orderValiditySettingRedisReadService,
+			OrderCheckoutRestoreService orderCheckoutRestoreService) {
 		this.orderCreateNeedParamsPort = orderCreateNeedParamsPort;
 		this.orderCheckoutCartPort = orderCheckoutCartPort;
 		this.orderCheckoutEmployeePurchaseCartPort = orderCheckoutEmployeePurchaseCartPort;
@@ -103,6 +112,8 @@ public class WxappNormalOrderCreateOrchestrator {
 		this.presaleCartPort = presaleCartPort;
 		this.orderPresaleCheckoutPreviewEnrichmentService = orderPresaleCheckoutPreviewEnrichmentService;
 		this.normalOrderPointDeductFormatter = normalOrderPointDeductFormatter;
+		this.orderValiditySettingRedisReadService = orderValiditySettingRedisReadService;
+		this.orderCheckoutRestoreService = orderCheckoutRestoreService;
 	}
 
 	public Map<String, Object> create(NormalOrderCreateState state, HttpServletRequest request, String expectedOrderType) {
@@ -138,6 +149,9 @@ public class WxappNormalOrderCreateOrchestrator {
 		normalOrderPointDeductFormatter.applyIfNeeded(state);
 		orderPresaleCheckoutPreviewEnrichmentService.enrich(state);
 		orderCreateFormatDataPort.assertDepositBalance(state);
+		if (shouldPayThenCreateWithoutPersist(state, expectedOrderType)) {
+			return buildPayThenCreatePayload(state);
+		}
 		wxappNormalOrderCreateTransactionalRunner.runInTransaction(state, request);
 		splitSupplierOrders(state);
 		normalOrderAddDispatchPublisher.publish(buildNormalOrderAddPayload(state));
@@ -172,7 +186,134 @@ public class WxappNormalOrderCreateOrchestrator {
 		orderPresaleCheckoutPreviewEnrichmentService.enrich(state);
 		Map<String, Object> res = buildTempInfoPayload(state);
 		enrichTempInfoInvoiceKeys(state, res);
+		applyFrontCheckoutRestoreIfSwitchOn(state, res);
 		return res;
+	}
+
+	private boolean shouldPayThenCreateWithoutPersist(NormalOrderCreateState state, String expectedOrderType) {
+		long companyId = longVal(state.getParams().get("company_id"));
+		String payType = resolvePayTypeForScope(state);
+		int totalFee = intFee(state.getOrderData().get("total_fee"));
+		return OrderCheckoutScope.usesPayThenCreate(
+				orderValiditySettingRedisReadService, companyId, expectedOrderType, payType, totalFee);
+	}
+
+	private static String resolvePayTypeForScope(NormalOrderCreateState state) {
+		Map<String, Object> od = state.getOrderData();
+		if (od != null) {
+			Object payType = od.get("pay_type");
+			if (payType != null && StringUtils.hasText(payType.toString())) {
+				return payType.toString().trim();
+			}
+		}
+		Object payType = state.getParams().get("pay_type");
+		return payType == null ? "" : payType.toString().trim();
+	}
+
+	private void applyFrontCheckoutRestoreIfSwitchOn(NormalOrderCreateState state, Map<String, Object> res) {
+		long companyId = longVal(state.getParams().get("company_id"));
+		long userId = longVal(state.getParams().get("user_id"));
+		if (orderValiditySettingRedisReadService == null
+				|| !orderValiditySettingRedisReadService.createOrderAfterPayEnabled(companyId)
+				|| orderCheckoutRestoreService == null) {
+			return;
+		}
+		Map<String, Object> restored =
+				orderCheckoutRestoreService.restoreFrontCheckout(companyId, userId, res);
+		if (Boolean.TRUE.equals(restored.get("restore_snapshot"))) {
+			mergeRestoreSnapshotIntoPreview(res, restored);
+			return;
+		}
+		res.putAll(restored);
+	}
+
+	private static void mergeRestoreSnapshotIntoPreview(
+			Map<String, Object> res, Map<String, Object> restored) {
+		Object params = restored.get("params");
+		if (params instanceof Map<?, ?> paramMap) {
+			for (Map.Entry<?, ?> entry : paramMap.entrySet()) {
+				if (entry.getKey() != null) {
+					res.put(String.valueOf(entry.getKey()), entry.getValue());
+				}
+			}
+		}
+		Object orderData = restored.get("order_data");
+		if (orderData instanceof Map<?, ?> od) {
+			for (Map.Entry<?, ?> entry : od.entrySet()) {
+				if (entry.getKey() != null) {
+					res.put(String.valueOf(entry.getKey()), entry.getValue());
+				}
+			}
+		}
+		res.put("restore_snapshot", true);
+		res.put("snapshot_id", restored.get("snapshot_id"));
+	}
+
+	private Map<String, Object> buildPayThenCreatePayload(NormalOrderCreateState state) {
+		Map<String, Object> res = buildFormattedOrderPayload(state);
+		res.put("order_created", Boolean.FALSE);
+		Map<String, Object> params = state.getParams();
+		res.put("checkout_params", params == null ? new LinkedHashMap<>() : new LinkedHashMap<>(params));
+		res.put("checkout_order_data", copyOrderDataToResponse(state.getOrderData()));
+		return res;
+	}
+
+	private static Map<String, Object> buildFormattedOrderPayload(NormalOrderCreateState state) {
+		Map<String, Object> res = new LinkedHashMap<>();
+		Map<String, Object> od = state.getOrderData();
+		Map<String, Object> pr = state.getParams();
+		if (od != null) {
+			copyIfPresent(res, od, "discount_fee");
+			copyIfPresent(res, od, "discount_info");
+			copyIfPresent(res, od, "items");
+			copyIfPresent(res, od, "item_fee");
+			copyIfPresent(res, od, "market_fee");
+			copyIfPresent(res, od, "auto_cancel_time");
+			copyIfPresent(res, od, "mobile");
+			copyIfPresent(res, od, "title");
+			copyIfPresent(res, od, "order_class");
+			copyIfPresent(res, od, "order_type");
+			copyIfPresent(res, od, "total_fee");
+			copyIfPresent(res, od, "pay_type");
+			copyIfPresent(res, od, "purchase_mode");
+			copyIfPresent(res, od, "prepaid_payable_fee");
+			copyIfPresent(res, od, "is_presale");
+			copyIfPresent(res, od, "freight_type");
+			copyIfPresent(res, od, "freight_fee");
+			copyIfPresent(res, od, "receipt_type");
+			copyIfPresent(res, od, "point_fee");
+			copyIfPresent(res, od, "point_use");
+			copyIfPresent(res, od, "operator_id");
+			copyIfPresent(res, od, "salesman_id");
+			copyIfPresent(res, od, "distributor_id");
+			copyIfPresent(res, od, "wxa_appid");
+			copyIfPresent(res, od, "authorizer_appid");
+			copyIfPresent(res, od, "fee_rate");
+			copyIfPresent(res, od, "fee_type");
+			copyIfPresent(res, od, "fee_symbol");
+			copyIfPresent(res, od, "prescription_status");
+			copyIfPresent(res, od, "team_id");
+		}
+		if (pr != null) {
+			copyIfPresent(res, pr, "order_source");
+			copyIfPresent(res, pr, "promotion");
+			copyIfPresent(res, pr, "source_from");
+		}
+		return res;
+	}
+
+	private static int intFee(Object raw) {
+		if (raw == null) {
+			return 0;
+		}
+		if (raw instanceof Number n) {
+			return n.intValue();
+		}
+		try {
+			return Integer.parseInt(raw.toString().trim());
+		} catch (NumberFormatException e) {
+			return 0;
+		}
 	}
 
 	private void applyRecommendCheckoutMerge(NormalOrderCreateState state) {

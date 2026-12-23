@@ -32,7 +32,9 @@ import cn.shopex.ecshopx.dispatch.DispatchOptions;
 import cn.shopex.ecshopx.dispatch.InMemoryDispatchRegistry;
 import cn.shopex.ecshopx.dispatch.ListenerDispatchOptions;
 import cn.shopex.ecshopx.dispatch.RetryPolicy;
+import cn.shopex.ecshopx.orders.service.checkout.OrderCheckoutRestoreService;
 import cn.shopex.ecshopx.orders.service.normal.create.NormalOrderCreateState;
+import cn.shopex.ecshopx.orders.service.setting.OrderValiditySettingRedisReadService;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -85,6 +87,12 @@ class WxappNormalOrderCreateOrchestratorNormalOrderAddDispatchPublishProbeTest {
 	@Mock
 	private GoodsRecommendCheckoutMergePort goodsRecommendCheckoutMergePort;
 
+	@Mock
+	private OrderValiditySettingRedisReadService orderValiditySettingRedisReadService;
+
+	@Mock
+	private OrderCheckoutRestoreService orderCheckoutRestoreService;
+
 	private DispatchFacade dispatchFacade;
 
 	private DispatchCore dispatchCore;
@@ -133,7 +141,9 @@ class WxappNormalOrderCreateOrchestratorNormalOrderAddDispatchPublishProbeTest {
 								cn.shopex.ecshopx.orders.service.normal.create
 										.OrderPresaleCheckoutPreviewEnrichmentService.class),
 						org.mockito.Mockito.mock(
-								cn.shopex.ecshopx.orders.service.normal.create.NormalOrderPointDeductFormatter.class));
+								cn.shopex.ecshopx.orders.service.normal.create.NormalOrderPointDeductFormatter.class),
+						orderValiditySettingRedisReadService,
+						orderCheckoutRestoreService);
 	}
 
 	@Test
