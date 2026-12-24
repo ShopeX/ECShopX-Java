@@ -102,6 +102,15 @@ public final class ItemsCategoryRowMaps {
 			// 单层列表接口约定：has_children 输出为字符串 "0" / "1"
 			m.put("has_children", strInt(v));
 		}
+		Object hcs = raw.get("has_custom_sort");
+		if (hcs == null) {
+			hcs = raw.get("HAS_CUSTOM_SORT");
+		}
+		if (hcs != null) {
+			int v = hcs instanceof Number ? ((Number) hcs).intValue() : Integer.parseInt(hcs.toString());
+			// 单层列表接口约定：has_custom_sort 输出为字符串 "0" / "1"（三级销售分类是否已设置商品自定义排序）
+			m.put("has_custom_sort", strInt(v));
+		}
 		return m;
 	}
 

@@ -342,7 +342,7 @@ public class ItemsCategoryRepository {
 	}
 
 	/**
-	 * 单层列表（带 has_children），filter 须含 parent_id 或 category_level 键时再调用。
+	 * 单层列表（带 has_children、has_custom_sort），filter 须含 parent_id 或 category_level 键时再调用。
 	 */
 	public List<Map<String, Object>> getSingleLevelList(Map<String, Object> filter, long companyId, long jwtDistributorId,
 			int page, int pageSize) {

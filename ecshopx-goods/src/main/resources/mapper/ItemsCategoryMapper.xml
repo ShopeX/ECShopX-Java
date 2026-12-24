@@ -4,7 +4,8 @@
 
 	<select id="selectSingleLevelList" resultType="java.util.LinkedHashMap">
 		SELECT p.*,
-		(CASE WHEN EXISTS (SELECT 1 FROM items_category c WHERE c.parent_id = p.category_id LIMIT 1) THEN 1 ELSE 0 END) AS has_children
+		(CASE WHEN EXISTS (SELECT 1 FROM items_category c WHERE c.parent_id = p.category_id LIMIT 1) THEN 1 ELSE 0 END) AS has_children,
+		(CASE WHEN EXISTS (SELECT 1 FROM goods_category_item_sort s WHERE s.company_id = p.company_id AND s.category_id = p.category_id LIMIT 1) THEN 1 ELSE 0 END) AS has_custom_sort
 		FROM items_category p
 		<where>
 			AND p.company_id = #{companyId}

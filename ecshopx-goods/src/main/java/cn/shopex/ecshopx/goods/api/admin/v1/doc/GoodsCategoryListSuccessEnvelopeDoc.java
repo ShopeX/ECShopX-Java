@@ -143,5 +143,11 @@ public class GoodsCategoryListSuccessEnvelopeDoc {
 
 		@Schema(description = "分润配置 popularize_profit（条件键，同上；字符串，缺省空串）", example = "")
 		public String profit_conf_popularize_profit;
+
+		@Schema(description = "是否有子分类（**仅单层模式**；字符串 \"1\"/\"0\"）", example = "0")
+		public String has_children;
+
+		@Schema(description = "是否已设置商品自定义排序（**仅单层模式**；字符串 \"1\"/\"0\"；三级销售分类在 goods_category_item_sort 有记录为 \"1\")", example = "1")
+		public String has_custom_sort;
 	}
 }

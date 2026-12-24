@@ -572,6 +572,7 @@ public class ItemsCategoryController {
 							+ "ignore_none（1/true/yes/非零整数 → true，移除 0/1/2 级无子节点分类）。"
 							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，**data 为分类树数组**（非分页对象；sort 倒序 + created 升序全量）："
 							+ "节点 25 平铺键（多数字符串化）+ level/children（category_level=3 无 children）；顶层另有 customize_page_name 且 sort 为数值；"
+							+ "单层模式节点另有 has_children/has_custom_sort（字符串 \"0\"/\"1\"；has_custom_sort=1 表示该三级销售分类已在 goods_category_item_sort 设置商品自定义排序）；"
 							+ "is_main_category=1 时三级节点有分润配置行则附加 profit_type/profit_conf_profit/profit_conf_popularize_profit。"
 							+ "副作用：无（只读；多语言/分润/自定义页面名均为查询 enrichment）。"
 							+ "@Activated(goods.category.lists) 失败 → 真实 HTTP 422 plain（msg 如「您没有操作权限【goods.category.lists】」/「未激活」）。",
