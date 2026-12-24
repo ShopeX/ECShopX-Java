@@ -667,6 +667,12 @@ public class SalespersonItemsListServiceImpl implements SalespersonItemsListServ
 	}
 
 	private List<Map<String, Object>> buildSelectTagsListForFront(long companyId, List<Map<String, Object>> list) {
+		List<Map<String, Object>> fromRowTags =
+				cn.shopex.ecshopx.goods.service.items.GoodsItemsListEnrichmentService
+						.extractDistinctSortedFrontTagsFromRows(list);
+		if (!fromRowTags.isEmpty()) {
+			return fromRowTags;
+		}
 		LinkedHashSet<Long> itemIdSet = new LinkedHashSet<>();
 		for (Map<String, Object> row : list) {
 			long id = longVal(row.get("item_id"));
@@ -706,12 +712,19 @@ public class SalespersonItemsListServiceImpl implements SalespersonItemsListServ
 			Long dist = tg.getDistributorId();
 			one.put("distributor_id", dist != null ? dist : 0L);
 			one.put("front_show", fs);
+			one.put("sort", tg.getSort() != null ? tg.getSort() : 0);
 			one.put("tag_icon", tg.getTagIcon());
 			one.put("created", tg.getCreated());
 			one.put("updated", tg.getUpdated());
 			byTagId.put(tid, one);
 		}
-		return new ArrayList<>(byTagId.values());
+		List<Map<String, Object>> out = new ArrayList<>(byTagId.values());
+		out.sort(
+				java.util.Comparator.comparingInt((Map<String, Object> m) -> m.get("sort") instanceof Number n ? n.intValue() : 0)
+						.reversed()
+						.thenComparing(java.util.Comparator.comparingInt((Map<String, Object> m) -> m.get("created") instanceof Number n ? n.intValue() : 0).reversed())
+						.thenComparing(java.util.Comparator.comparingLong((Map<String, Object> m) -> m.get("tag_id") instanceof Number n ? n.longValue() : 0L).reversed()));
+		return out;
 	}
 
 	private void appendCur(LinkedHashMap<String, Object> result, long companyId) {

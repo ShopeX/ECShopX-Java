@@ -362,6 +362,12 @@ public class WxappShopItemsListServiceImpl implements WxappShopItemsListService 
 	}
 
 	private List<Map<String, Object>> buildSelectTagsListForFront(long companyId, List<Map<String, Object>> list) {
+		List<Map<String, Object>> fromRowTags =
+				cn.shopex.ecshopx.goods.service.items.GoodsItemsListEnrichmentService
+						.extractDistinctSortedFrontTagsFromRows(list);
+		if (!fromRowTags.isEmpty()) {
+			return fromRowTags;
+		}
 		LinkedHashSet<Long> itemIdSet = new LinkedHashSet<>();
 		for (Map<String, Object> row : list) {
 			long id = longVal(row.get("item_id"));
@@ -401,12 +407,19 @@ public class WxappShopItemsListServiceImpl implements WxappShopItemsListService 
 			Long dist = tg.getDistributorId();
 			one.put("distributor_id", dist != null ? dist : 0L);
 			one.put("front_show", fs);
+			one.put("sort", tg.getSort() != null ? tg.getSort() : 0);
 			one.put("tag_icon", tg.getTagIcon());
 			one.put("created", tg.getCreated());
 			one.put("updated", tg.getUpdated());
 			byTagId.put(tid, one);
 		}
-		return new ArrayList<>(byTagId.values());
+		List<Map<String, Object>> out = new ArrayList<>(byTagId.values());
+		out.sort(
+				java.util.Comparator.comparingInt((Map<String, Object> m) -> (int) longVal(m.get("sort")))
+						.reversed()
+						.thenComparing(java.util.Comparator.comparingInt((Map<String, Object> m) -> (int) longVal(m.get("created"))).reversed())
+						.thenComparing(java.util.Comparator.comparingLong((Map<String, Object> m) -> longVal(m.get("tag_id"))).reversed()));
+		return out;
 	}
 
 	private static long longVal(Object v) {

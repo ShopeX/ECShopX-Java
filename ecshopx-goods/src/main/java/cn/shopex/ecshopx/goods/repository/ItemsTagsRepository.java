@@ -24,6 +24,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
@@ -56,6 +57,14 @@ public class ItemsTagsRepository {
 
 	public ItemsTags selectById(long tagId) {
 		return mapper.selectById(tagId);
+	}
+
+	public List<ItemsTags> listByIds(Collection<Long> tagIds) {
+		if (tagIds == null || tagIds.isEmpty()) {
+			return List.of();
+		}
+		List<ItemsTags> rows = mapper.selectBatchIds(tagIds);
+		return rows != null ? rows : List.of();
 	}
 
 	public void update(ItemsTags entity) {

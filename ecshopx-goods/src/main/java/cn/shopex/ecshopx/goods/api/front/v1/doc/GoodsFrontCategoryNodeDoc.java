@@ -42,6 +42,9 @@ public class GoodsFrontCategoryNodeDoc {
 	@Schema(description = "分类图片（DB 原样，可 null）", nullable = true)
 	public String image_url;
 
+	@Schema(description = "分类 URL 别名（恒在；未配置为空串 \"\"）", example = "sports-headphones")
+	public String url_key;
+
 	@Schema(description = "自定义页 id（顶层无效 id 归 0；formatCustomizePageId 语义）", example = "0", nullable = true)
 	public Object customize_page_id;
 

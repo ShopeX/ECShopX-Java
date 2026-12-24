@@ -52,6 +52,7 @@ public class SalespersonItemsDetailServiceImpl implements SalespersonItemsDetail
 	private final GoodsItemsListPromotionEnrichmentService goodsItemsListPromotionEnrichmentService;
 	private final SalespersonItemsShelvesActivityNameQueryService salespersonItemsShelvesActivityNameQueryService;
 	private final LangueProperties langueProperties;
+	private final cn.shopex.ecshopx.goods.service.items.GoodsItemsListEnrichmentService goodsItemsListEnrichmentService;
 
 	public SalespersonItemsDetailServiceImpl(ItemsRepository itemsRepository,
 			WxappGoodsItemsDetailPromotionActivityService wxappGoodsItemsDetailPromotionActivityService,
@@ -63,6 +64,33 @@ public class SalespersonItemsDetailServiceImpl implements SalespersonItemsDetail
 			GoodsItemsListPromotionEnrichmentService goodsItemsListPromotionEnrichmentService,
 			SalespersonItemsShelvesActivityNameQueryService salespersonItemsShelvesActivityNameQueryService,
 			LangueProperties langueProperties) {
+		this(
+				itemsRepository,
+				wxappGoodsItemsDetailPromotionActivityService,
+				platformItemsDetailCoreService,
+				distributorItemsDetailMergeService,
+				operatorCartCompanyProductModelReader,
+				wxappGoodsItemsListMemberPriceApplyService,
+				companyDefaultCurrencyService,
+				goodsItemsListPromotionEnrichmentService,
+				salespersonItemsShelvesActivityNameQueryService,
+				langueProperties,
+				null);
+	}
+
+	@org.springframework.beans.factory.annotation.Autowired
+	public SalespersonItemsDetailServiceImpl(ItemsRepository itemsRepository,
+			WxappGoodsItemsDetailPromotionActivityService wxappGoodsItemsDetailPromotionActivityService,
+			PlatformItemsDetailCoreService platformItemsDetailCoreService,
+			DistributorItemsDetailMergeService distributorItemsDetailMergeService,
+			OperatorCartCompanyProductModelReader operatorCartCompanyProductModelReader,
+			WxappGoodsItemsListMemberPriceApplyService wxappGoodsItemsListMemberPriceApplyService,
+			CompanyDefaultCurrencyService companyDefaultCurrencyService,
+			GoodsItemsListPromotionEnrichmentService goodsItemsListPromotionEnrichmentService,
+			SalespersonItemsShelvesActivityNameQueryService salespersonItemsShelvesActivityNameQueryService,
+			LangueProperties langueProperties,
+			@org.springframework.beans.factory.annotation.Autowired(required = false)
+					cn.shopex.ecshopx.goods.service.items.GoodsItemsListEnrichmentService goodsItemsListEnrichmentService) {
 		this.itemsRepository = itemsRepository;
 		this.wxappGoodsItemsDetailPromotionActivityService = wxappGoodsItemsDetailPromotionActivityService;
 		this.platformItemsDetailCoreService = platformItemsDetailCoreService;
@@ -73,6 +101,7 @@ public class SalespersonItemsDetailServiceImpl implements SalespersonItemsDetail
 		this.goodsItemsListPromotionEnrichmentService = goodsItemsListPromotionEnrichmentService;
 		this.salespersonItemsShelvesActivityNameQueryService = salespersonItemsShelvesActivityNameQueryService;
 		this.langueProperties = langueProperties;
+		this.goodsItemsListEnrichmentService = goodsItemsListEnrichmentService;
 	}
 
 	@Override
@@ -141,6 +170,12 @@ public class SalespersonItemsDetailServiceImpl implements SalespersonItemsDetail
 		result = wrap.get(0);
 
 		applyPromotionActivityName(result, companyId);
+		if (goodsItemsListEnrichmentService != null) {
+			String cc = request != null && StringUtils.hasText(request.getParameter("country_code"))
+					? request.getParameter("country_code").trim()
+					: acceptLanguage;
+			goodsItemsListEnrichmentService.enrichFrontDetailTagList(companyId, result, cc);
+		}
 
 		return result;
 	}

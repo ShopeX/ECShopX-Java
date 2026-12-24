@@ -51,6 +51,9 @@ public class GoodsFrontSelectTagRowDoc {
 	@Schema(description = "前台显示（**恒 1**：非 1 被过滤）", example = "1")
 	public Integer front_show;
 
+	@Schema(description = "标签排序（越大越靠前，null → 0）", example = "10")
+	public Integer sort;
+
 	@Schema(description = "标签图标（可 null）", nullable = true)
 	public String tag_icon;
 

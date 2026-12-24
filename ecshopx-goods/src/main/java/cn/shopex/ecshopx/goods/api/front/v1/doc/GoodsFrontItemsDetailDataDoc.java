@@ -86,6 +86,9 @@ public class GoodsFrontItemsDetailDataDoc {
 	@Schema(description = "商品名驼峰镜像（恒在=item_name）", example = "口罩")
 	public String itemName;
 
+	@Schema(description = "商品前台标签列表（仅 front_show=1，兼容子 SKU 合并 default_item_id 标签，按 sort DESC、created DESC 排序并按请求语种覆盖；无标签为 []）")
+	public java.util.List<GoodsFrontSelectTagRowDoc> tagList;
+
 	@Schema(description = "酷家乐设计关联（恒在；6 键行；port 缺失/异常 → []）")
 	public java.util.List<GoodsFrontDesignWorkRowDoc> design_works;
 

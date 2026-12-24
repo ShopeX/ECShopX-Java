@@ -77,7 +77,7 @@ public class CategoryController {
 					+ "is_main_category（1/true/yes 主类目；缺省/0/false 非主；按产品模型/店铺解析可覆写）；distributor_id 原生 Long（非数字 → Spring 转换失败）；only_top 真值（1/true/yes/非零数字）→ 单层顶级；country_code 缺省 zh-CN 多语言覆盖。"
 					+ "恒过滤 is_show_front=1；非主类目无树且满足回退条件 → 主类目重查；若最终为销售分类且开启「分类可售过滤开关」（goods:category:saleable_filter:{companyId}=1），"
 					+ "按 distributor_id=0 主站在售商品或 distributor_id>0 门店可售商品剪枝（剪空不回退主类目）；顶层无效 customize_page_id 归 0；is_main_category 全树覆写 Boolean。"
-					+ "**data 为树数组**（白名单节点：category_id/category_name/category_level/parent_id/is_main_category/level/children 恒在 + 条件 image_url/customize_page_id/has_children〔仅单层〕/profit 3 键〔主类目三级有配置〕）。sort DESC, created ASC。只读。",
+					+ "**data 为树数组**（白名单节点：category_id/category_name/category_level/parent_id/url_key〔未配置为空串〕/is_main_category/level/children 恒在 + 条件 image_url/customize_page_id/has_children〔仅单层〕/profit 3 键〔主类目三级有配置〕）。sort DESC, created ASC。只读。",
 			operationId = "h5app.wxapp.goods.category.list",
 			parameters = {
 				@Parameter(name = "is_main_category", in = ParameterIn.QUERY,

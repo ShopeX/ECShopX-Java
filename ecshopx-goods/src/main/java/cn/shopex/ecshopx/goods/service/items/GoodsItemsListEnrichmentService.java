@@ -29,11 +29,13 @@ import cn.shopex.ecshopx.goods.repository.ItemsCommissionQueryRepository;
 import cn.shopex.ecshopx.goods.repository.ItemsRelCatsRepository;
 import cn.shopex.ecshopx.goods.repository.ItemsRelTagsRepository;
 import cn.shopex.ecshopx.goods.repository.ItemsTagsRepository;
+import cn.shopex.ecshopx.goods.service.ItemsTagsMultiLangApplier;
 import cn.shopex.ecshopx.promotions.service.GoodsItemsListPromotionEnrichmentService;
 import cn.shopex.ecshopx.supplier.repository.SupplierOperatorQueryRepository;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -42,11 +44,22 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
 @Service
 public class GoodsItemsListEnrichmentService {
+
+	private static final Comparator<ItemsTags> FRONT_TAG_COMPARATOR =
+			Comparator.comparingInt((ItemsTags t) -> t.getSort() != null ? t.getSort() : 0)
+					.reversed()
+					.thenComparing(
+							Comparator.comparingInt((ItemsTags t) -> t.getCreated() != null ? t.getCreated() : 0)
+									.reversed())
+					.thenComparing(
+							Comparator.comparingLong((ItemsTags t) -> t.getTagId() != null ? t.getTagId() : 0L)
+									.reversed());
 
 	private final ItemsRelTagsRepository itemsRelTagsRepository;
 	private final ItemsTagsRepository itemsTagsRepository;
@@ -59,6 +72,7 @@ public class GoodsItemsListEnrichmentService {
 	private final ItemsAttributesRepository itemsAttributesRepository;
 	private final GoodsItemsListPromotionEnrichmentService goodsItemsListPromotionEnrichmentService;
 	private final ObjectMapper objectMapper;
+	private final ItemsTagsMultiLangApplier itemsTagsMultiLangApplier;
 
 	public GoodsItemsListEnrichmentService(ItemsRelTagsRepository itemsRelTagsRepository, ItemsTagsRepository itemsTagsRepository,
 			OperatorsQueryService operatorsQueryService, SupplierOperatorQueryRepository supplierOperatorQueryRepository,
@@ -66,6 +80,29 @@ public class GoodsItemsListEnrichmentService {
 			ItemsCategoryRepository itemsCategoryRepository, ItemsRelCatsRepository itemsRelCatsRepository,
 			ItemsAttributesRepository itemsAttributesRepository, GoodsItemsListPromotionEnrichmentService goodsItemsListPromotionEnrichmentService,
 			ObjectMapper objectMapper) {
+		this(
+				itemsRelTagsRepository,
+				itemsTagsRepository,
+				operatorsQueryService,
+				supplierOperatorQueryRepository,
+				itemsCommissionQueryRepository,
+				distributorListQueryService,
+				itemsCategoryRepository,
+				itemsRelCatsRepository,
+				itemsAttributesRepository,
+				goodsItemsListPromotionEnrichmentService,
+				objectMapper,
+				null);
+	}
+
+	@Autowired
+	public GoodsItemsListEnrichmentService(ItemsRelTagsRepository itemsRelTagsRepository, ItemsTagsRepository itemsTagsRepository,
+			OperatorsQueryService operatorsQueryService, SupplierOperatorQueryRepository supplierOperatorQueryRepository,
+			ItemsCommissionQueryRepository itemsCommissionQueryRepository, DistributorListQueryService distributorListQueryService,
+			ItemsCategoryRepository itemsCategoryRepository, ItemsRelCatsRepository itemsRelCatsRepository,
+			ItemsAttributesRepository itemsAttributesRepository, GoodsItemsListPromotionEnrichmentService goodsItemsListPromotionEnrichmentService,
+			ObjectMapper objectMapper,
+			@Autowired(required = false) ItemsTagsMultiLangApplier itemsTagsMultiLangApplier) {
 		this.itemsRelTagsRepository = itemsRelTagsRepository;
 		this.itemsTagsRepository = itemsTagsRepository;
 		this.operatorsQueryService = operatorsQueryService;
@@ -77,6 +114,7 @@ public class GoodsItemsListEnrichmentService {
 		this.itemsAttributesRepository = itemsAttributesRepository;
 		this.goodsItemsListPromotionEnrichmentService = goodsItemsListPromotionEnrichmentService;
 		this.objectMapper = objectMapper;
+		this.itemsTagsMultiLangApplier = itemsTagsMultiLangApplier;
 	}
 
 	public void applyActivityTagsMinimalNoOp(List<Map<String, Object>> rows) {
@@ -88,6 +126,249 @@ public class GoodsItemsListEnrichmentService {
 			return List.of();
 		}
 		return buildTagLists(companyId, Set.of(itemId)).getOrDefault(itemId, List.of());
+	}
+
+	/**
+	 * C 端商品详情前台标签回填：仅返回 {@code front_show=1} 的标签，兼容多规格子 SKU 合并 {@code default_item_id} 关联标签，
+	 * 按 {@code sort DESC, created DESC, tag_id DESC} 排序并按请求语种覆盖 {@code tag_name}/{@code description}。
+	 */
+	public void enrichFrontDetailTagList(long companyId, Map<String, Object> detail, String countryCode) {
+		if (detail == null || toLong(detail.get("item_id")) <= 0L) {
+			return;
+		}
+		enrichFrontTagListForRows(companyId, List.of(detail), countryCode);
+	}
+
+	/**
+	 * C 端商品列表批量前台标签回填：仅返回 {@code front_show=1} 的标签，按 {@code sort DESC, created DESC, tag_id DESC} 排序并按语种覆盖。
+	 */
+	public void enrichFrontTagListForRows(long companyId, List<Map<String, Object>> rows, String countryCode) {
+		if (rows == null || rows.isEmpty()) {
+			return;
+		}
+		Set<Long> lookupItemIds = new LinkedHashSet<>();
+		for (Map<String, Object> r : rows) {
+			if (r == null) {
+				continue;
+			}
+			long iid = toLong(r.get("item_id"));
+			if (iid > 0L) {
+				lookupItemIds.add(iid);
+			}
+			long defId = toLong(r.get("default_item_id"));
+			if (defId > 0L) {
+				lookupItemIds.add(defId);
+			}
+		}
+		if (lookupItemIds.isEmpty()) {
+			for (Map<String, Object> r : rows) {
+				if (r != null) {
+					r.put("tagList", List.of());
+				}
+			}
+			return;
+		}
+
+		List<cn.shopex.ecshopx.goods.domain.ItemsRelTags> rels =
+				itemsRelTagsRepository.listRowsByCompanyIdAndItemIdIn(companyId, lookupItemIds);
+		if (rels == null || rels.isEmpty()) {
+			for (Map<String, Object> r : rows) {
+				if (r != null) {
+					r.put("tagList", List.of());
+				}
+			}
+			return;
+		}
+
+		Map<Long, LinkedHashSet<Long>> itemToTagIds = new HashMap<>();
+		Set<Long> tagIds = new LinkedHashSet<>();
+		for (cn.shopex.ecshopx.goods.domain.ItemsRelTags rt : rels) {
+			if (rt == null || rt.getItemId() == null || rt.getTagId() == null) {
+				continue;
+			}
+			itemToTagIds.computeIfAbsent(rt.getItemId(), k -> new LinkedHashSet<>()).add(rt.getTagId());
+			tagIds.add(rt.getTagId());
+		}
+
+		Map<Long, ItemsTags> frontTagById = loadFrontTagsByIds(companyId, tagIds);
+		if (frontTagById.isEmpty()) {
+			for (Map<String, Object> r : rows) {
+				if (r != null) {
+					r.put("tagList", List.of());
+				}
+			}
+			return;
+		}
+
+		Map<Long, Map<String, Object>> localizedProtoByTagId =
+				buildLocalizedFrontTagPrototypes(companyId, frontTagById, countryCode);
+
+		for (Map<String, Object> r : rows) {
+			if (r == null) {
+				continue;
+			}
+			long rowItemId = toLong(r.get("item_id"));
+			long defItemId = toLong(r.get("default_item_id"));
+			LinkedHashSet<Long> candidateTagIds = new LinkedHashSet<>();
+			Set<Long> selfSet = itemToTagIds.get(rowItemId);
+			if (selfSet != null) {
+				candidateTagIds.addAll(selfSet);
+			}
+			if (defItemId > 0L && defItemId != rowItemId) {
+				Set<Long> defSet = itemToTagIds.get(defItemId);
+				if (defSet != null) {
+					candidateTagIds.addAll(defSet);
+				}
+			}
+			if (candidateTagIds.isEmpty()) {
+				r.put("tagList", List.of());
+				continue;
+			}
+			List<ItemsTags> matched = new ArrayList<>();
+			for (Long tid : candidateTagIds) {
+				ItemsTags tg = frontTagById.get(tid);
+				if (tg != null) {
+					matched.add(tg);
+				}
+			}
+			if (matched.isEmpty()) {
+				r.put("tagList", List.of());
+				continue;
+			}
+			matched.sort(FRONT_TAG_COMPARATOR);
+			List<Map<String, Object>> rowTagList = new ArrayList<>(matched.size());
+			for (ItemsTags tg : matched) {
+				Map<String, Object> proto = localizedProtoByTagId.get(tg.getTagId());
+				if (proto == null) {
+					continue;
+				}
+				Map<String, Object> one = new LinkedHashMap<>();
+				one.put("item_id", rowItemId);
+				one.putAll(proto);
+				rowTagList.add(one);
+			}
+			r.put("tagList", rowTagList);
+		}
+	}
+
+	/**
+	 * 从已执行过 {@link #enrichFrontTagListForRows} 的列表行中聚合去重前台标签（供 {@code select_tags_list} 复用，避免重复查库并保持 {@code sort DESC} 与多语言一致）。
+	 */
+	@SuppressWarnings("unchecked")
+	public static List<Map<String, Object>> extractDistinctSortedFrontTagsFromRows(List<Map<String, Object>> rows) {
+		if (rows == null || rows.isEmpty()) {
+			return List.of();
+		}
+		Map<Long, Map<String, Object>> byTagId = new LinkedHashMap<>();
+		for (Map<String, Object> row : rows) {
+			if (row == null) {
+				continue;
+			}
+			Object tl = row.get("tagList");
+			if (!(tl instanceof List<?> tagList) || tagList.isEmpty()) {
+				continue;
+			}
+			for (Object el : tagList) {
+				if (!(el instanceof Map<?, ?> rawMap)) {
+					continue;
+				}
+				long tid = toLong(rawMap.get("tag_id"));
+				if (tid <= 0L || byTagId.containsKey(tid)) {
+					continue;
+				}
+				byTagId.put(tid, new LinkedHashMap<>((Map<String, Object>) rawMap));
+			}
+		}
+		if (byTagId.isEmpty()) {
+			return List.of();
+		}
+		List<Map<String, Object>> out = new ArrayList<>(byTagId.values());
+		out.sort(
+				Comparator.comparingInt((Map<String, Object> m) -> toIntSafe(m.get("sort")))
+						.reversed()
+						.thenComparing(Comparator.comparingInt((Map<String, Object> m) -> toIntSafe(m.get("created"))).reversed())
+						.thenComparing(Comparator.comparingLong((Map<String, Object> m) -> toLong(m.get("tag_id"))).reversed()));
+		return out;
+	}
+
+	private static int toIntSafe(Object o) {
+		if (o instanceof Number n) {
+			return n.intValue();
+		}
+		if (o == null) {
+			return 0;
+		}
+		try {
+			return Integer.parseInt(o.toString().trim());
+		} catch (NumberFormatException e) {
+			return 0;
+		}
+	}
+
+	private Map<Long, ItemsTags> loadFrontTagsByIds(long companyId, Set<Long> tagIds) {
+		if (tagIds == null || tagIds.isEmpty()) {
+			return Map.of();
+		}
+		Map<Long, ItemsTags> out = new LinkedHashMap<>();
+		List<ItemsTags> batch = itemsTagsRepository.listByIds(tagIds);
+		if (batch != null && !batch.isEmpty()) {
+			for (ItemsTags t : batch) {
+				if (isEligibleFrontTag(companyId, t)) {
+					out.put(t.getTagId(), t);
+				}
+			}
+			return out;
+		}
+		for (Long tid : tagIds) {
+			if (tid == null) {
+				continue;
+			}
+			ItemsTags t = itemsTagsRepository.selectById(tid);
+			if (isEligibleFrontTag(companyId, t)) {
+				out.put(tid, t);
+			}
+		}
+		return out;
+	}
+
+	private static boolean isEligibleFrontTag(long companyId, ItemsTags t) {
+		if (t == null || t.getTagId() == null) {
+			return false;
+		}
+		if (t.getCompanyId() != null && !t.getCompanyId().equals(companyId)) {
+			return false;
+		}
+		return t.getFrontShow() != null && t.getFrontShow() == 1;
+	}
+
+	private Map<Long, Map<String, Object>> buildLocalizedFrontTagPrototypes(
+			long companyId, Map<Long, ItemsTags> frontTagById, String countryCode) {
+		List<Map<String, Object>> protoList = new ArrayList<>(frontTagById.size());
+		for (ItemsTags tg : frontTagById.values()) {
+			Map<String, Object> proto = new LinkedHashMap<>();
+			proto.put("company_id", tg.getCompanyId() != null ? tg.getCompanyId() : companyId);
+			proto.put("tag_id", tg.getTagId());
+			proto.put("tag_name", tg.getTagName() != null ? tg.getTagName() : "");
+			proto.put("tag_color", tg.getTagColor() != null ? tg.getTagColor() : "");
+			proto.put("font_color", tg.getFontColor() != null ? tg.getFontColor() : "");
+			proto.put("description", tg.getDescription());
+			proto.put("distributor_id", tg.getDistributorId() != null ? tg.getDistributorId() : 0L);
+			proto.put("front_show", 1);
+			proto.put("sort", tg.getSort() != null ? tg.getSort() : 0);
+			proto.put("tag_icon", tg.getTagIcon());
+			proto.put("created", tg.getCreated());
+			proto.put("updated", tg.getUpdated());
+			protoList.add(proto);
+		}
+		if (itemsTagsMultiLangApplier != null && !protoList.isEmpty()) {
+			String lang = StringUtils.hasText(countryCode) ? countryCode.trim() : "zh-CN";
+			itemsTagsMultiLangApplier.applyListLangForTags(companyId, lang, protoList);
+		}
+		Map<Long, Map<String, Object>> byTagId = new LinkedHashMap<>();
+		for (Map<String, Object> proto : protoList) {
+			byTagId.put(toLong(proto.get("tag_id")), proto);
+		}
+		return byTagId;
 	}
 
 	public void enrichAll(long companyId, List<Map<String, Object>> rows, boolean supplierPath, List<Map<String, Object>> supplierCategoryJson) {

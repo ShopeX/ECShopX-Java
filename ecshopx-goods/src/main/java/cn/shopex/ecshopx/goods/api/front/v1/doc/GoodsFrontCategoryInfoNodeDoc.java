@@ -47,6 +47,18 @@ public class GoodsFrontCategoryInfoNodeDoc {
 	@Schema(description = "分类图片（可 null）", nullable = true)
 	public String image_url;
 
+	@Schema(description = "分类 SEO 标题（按 country_code 覆盖；未配置为空串）", example = "")
+	public String seo_title;
+
+	@Schema(description = "分类 SEO 描述（按 country_code 覆盖；未配置为空串）", example = "")
+	public String seo_description;
+
+	@Schema(description = "分类 SEO 关键词（按 country_code 覆盖；未配置为空串）", example = "")
+	public String seo_keywords;
+
+	@Schema(description = "分类 URL 别名（恒在；未配置为空串 \"\"）", example = "bone-conduction")
+	public String url_key;
+
 	@Schema(description = "店铺 id（字符串化）", example = "0")
 	public String distributor_id;
 

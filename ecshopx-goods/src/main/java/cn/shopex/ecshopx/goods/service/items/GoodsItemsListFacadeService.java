@@ -821,6 +821,7 @@ public class GoodsItemsListFacadeService {
 		itemsMedicineService.applyMedicineDataToRows(companyId, rows);
 		enrichExtListUrlKeys(companyId, rows);
 		enrichExtListSellingPoints(companyId, rows, lang);
+		enrichFrontListTags(companyId, rows, lang);
 		return rows;
 	}
 
@@ -846,6 +847,7 @@ public class GoodsItemsListFacadeService {
 		itemsMedicineService.applyMedicineDataToRows(companyId, rows);
 		enrichExtListUrlKeys(companyId, rows);
 		enrichExtListSellingPoints(companyId, rows, lang);
+		enrichFrontListTags(companyId, rows, lang);
 		LinkedHashMap<String, Object> out = new LinkedHashMap<>();
 		out.put("total_count", total);
 		out.put("list", rows);
@@ -874,6 +876,7 @@ public class GoodsItemsListFacadeService {
 		itemsMedicineService.applyMedicineDataToRows(companyId, rows);
 		enrichExtListUrlKeys(companyId, rows);
 		enrichExtListSellingPoints(companyId, rows, lang);
+		enrichFrontListTags(companyId, rows, lang);
 		LinkedHashMap<String, Object> out = new LinkedHashMap<>();
 		out.put("total_count", total);
 		out.put("list", rows);
@@ -897,6 +900,7 @@ public class GoodsItemsListFacadeService {
 		itemsMedicineService.applyMedicineDataToRows(companyId, rows);
 		enrichExtListUrlKeys(companyId, rows);
 		enrichExtListSellingPoints(companyId, rows, lang);
+		enrichFrontListTags(companyId, rows, lang);
 		LinkedHashMap<String, Object> out = new LinkedHashMap<>();
 		out.put("total_count", total);
 		out.put("list", rows);
@@ -921,6 +925,7 @@ public class GoodsItemsListFacadeService {
 		itemsMedicineService.applyMedicineDataToRows(companyId, rows);
 		enrichExtListUrlKeys(companyId, rows);
 		enrichExtListSellingPoints(companyId, rows, lang);
+		enrichFrontListTags(companyId, rows, lang);
 		LinkedHashMap<String, Object> out = new LinkedHashMap<>();
 		out.put("total_count", total);
 		out.put("list", rows);
@@ -967,6 +972,12 @@ public class GoodsItemsListFacadeService {
 	private void enrichExtListSellingPoints(long companyId, List<Map<String, Object>> rows, String lang) {
 		if (goodsExtConfigService != null) {
 			goodsExtConfigService.enrichListSellingPoints(companyId, rows, lang);
+		}
+	}
+
+	private void enrichFrontListTags(long companyId, List<Map<String, Object>> rows, String lang) {
+		if (goodsItemsListEnrichmentService != null) {
+			goodsItemsListEnrichmentService.enrichFrontTagListForRows(companyId, rows, lang);
 		}
 	}
 

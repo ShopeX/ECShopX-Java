@@ -632,9 +632,7 @@ public class ItemsCategoryQueryService {
 		out.put("seo_description", node.get("seo_description") != null ? node.get("seo_description").toString() : "");
 		out.put("seo_keywords", node.get("seo_keywords") != null ? node.get("seo_keywords").toString() : "");
 		Object rawUrlKey = node.get("url_key");
-		if (rawUrlKey != null && StringUtils.hasText(rawUrlKey.toString())) {
-			out.put("url_key", rawUrlKey.toString().trim());
-		}
+		out.put("url_key", rawUrlKey != null ? rawUrlKey.toString().trim() : "");
 		out.put("distributor_id", node.get("distributor_id"));
 		Object customizePageId = node.get("customize_page_id");
 		out.put("customize_page_id", customizePageId != null ? customizePageId : "0");
@@ -804,9 +802,7 @@ public class ItemsCategoryQueryService {
 		copyWhitelistField(m, node, "parent_id");
 		copyWhitelistField(m, node, "image_url");
 		Object rawUrlKey = node.get("url_key");
-		if (rawUrlKey != null && StringUtils.hasText(rawUrlKey.toString())) {
-			m.put("url_key", rawUrlKey.toString().trim());
-		}
+		m.put("url_key", rawUrlKey != null ? rawUrlKey.toString().trim() : "");
 		copyWhitelistField(m, node, "customize_page_id");
 		copyWhitelistField(m, node, "is_main_category");
 		copyWhitelistField(m, node, "level");
@@ -860,6 +856,8 @@ public class ItemsCategoryQueryService {
 		copyWhitelistField(m, node, "category_level");
 		copyWhitelistField(m, node, "parent_id");
 		copyWhitelistField(m, node, "image_url");
+		Object rawUrlKey = node.get("url_key");
+		m.put("url_key", rawUrlKey != null ? rawUrlKey.toString().trim() : "");
 		copyWhitelistField(m, node, "level");
 		copyWhitelistField(m, node, "has_children");
 		if (includeProfitKeys) {

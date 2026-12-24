@@ -67,6 +67,18 @@ public class GoodsFrontCategoryFlatRowDoc {
 	@Schema(description = "分类图片（可 null）", nullable = true)
 	public String image_url;
 
+	@Schema(description = "分类 SEO 标题（未配置为空串）", example = "")
+	public String seo_title;
+
+	@Schema(description = "分类 SEO 描述（未配置为空串）", example = "")
+	public String seo_description;
+
+	@Schema(description = "分类 SEO 关键词（未配置为空串）", example = "")
+	public String seo_keywords;
+
+	@Schema(description = "分类 URL 别名（恒在；未配置为空串 \"\"）", example = "sports-headphones")
+	public String url_key;
+
 	@Schema(description = "跨境税率（可 null）", nullable = true)
 	public String crossborder_tax_rate;
 

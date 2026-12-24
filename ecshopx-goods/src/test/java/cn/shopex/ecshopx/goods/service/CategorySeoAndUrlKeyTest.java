@@ -384,4 +384,93 @@ class CategorySeoAndUrlKeyTest {
 		assertThat(tdkData.get("mate_description")).isEqualTo("Open-Ear SEO Desc");
 		assertThat(tdkData.get("mate_keywords")).isEqualTo("Global Keywords");
 	}
+
+	@Test
+	@SuppressWarnings("unchecked")
+	void wxappCategoryTreeAndInfo_alwaysReturnsUrlKeyFieldEvenWhenUnconfigured() {
+		ItemsCategoryRepository catRepo = mock(ItemsCategoryRepository.class);
+		ItemsCategoryTreeService treeSvc = new ItemsCategoryTreeService();
+		ItemsCategoryMultiLangApplier langApplier = mock(ItemsCategoryMultiLangApplier.class);
+		doAnswer(inv -> null).when(langApplier).apply(anyLong(), anyString(), any());
+		ItemsCategoryDistributorIdResolver distResolver = mock(ItemsCategoryDistributorIdResolver.class);
+		when(distResolver.resolveProductModel(1L)).thenReturn("b2c");
+		WeappCustomizePageRepository pageRepo = mock(WeappCustomizePageRepository.class);
+		when(pageRepo.listValidCategoryPageIds(eq(1L), any())).thenReturn(java.util.Set.of());
+
+		ItemsCategory topWithSlug = new ItemsCategory();
+		topWithSlug.setCategoryId(10L);
+		topWithSlug.setCompanyId(1L);
+		topWithSlug.setCategoryName("运动耳机");
+		topWithSlug.setCategoryLevel(1);
+		topWithSlug.setParentId(0L);
+		topWithSlug.setPath("10");
+		topWithSlug.setDistributorId(0L);
+		topWithSlug.setIsMainCategory(false);
+		topWithSlug.setIsShowFront(1);
+		topWithSlug.setUrlKey("  sports-headphones  ");
+
+		ItemsCategory childWithoutSlug = new ItemsCategory();
+		childWithoutSlug.setCategoryId(20L);
+		childWithoutSlug.setCompanyId(1L);
+		childWithoutSlug.setCategoryName("标准款");
+		childWithoutSlug.setCategoryLevel(2);
+		childWithoutSlug.setParentId(10L);
+		childWithoutSlug.setPath("10,20");
+		childWithoutSlug.setDistributorId(0L);
+		childWithoutSlug.setIsMainCategory(false);
+		childWithoutSlug.setIsShowFront(1);
+		childWithoutSlug.setUrlKey(null);
+
+		when(catRepo.lists(any(), eq(1L), eq(0L), eq(1), eq(-1)))
+				.thenReturn(new ArrayList<>(List.of(
+						ItemsCategoryRowMaps.fromListEntity(topWithSlug),
+						ItemsCategoryRowMaps.fromListEntity(childWithoutSlug))));
+
+		ItemsCategory topWithoutSlug = new ItemsCategory();
+		topWithoutSlug.setCategoryId(30L);
+		topWithoutSlug.setCompanyId(1L);
+		topWithoutSlug.setCategoryName("配件");
+		topWithoutSlug.setCategoryLevel(1);
+		topWithoutSlug.setParentId(0L);
+		topWithoutSlug.setPath("30");
+		topWithoutSlug.setDistributorId(0L);
+		topWithoutSlug.setIsMainCategory(false);
+		topWithoutSlug.setIsShowFront(1);
+		topWithoutSlug.setUrlKey(null);
+
+		when(catRepo.getSingleLevelList(any(), eq(1L), eq(0L), eq(1), eq(-1)))
+				.thenReturn(new ArrayList<>(List.of(ItemsCategoryRowMaps.fromListEntity(topWithoutSlug))));
+		when(catRepo.findEntityByCompanyAndCategoryId(1L, 30L)).thenReturn(Optional.of(topWithoutSlug));
+		when(catRepo.listCategoryIdsByParentId(1L, 30L)).thenReturn(List.of());
+
+		ItemsCategoryQueryService querySvc = new ItemsCategoryQueryService(
+				catRepo,
+				treeSvc,
+				langApplier,
+				mock(ItemsCategoryProfitRepository.class),
+				pageRepo,
+				distResolver,
+				new ItemsCategoryFrontDisplayResolver(),
+				new ObjectMapper(),
+				mock(CompanyPopularizeConfigReadService.class),
+				mock(DistributorListQueryService.class),
+				mock(ItemsRepository.class),
+				mock(ItemsRelCatsRepository.class),
+				mock(WxappItemsListSalesmanDistributorResolveService.class),
+				mock(PromoterGoodsListForShopQueryService.class));
+
+		List<Map<String, Object>> tree = querySvc.getWxappCategoryList(1L, "0", 0L, "false", "zh-CN", 0L);
+		assertThat(tree).hasSize(1);
+		assertThat(tree.get(0)).containsEntry("url_key", "sports-headphones");
+		List<Map<String, Object>> children = (List<Map<String, Object>>) tree.get(0).get("children");
+		assertThat(children).hasSize(1);
+		assertThat(children.get(0)).containsKey("url_key").containsEntry("url_key", "");
+
+		List<Map<String, Object>> onlyTopTree = querySvc.getWxappCategoryList(1L, "0", 0L, "true", "zh-CN", 0L);
+		assertThat(onlyTopTree).hasSize(1);
+		assertThat(onlyTopTree.get(0)).containsKey("url_key").containsEntry("url_key", "");
+
+		Map<String, Object> info = querySvc.getWxappCategoryInfo(1L, 30L, null, "zh-CN", 0L);
+		assertThat(info).containsKey("url_key").containsEntry("url_key", "");
+	}
 }
