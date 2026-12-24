@@ -76,4 +76,7 @@ public class GoodsFrontItemsListRowDoc {
 
 	@Schema(description = "药品规格（**条件**：药品且 nospec 真值）", example = "10mg")
 	public String medicine_spec;
+
+	@Schema(description = "商品卖点（C 端列表恒为数组；按 country_code/Accept-Language 覆盖，未配置为 []；最多 10 条、单条 ≤100 字）", example = "[\"开放双耳设计\",\"轻量舒适佩戴\"]")
+	public java.util.List<String> selling_points;
 }

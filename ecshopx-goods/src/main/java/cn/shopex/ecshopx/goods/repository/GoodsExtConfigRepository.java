@@ -44,14 +44,17 @@ public class GoodsExtConfigRepository {
 			boolean touchShareTitle,
 			String shareTitle,
 			boolean touchShareDesc,
-			String shareDesc) {
+			String shareDesc,
+			boolean touchSellingPoints,
+			String sellingPointsJson) {
 
 		public boolean hasAnyTouch() {
 			return touchUrlKey
 					|| touchItemDescriptions
 					|| touchSharePic
 					|| touchShareTitle
-					|| touchShareDesc;
+					|| touchShareDesc
+					|| touchSellingPoints;
 		}
 
 		public boolean hasAnyNonEmptyValue() {
@@ -59,7 +62,24 @@ public class GoodsExtConfigRepository {
 					|| StringUtils.hasText(itemDescriptionsJson)
 					|| StringUtils.hasText(sharePic)
 					|| StringUtils.hasText(shareTitle)
-					|| StringUtils.hasText(shareDesc);
+					|| StringUtils.hasText(shareDesc)
+					|| StringUtils.hasText(sellingPointsJson);
+		}
+
+		public ExtPatch withoutSellingPointsTouch() {
+			return new ExtPatch(
+					touchUrlKey,
+					urlKey,
+					touchItemDescriptions,
+					itemDescriptionsJson,
+					touchSharePic,
+					sharePic,
+					touchShareTitle,
+					shareTitle,
+					touchShareDesc,
+					shareDesc,
+					false,
+					null);
 		}
 	}
 
@@ -107,6 +127,33 @@ public class GoodsExtConfigRepository {
 		}
 		w.last("LIMIT 1");
 		return mapper.selectOne(w) != null;
+	}
+
+	/** 列表轻量查询：拉 {@code goods_id} 与 {@code selling_points}（默认语文案）。 */
+	public Map<Long, String> mapSellingPointsByCompanyAndGoodsIds(long companyId, Collection<Long> goodsIds) {
+		if (companyId <= 0L || goodsIds == null || goodsIds.isEmpty()) {
+			return Map.of();
+		}
+		List<Long> validIds =
+				goodsIds.stream().filter(Objects::nonNull).filter(id -> id > 0L).distinct().toList();
+		if (validIds.isEmpty()) {
+			return Map.of();
+		}
+		LambdaQueryWrapper<GoodsExtConfig> w = new LambdaQueryWrapper<>();
+		w.select(GoodsExtConfig::getGoodsId, GoodsExtConfig::getSellingPoints)
+				.eq(GoodsExtConfig::getCompanyId, companyId)
+				.in(GoodsExtConfig::getGoodsId, validIds);
+		List<GoodsExtConfig> rows = mapper.selectList(w);
+		if (rows == null || rows.isEmpty()) {
+			return Map.of();
+		}
+		Map<Long, String> out = new LinkedHashMap<>();
+		for (GoodsExtConfig r : rows) {
+			if (r != null && r.getGoodsId() != null && StringUtils.hasText(r.getSellingPoints())) {
+				out.put(r.getGoodsId(), r.getSellingPoints());
+			}
+		}
+		return out;
 	}
 
 	/** 列表/批量/推荐轻量查询：只拉 {@code goods_id} 与非空 {@code url_key}，不读 {@code item_descriptions} 大字段。 */
@@ -168,6 +215,9 @@ public class GoodsExtConfigRepository {
 				if (patch.touchShareDesc()) {
 					u.set(GoodsExtConfig::getShareDesc, patch.shareDesc());
 				}
+				if (patch.touchSellingPoints()) {
+					u.set(GoodsExtConfig::getSellingPoints, patch.sellingPointsJson());
+				}
 				u.set(GoodsExtConfig::getUpdated, now);
 				mapper.update(null, u);
 				return;
@@ -183,6 +233,7 @@ public class GoodsExtConfigRepository {
 			row.setSharePic(patch.sharePic());
 			row.setShareTitle(patch.shareTitle());
 			row.setShareDesc(patch.shareDesc());
+			row.setSellingPoints(patch.sellingPointsJson());
 			row.setCreated(now);
 			row.setUpdated(now);
 			mapper.insert(row);

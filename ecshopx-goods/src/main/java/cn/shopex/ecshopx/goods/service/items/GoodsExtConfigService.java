@@ -16,11 +16,14 @@
 
 package cn.shopex.ecshopx.goods.service.items;
 
+import cn.shopex.ecshopx.common.config.LangueProperties;
 import cn.shopex.ecshopx.common.exception.ResourceException;
+import cn.shopex.ecshopx.common.web.locale.RequestLangTag;
 import cn.shopex.ecshopx.goods.domain.GoodsExtConfig;
 import cn.shopex.ecshopx.goods.domain.Items;
 import cn.shopex.ecshopx.goods.repository.GoodsExtConfigRepository;
 import cn.shopex.ecshopx.goods.repository.GoodsExtConfigRepository.ExtPatch;
+import cn.shopex.ecshopx.goods.support.ItemLangShardJdbc;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -31,12 +34,14 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
 /**
  * 商品 SPU 扩展配置领域服务（{@code goods_ext_config}）：统一管理 {@code url_key}、
- * {@code item_descriptions} 与 {@code share_pic/share_title/share_desc} 的三态校验、读写与富化。
+ * {@code item_descriptions}、{@code selling_points} 与 {@code share_pic/share_title/share_desc}
+ * 的三态校验、读写与富化。
  */
 @Service
 public class GoodsExtConfigService {
@@ -47,13 +52,31 @@ public class GoodsExtConfigService {
 	public static final int SHARE_PIC_MAX_LEN = 500;
 	public static final int SHARE_TITLE_MAX_LEN = 255;
 	public static final int SHARE_DESC_MAX_LEN = 500;
+	public static final int SELLING_POINTS_MAX_SIZE = 10;
+	public static final int SELLING_POINT_MAX_LEN = 100;
+
+	private static final String LANG_TABLE = "goods_ext_config";
+	private static final String LANG_FIELD_SELLING_POINTS = "selling_points";
 
 	private final GoodsExtConfigRepository repository;
 	private final ObjectMapper objectMapper;
+	private final ItemLangShardJdbc itemLangShardJdbc;
+	private final LangueProperties langueProperties;
 
 	public GoodsExtConfigService(GoodsExtConfigRepository repository, ObjectMapper objectMapper) {
+		this(repository, objectMapper, null, null);
+	}
+
+	@Autowired
+	public GoodsExtConfigService(
+			GoodsExtConfigRepository repository,
+			ObjectMapper objectMapper,
+			@Autowired(required = false) ItemLangShardJdbc itemLangShardJdbc,
+			@Autowired(required = false) LangueProperties langueProperties) {
 		this.repository = repository;
 		this.objectMapper = objectMapper;
+		this.itemLangShardJdbc = itemLangShardJdbc;
+		this.langueProperties = langueProperties;
 	}
 
 	/**
@@ -90,6 +113,10 @@ public class GoodsExtConfigService {
 						? validateOptionalText(params.get("share_desc"), SHARE_DESC_MAX_LEN, "分享描述")
 						: null;
 
+		boolean touchSellingPoints = params.containsKey("selling_points");
+		String sellingPointsJson =
+				touchSellingPoints ? parseAndValidateSellingPoints(params.get("selling_points")) : null;
+
 		ExtPatch patch =
 				new ExtPatch(
 						touchUrlKey,
@@ -101,7 +128,9 @@ public class GoodsExtConfigService {
 						touchShareTitle,
 						shareTitle,
 						touchShareDesc,
-						shareDesc);
+						shareDesc,
+						touchSellingPoints,
+						sellingPointsJson);
 		return patch.hasAnyTouch() ? patch : null;
 	}
 
@@ -115,15 +144,29 @@ public class GoodsExtConfigService {
 	}
 
 	public void applyPreparedPatch(long companyId, long goodsId, ExtPatch patch) {
+		applyPreparedPatch(companyId, goodsId, patch, null);
+	}
+
+	public void applyPreparedPatch(long companyId, long goodsId, ExtPatch patch, String requestLang) {
 		if (companyId <= 0L || goodsId <= 0L || patch == null || !patch.hasAnyTouch()) {
 			return;
 		}
 		assertUrlKeyUniqueBeforeSave(companyId, patch, goodsId);
-		repository.upsertPatch(companyId, goodsId, patch);
+		boolean writeDefaultSellingPoints = !patch.touchSellingPoints() || isDefaultLang(requestLang);
+		ExtPatch toWrite = writeDefaultSellingPoints ? patch : patch.withoutSellingPointsTouch();
+		if (toWrite.hasAnyTouch()) {
+			repository.upsertPatch(companyId, goodsId, toWrite);
+		}
+		if (patch.touchSellingPoints()) {
+			writeSellingPointsLang(companyId, goodsId, requestLang, patch.sellingPointsJson());
+		}
 	}
 
 	public void deleteByCompanyAndGoodsId(long companyId, long goodsId) {
 		repository.deleteByCompanyAndGoodsId(companyId, goodsId);
+		if (itemLangShardJdbc != null && goodsId > 0L) {
+			itemLangShardJdbc.deleteByTableModuleDataIds(LANG_TABLE, LANG_TABLE, List.of(goodsId));
+		}
 	}
 
 	public Long findGoodsIdByUrlKey(long companyId, String normalizedSlug) {
@@ -137,9 +180,14 @@ public class GoodsExtConfigService {
 	/**
 	 * 管理端详情与 C 端详情统一挂载扩展配置字段：
 	 * {@code url_key} 按「无值不下发键」输出；{@code item_descriptions} 恒为数组（缺省 {@code []}）；
-	 * {@code share_pic}/{@code share_title}/{@code share_desc} 恒为字符串（缺省 {@code ""}）。
+	 * {@code share_pic}/{@code share_title}/{@code share_desc} 恒为字符串（缺省 {@code ""}）；
+	 * {@code selling_points} 恒为数组（缺省 {@code []}），按当前请求语言覆盖。
 	 */
 	public void enrichDetail(long companyId, long goodsId, Map<String, Object> detail) {
+		enrichDetail(companyId, goodsId, detail, currentRequestLang());
+	}
+
+	public void enrichDetail(long companyId, long goodsId, Map<String, Object> detail, String lang) {
 		if (detail == null || companyId <= 0L) {
 			return;
 		}
@@ -150,6 +198,10 @@ public class GoodsExtConfigService {
 		detail.put(
 				"item_descriptions",
 				decodeItemDescriptionsForResponse(ext != null ? ext.getItemDescriptions() : null));
+		detail.put(
+				"selling_points",
+				resolveSellingPointsForResponse(
+						companyId, goodsId, ext != null ? ext.getSellingPoints() : null, lang));
 		detail.put("share_pic", ext != null && ext.getSharePic() != null ? ext.getSharePic() : "");
 		detail.put("share_title", ext != null && ext.getShareTitle() != null ? ext.getShareTitle() : "");
 		detail.put("share_desc", ext != null && ext.getShareDesc() != null ? ext.getShareDesc() : "");
@@ -186,6 +238,40 @@ public class GoodsExtConfigService {
 			if (StringUtils.hasText(urlKey)) {
 				row.put("url_key", urlKey);
 			}
+		}
+	}
+
+	/**
+	 * C 端列表行挂载 {@code selling_points}（恒为数组；供应商行跳过）。
+	 * 非默认语优先读多语言分表，空值回落默认语文案。
+	 */
+	public void enrichListSellingPoints(long companyId, List<Map<String, Object>> rows, String lang) {
+		if (companyId <= 0L || rows == null || rows.isEmpty()) {
+			return;
+		}
+		Set<Long> goodsIds = new LinkedHashSet<>();
+		for (Map<String, Object> row : rows) {
+			if (row == null || isSupplierRow(row)) {
+				continue;
+			}
+			long gid = resolveRowGoodsId(row);
+			if (gid > 0L) {
+				goodsIds.add(gid);
+			}
+		}
+		Map<Long, String> defaultMap =
+				goodsIds.isEmpty()
+						? Map.of()
+						: repository.mapSellingPointsByCompanyAndGoodsIds(companyId, goodsIds);
+		Map<Long, String> langMap = loadSellingPointsLangMap(companyId, goodsIds, lang);
+		for (Map<String, Object> row : rows) {
+			if (row == null || isSupplierRow(row)) {
+				continue;
+			}
+			long gid = resolveRowGoodsId(row);
+			String langJson = langMap.get(gid);
+			String json = StringUtils.hasText(langJson) ? langJson : defaultMap.get(gid);
+			row.put("selling_points", decodeSellingPointsForResponse(json));
 		}
 	}
 
@@ -256,6 +342,164 @@ public class GoodsExtConfigService {
 		} catch (JsonProcessingException ex) {
 			throw new ResourceException("商品描述格式不正确");
 		}
+	}
+
+	private String parseAndValidateSellingPoints(Object raw) {
+		if (raw == null) {
+			return null;
+		}
+		List<?> rawList;
+		if (raw instanceof Collection<?> c) {
+			rawList = List.copyOf(c);
+		} else if (raw instanceof String s) {
+			String trimmed = s.trim();
+			if (trimmed.isEmpty()) {
+				return null;
+			}
+			try {
+				rawList = objectMapper.readValue(trimmed, new TypeReference<List<Object>>() {});
+			} catch (Exception ex) {
+				throw new ResourceException("商品卖点格式不正确");
+			}
+		} else {
+			throw new ResourceException("商品卖点格式不正确");
+		}
+		if (rawList == null || rawList.isEmpty()) {
+			return null;
+		}
+		if (rawList.size() > SELLING_POINTS_MAX_SIZE) {
+			throw new ResourceException("商品卖点最多添加" + SELLING_POINTS_MAX_SIZE + "条");
+		}
+		List<String> normalized = new ArrayList<>(rawList.size());
+		for (Object el : rawList) {
+			if (!(el instanceof String text)) {
+				throw new ResourceException("商品卖点格式不正确");
+			}
+			String point = text.trim();
+			if (point.isEmpty()) {
+				throw new ResourceException("商品卖点不能为空");
+			}
+			if (point.length() > SELLING_POINT_MAX_LEN) {
+				throw new ResourceException("单条商品卖点不能超过" + SELLING_POINT_MAX_LEN + "个字符");
+			}
+			normalized.add(point);
+		}
+		try {
+			return objectMapper.writeValueAsString(normalized);
+		} catch (JsonProcessingException ex) {
+			throw new ResourceException("商品卖点格式不正确");
+		}
+	}
+
+	private List<String> resolveSellingPointsForResponse(
+			long companyId, long goodsId, String defaultJson, String lang) {
+		String json = defaultJson;
+		if (goodsId > 0L && !isDefaultLang(lang)) {
+			String langJson = loadSellingPointsLangValue(companyId, goodsId, lang);
+			if (StringUtils.hasText(langJson)) {
+				json = langJson;
+			}
+		}
+		return decodeSellingPointsForResponse(json);
+	}
+
+	private List<String> decodeSellingPointsForResponse(String rawJson) {
+		if (!StringUtils.hasText(rawJson)) {
+			return List.of();
+		}
+		try {
+			List<String> parsed = objectMapper.readValue(rawJson.trim(), new TypeReference<List<String>>() {});
+			if (parsed == null || parsed.isEmpty()) {
+				return List.of();
+			}
+			List<String> out = new ArrayList<>(parsed.size());
+			for (String item : parsed) {
+				if (StringUtils.hasText(item)) {
+					out.add(item.trim());
+				}
+			}
+			return out;
+		} catch (Exception ignored) {
+			return List.of();
+		}
+	}
+
+	private void writeSellingPointsLang(long companyId, long goodsId, String requestLang, String json) {
+		if (itemLangShardJdbc == null || goodsId <= 0L) {
+			return;
+		}
+		String lang = resolveLangTag(requestLang);
+		itemLangShardJdbc.upsert(
+				companyId,
+				goodsId,
+				lang,
+				LANG_TABLE,
+				LANG_TABLE,
+				LANG_FIELD_SELLING_POINTS,
+				json == null ? "" : json);
+	}
+
+	private Map<Long, String> loadSellingPointsLangMap(
+			long companyId, Collection<Long> goodsIds, String lang) {
+		if (itemLangShardJdbc == null
+				|| goodsIds == null
+				|| goodsIds.isEmpty()
+				|| isDefaultLang(lang)) {
+			return Map.of();
+		}
+		try {
+			List<Map<String, Object>> rows =
+					itemLangShardJdbc.listFieldRows(
+							companyId,
+							resolveLangTag(lang),
+							LANG_TABLE,
+							LANG_TABLE,
+							goodsIds,
+							List.of(LANG_FIELD_SELLING_POINTS));
+			if (rows == null || rows.isEmpty()) {
+				return Map.of();
+			}
+			Map<Long, String> out = new LinkedHashMap<>();
+			for (Map<String, Object> row : rows) {
+				long dataId = parsePositiveLong(row.get("data_id"));
+				Object raw = row.get("attribute_value");
+				if (dataId > 0L && raw != null && StringUtils.hasText(raw.toString())) {
+					out.put(dataId, raw.toString());
+				}
+			}
+			return out;
+		} catch (Exception ignored) {
+			return Map.of();
+		}
+	}
+
+	private String loadSellingPointsLangValue(long companyId, long goodsId, String lang) {
+		Map<Long, String> map = loadSellingPointsLangMap(companyId, List.of(goodsId), lang);
+		return map.get(goodsId);
+	}
+
+	private boolean isDefaultLang(String lang) {
+		if (langueProperties == null) {
+			return true;
+		}
+		return langueProperties.isDefaultLang(resolveLangTag(lang));
+	}
+
+	private String resolveLangTag(String lang) {
+		if (langueProperties == null) {
+			return StringUtils.hasText(lang) ? lang.trim() : "zh-CN";
+		}
+		if (StringUtils.hasText(lang)) {
+			return langueProperties.resolveToSupportedTag(lang);
+		}
+		return currentRequestLang();
+	}
+
+	private String currentRequestLang() {
+		if (langueProperties == null) {
+			return "zh-CN";
+		}
+		return RequestLangTag.current(langueProperties);
 	}
 
 	private List<Map<String, Object>> decodeItemDescriptionsForResponse(String rawJson) {

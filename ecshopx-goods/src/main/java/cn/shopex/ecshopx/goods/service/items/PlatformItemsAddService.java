@@ -363,7 +363,7 @@ public class PlatformItemsAddService {
 			}
 		}
 		if (goodsExtConfigService != null && extPatch != null && goodsId > 0L) {
-			goodsExtConfigService.applyPreparedPatch(companyId, goodsId, extPatch);
+			goodsExtConfigService.applyPreparedPatch(companyId, goodsId, extPatch, requestLang);
 		}
 
 		boolean isCreateRelData = !Boolean.FALSE.equals(params.get("isCreateRelData"));

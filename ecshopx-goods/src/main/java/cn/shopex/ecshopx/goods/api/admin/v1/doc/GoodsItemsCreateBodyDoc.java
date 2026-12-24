@@ -42,6 +42,9 @@ public class GoodsItemsCreateBodyDoc {
 	@Schema(description = "商品描述列表（可选；仅自营平台商品生效，对象数组或 JSON 数组串，≤20 项，按传入顺序保序存储于 goods_ext_config.item_descriptions；每项 pic/desc 不可同时为空，pic ≤1024，desc ≤500；非法/超限 → 422）")
 	public java.util.List<GoodsItemsDescriptionRowDoc> item_descriptions;
 
+	@Schema(description = "商品卖点（可选；仅自营平台商品生效，字符串数组或 JSON 数组串，≤10 条，单条 ≤100 字，按传入顺序保序；默认语写入 goods_ext_config.selling_points，其它语种写入多语言分表；空串/空数组清空；非法/超限 → 422）", example = "[\"开放双耳设计\",\"轻量舒适佩戴\"]")
+	public java.util.List<String> selling_points;
+
 	@Schema(description = "分享图 URL（可选；仅自营平台商品生效，≤500 字符，传空串置 NULL，超长 → 422）", example = "https://img/share.jpg")
 	public String share_pic;
 

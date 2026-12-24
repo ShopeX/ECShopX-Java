@@ -81,7 +81,7 @@ class GoodsExtConfigRepositoryTest {
 	void upsertPatch_skipsInsertWhenNoExistingRowAndAllValuesCleared() {
 		when(mapper.selectOne(any())).thenReturn(null);
 		ExtPatch clearOnly =
-				new ExtPatch(true, null, true, null, true, null, false, null, false, null);
+				new ExtPatch(true, null, true, null, true, null, false, null, false, null, false, null);
 
 		repository.upsertPatch(1L, 101L, clearOnly);
 
@@ -94,7 +94,7 @@ class GoodsExtConfigRepositoryTest {
 		when(mapper.selectOne(any())).thenReturn(null);
 		ExtPatch setSlug =
 				new ExtPatch(
-						true, "openmove", false, null, true, "https://cdn/s.png", true, "标题", true, "描述");
+						true, "openmove", false, null, true, "https://cdn/s.png", true, "标题", true, "描述", false, null);
 		when(mapper.insert(any(GoodsExtConfig.class))).thenThrow(new DuplicateKeyException("uk_goods_ext_company_urlkey"));
 
 		ResourceException ex =
@@ -112,7 +112,7 @@ class GoodsExtConfigRepositoryTest {
 		when(mapper.selectOne(any())).thenReturn(existing);
 
 		ExtPatch clearSlug =
-				new ExtPatch(true, null, false, null, false, null, false, null, false, null);
+				new ExtPatch(true, null, false, null, false, null, false, null, false, null, false, null);
 		repository.upsertPatch(1L, 101L, clearSlug);
 
 		verify(mapper).update(isNull(), any());

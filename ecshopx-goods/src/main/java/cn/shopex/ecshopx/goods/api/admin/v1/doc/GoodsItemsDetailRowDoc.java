@@ -111,6 +111,9 @@ public class GoodsItemsDetailRowDoc {
 	@Schema(description = "商品描述列表（platform 自营详情恒在；goods_ext_config.item_descriptions，未配置为 []）")
 	public List<GoodsItemsCreateBodyDoc.GoodsItemsDescriptionRowDoc> item_descriptions;
 
+	@Schema(description = "商品卖点（platform 自营详情恒在；按请求语言覆盖，未配置为 []；最多 10 条）", example = "[\"开放双耳设计\",\"轻量舒适佩戴\"]")
+	public List<String> selling_points;
+
 	@Schema(description = "分享图 URL（platform 自营详情恒在；未配置为 \"\"）", example = "https://img/share.jpg")
 	public String share_pic;
 

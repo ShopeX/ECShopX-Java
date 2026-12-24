@@ -820,6 +820,7 @@ public class GoodsItemsListFacadeService {
 		itemsListMultiLangApplier.applyToRows(companyId, lang, rows);
 		itemsMedicineService.applyMedicineDataToRows(companyId, rows);
 		enrichExtListUrlKeys(companyId, rows);
+		enrichExtListSellingPoints(companyId, rows, lang);
 		return rows;
 	}
 
@@ -844,6 +845,7 @@ public class GoodsItemsListFacadeService {
 		itemsListMultiLangApplier.applyToRows(companyId, lang, rows);
 		itemsMedicineService.applyMedicineDataToRows(companyId, rows);
 		enrichExtListUrlKeys(companyId, rows);
+		enrichExtListSellingPoints(companyId, rows, lang);
 		LinkedHashMap<String, Object> out = new LinkedHashMap<>();
 		out.put("total_count", total);
 		out.put("list", rows);
@@ -871,6 +873,7 @@ public class GoodsItemsListFacadeService {
 		itemsListMultiLangApplier.applyToRows(companyId, lang, rows);
 		itemsMedicineService.applyMedicineDataToRows(companyId, rows);
 		enrichExtListUrlKeys(companyId, rows);
+		enrichExtListSellingPoints(companyId, rows, lang);
 		LinkedHashMap<String, Object> out = new LinkedHashMap<>();
 		out.put("total_count", total);
 		out.put("list", rows);
@@ -893,6 +896,7 @@ public class GoodsItemsListFacadeService {
 		itemsListMultiLangApplier.applyToRows(companyId, lang, rows);
 		itemsMedicineService.applyMedicineDataToRows(companyId, rows);
 		enrichExtListUrlKeys(companyId, rows);
+		enrichExtListSellingPoints(companyId, rows, lang);
 		LinkedHashMap<String, Object> out = new LinkedHashMap<>();
 		out.put("total_count", total);
 		out.put("list", rows);
@@ -916,6 +920,7 @@ public class GoodsItemsListFacadeService {
 		itemsListMultiLangApplier.applyToRows(companyId, lang, rows);
 		itemsMedicineService.applyMedicineDataToRows(companyId, rows);
 		enrichExtListUrlKeys(companyId, rows);
+		enrichExtListSellingPoints(companyId, rows, lang);
 		LinkedHashMap<String, Object> out = new LinkedHashMap<>();
 		out.put("total_count", total);
 		out.put("list", rows);
@@ -956,6 +961,12 @@ public class GoodsItemsListFacadeService {
 	private void enrichExtListUrlKeys(long companyId, List<Map<String, Object>> rows) {
 		if (goodsExtConfigService != null) {
 			goodsExtConfigService.enrichListUrlKeys(companyId, rows);
+		}
+	}
+
+	private void enrichExtListSellingPoints(long companyId, List<Map<String, Object>> rows, String lang) {
+		if (goodsExtConfigService != null) {
+			goodsExtConfigService.enrichListSellingPoints(companyId, rows, lang);
 		}
 	}
 

@@ -49,6 +49,9 @@ public class GoodsItemsUpdateBodyDoc {
 	@Schema(description = "商品描述列表（可选三态：不传键保持原值；传 null/空数组 [] 清空为 NULL；传非空数组校验 ≤20 项且每项 pic/desc 不同时为空后覆盖写入 goods_ext_config；非法/超限 → 422）")
 	public java.util.List<GoodsItemsCreateBodyDoc.GoodsItemsDescriptionRowDoc> item_descriptions;
 
+	@Schema(description = "商品卖点（可选三态：不传键保持原值；传 null/[] 清空；非空 ≤10 条且单条 ≤100 字。默认语写入 goods_ext_config，其它语种只写多语言分表；非法/超限 → 422）", example = "[\"开放双耳设计\",\"轻量舒适佩戴\"]")
+	public java.util.List<String> selling_points;
+
 	@Schema(description = "分享图 URL（可选三态：不传键保持原值；传 null/空串置 NULL；非空 ≤500 字符写入 goods_ext_config；超长 → 422）", example = "https://img/share.jpg")
 	public String share_pic;
 

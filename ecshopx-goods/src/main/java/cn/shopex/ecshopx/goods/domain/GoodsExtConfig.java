@@ -26,8 +26,9 @@ import lombok.Data;
 /**
  * 商品 SPU 扩展配置表（一行一商品：{@code company_id + goods_id} 唯一）。
  *
- * <p>承载 URL 别名（{@code url_key}）、商品描述列表（{@code item_descriptions}）与分享设置
- * （{@code share_pic}/{@code share_title}/{@code share_desc}），避免向 {@code items} SKU 表冗余扩列。
+ * <p>承载 URL 别名（{@code url_key}）、商品描述列表（{@code item_descriptions}）、商品卖点
+ * （{@code selling_points}）与分享设置（{@code share_pic}/{@code share_title}/{@code share_desc}），
+ * 避免向 {@code items} SKU 表冗余扩列。
  */
 @Data
 @MpTable(
@@ -67,6 +68,14 @@ public class GoodsExtConfig {
 			nullable = true,
 			comment = "商品描述列表JSON数组[{pic,desc}]")
 	private String itemDescriptions;
+
+	/** 商品卖点JSON数组[string]，默认语文案 */
+	@MpField(
+			value = "selling_points",
+			columnType = "json_array",
+			nullable = true,
+			comment = "商品卖点JSON数组[string]，默认语文案")
+	private String sellingPoints;
 
 	/** 分享图片URL */
 	@MpField(value = "share_pic", columnType = "string", length = 500, nullable = true, comment = "分享图片URL")

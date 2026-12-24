@@ -269,6 +269,7 @@ class ItemsControllerUrlKeyDetailTest {
 		assertEquals("https://img/share.jpg", detail.get("share_pic"));
 		assertEquals("OpenMove", detail.get("share_title"));
 		assertEquals("开放双耳", detail.get("share_desc"));
+		assertEquals(List.of(), detail.get("selling_points"));
 
 		// WxappGoodsItemShareInfoService enriches share_pic/share_title/share_desc/url_key
 		Items shareRow = new Items();
