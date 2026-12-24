@@ -8,6 +8,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import cn.shopex.ecshopx.bootstrap.config.OpenApiConfig;
 import cn.shopex.ecshopx.orders.api.front.v1.WxappOrderController;
+import cn.shopex.ecshopx.orders.service.checkout.OrderCheckoutCashierViewService;
 import cn.shopex.ecshopx.orders.service.epidemic.OrderEpidemicRegisterFrontDelService;
 import cn.shopex.ecshopx.orders.service.front.wxapp.WxappEpidemicRegisterInfoService;
 import cn.shopex.ecshopx.orders.service.front.wxapp.WxappEpidemicRegisterMixedCatsService;
@@ -99,7 +100,8 @@ class OrdersFrontGroupOrderListSpecTest {
 					Mockito.mock(WxappGroupOrderDetailService.class),
 					Mockito.mock(WxappOrderOfflineBackaccountService.class),
 					Mockito.mock(WxappOrderTrackerPullService.class),
-					Mockito.mock(WxappOrderZitiQrCodeService.class));
+					Mockito.mock(WxappOrderZitiQrCodeService.class),
+					Mockito.mock(OrderCheckoutCashierViewService.class));
 		}
 	}
 

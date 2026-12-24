@@ -5,6 +5,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -89,24 +90,7 @@ class WxappPaymentServiceCheckoutFieldsTest {
 	}
 
 	@Test
-	void copyCheckoutPayFieldsCopiesKnownKeysOnly() {
-		Map<String, Object> source = new LinkedHashMap<>();
-		source.put("checkout_params", Map.of("items", List.of(Map.of("item_id", 1, "num", 2))));
-		source.put("checkout_order_data", Map.of("fingerprint", "A"));
-		source.put("checkout_action", "continue_pay");
-		source.put("old_order_id", "100");
-		source.put("ignored", "x");
-		Map<String, Object> target = new LinkedHashMap<>();
-		WxappPaymentService.copyCheckoutPayFields(source, target);
-		assertThat(target)
-				.containsEntry("checkout_action", "continue_pay")
-				.containsEntry("old_order_id", "100")
-				.containsKeys("checkout_params", "checkout_order_data")
-				.doesNotContainKey("ignored");
-	}
-
-	@Test
-	void doPaymentForwardsCheckoutFieldsToOrdersPayment() {
+	void delegatedCheckoutPayDoesNotForwardClientCheckoutPayloads() {
 		HttpServletRequest request = mock(HttpServletRequest.class);
 		LinkedHashMap<String, Object> auth = new LinkedHashMap<>();
 		auth.put("company_id", 1L);
@@ -118,57 +102,95 @@ class WxappPaymentServiceCheckoutFieldsTest {
 				.thenReturn(Map.of());
 
 		Map<String, Object> query = new LinkedHashMap<>();
+		query.put("order_id", "1001");
+		query.put("order_created", false);
 		query.put("pay_type", "wxpay");
-		query.put("total_fee", "9900");
-		query.put("checkout_params", Map.of());
-		query.put("checkout_order_data", Map.of("total_fee", 9900));
-		query.put("checkout_action", "view_old_order");
-		query.put("old_order_id", "20261223001");
+		query.put("total_fee", 1990);
+		query.put("checkout_params", Map.of("items", List.of(Map.of("item_id", 1, "num", 2))));
+		query.put("checkout_order_data", Map.of("title", "旧结算", "distributor_id", 129));
+		query.put("checkout_action", "continue_pay");
+		query.put("old_order_id", "100");
 
 		service.doPayment(request, query);
 
-		Map<String, Object> forwarded = paymentDataCaptor.getValue();
-		assertThat(forwarded)
-				.containsEntry("checkout_action", "view_old_order")
-				.containsEntry("old_order_id", "20261223001")
-				.containsKeys("checkout_params", "checkout_order_data");
-		verify(ordersPaymentDoPaymentService).doPayment(eq(auth), any(), eq(false));
+		assertThat(paymentDataCaptor.getValue())
+				.doesNotContainKeys(
+						"checkout_params", "checkout_order_data", "checkout_action", "old_order_id");
 	}
 
 	@Test
-	void paymentWithoutOrderIdAndCheckoutPayloadsDelegatesToDoPaymentWithoutAssociationLookup() {
+	void orderCreatedFalseDelegatesEvenIfSwitchLaterOffAndWithoutCheckoutPayloads() {
+		HttpServletRequest request = mock(HttpServletRequest.class);
 		LinkedHashMap<String, Object> auth = new LinkedHashMap<>();
 		auth.put("company_id", 1L);
 		auth.put("user_id", 9L);
-		auth.put("open_id", "oid");
-		auth.put("wxapp_appid", "wxa");
+		auth.put("open_id", "openid-1");
+		auth.put("wxapp_appid", "wxapp-1");
+		when(request.getAttribute(WxappMemberAuthAttributes.REQUEST_ATTR)).thenReturn(auth);
+		when(ordersPaymentDoPaymentService.doPayment(any(), any(), eq(false))).thenReturn(Map.of());
 
-		when(ordersPaymentDoPaymentService.doPayment(any(), paymentDataCaptor.capture(), eq(false)))
-				.thenReturn(Map.of("trade_id", "T1"));
+		Map<String, Object> query = new LinkedHashMap<>();
+		query.put("order_id", "1001");
+		query.put("order_created", false);
+		query.put("pay_type", "wxpay");
+
+		service.doPayment(request, query);
+
+		verify(ordersPaymentDoPaymentService)
+				.doPayment(
+						eq(auth),
+						argThat(
+								data ->
+										Boolean.FALSE.equals(data.get("order_created"))
+												|| "false"
+														.equals(
+																String.valueOf(
+																				data.get(
+																						"order_created"))
+																		.trim())),
+						eq(false));
+		verify(orderAssociationsMapper, never()).selectOne(any());
+	}
+
+	@Test
+	void missingOrderCreatedUsesFormalOrderPath() {
+		long orderId = 5002L;
+		LinkedHashMap<String, Object> auth = new LinkedHashMap<>();
+		auth.put("company_id", 1L);
+
+		OrderAssociations assoc = new OrderAssociations();
+		assoc.setCompanyId(1L);
+		assoc.setOrderId(orderId);
+		assoc.setOrderStatus("NOTPAY");
+		assoc.setOrderType("normal");
+		assoc.setOrderClass("normal");
+		assoc.setUserId(9L);
+
+		NormalOrders normalOrder = new NormalOrders();
+		normalOrder.setCompanyId(1L);
+		normalOrder.setOrderId(orderId);
+		normalOrder.setTotalFee("8800");
+
+		when(orderAssociationsMapper.selectOne(any())).thenReturn(assoc);
+		when(orderAssociationEffectiveTypeService.effectiveOrderType(assoc)).thenReturn("normal");
+		Map<String, Object> orderInfo = new LinkedHashMap<>();
+		orderInfo.put("user_id", 9L);
+		orderInfo.put("total_fee", "8800");
+		orderInfo.put("title", "t");
+		when(adminNormalOrderDetailService.buildOrderBundle(eq(1L), eq(Long.toString(orderId)), eq(false)))
+				.thenReturn(Map.of("orderInfo", orderInfo));
+		when(normalOrdersMapper.selectOne(any())).thenReturn(normalOrder);
+		when(normalOrdersMapper.update(any(), any())).thenReturn(1);
+		when(ordersPaymentDoPaymentService.doPayment(any(), any(), eq(false)))
+				.thenReturn(new LinkedHashMap<>());
 
 		Map<String, Object> merged = new LinkedHashMap<>();
+		merged.put("order_id", Long.toString(orderId));
 		merged.put("pay_type", "wxpay");
-		merged.put("checkout_params", Map.of("items", List.of()));
-		merged.put("checkout_order_data", Map.of("total_fee", 8800, "pay_fee", 8800));
-		merged.put("checkout_action", "continue_pay");
 
 		service.payment(mock(HttpServletRequest.class), merged, auth);
 
-		verify(orderAssociationsMapper, never()).selectOne(any());
-		verify(adminNormalOrderDetailService, never()).buildOrderBundle(anyLong(), anyString(), anyBoolean());
-		Map<String, Object> data = paymentDataCaptor.getValue();
-		assertThat(data)
-				.containsEntry("company_id", 1L)
-				.containsEntry("user_id", 9L)
-				.containsEntry("pay_type", "wxpay")
-				.containsEntry("pay_fee", 8800)
-				.containsEntry("total_fee", 8800)
-				.containsEntry("open_id", "oid")
-				.containsEntry("wxa_appid", "wxa")
-				.containsEntry("checkout_action", "continue_pay")
-				.containsKeys("checkout_params", "checkout_order_data");
-		assertThat(data.get("order_id")).satisfies(
-				oid -> assertThat(String.valueOf(oid).trim()).isIn("", "0"));
+		verify(adminNormalOrderDetailService).buildOrderBundle(1L, Long.toString(orderId), false);
 	}
 
 	@Test
@@ -217,7 +239,7 @@ class WxappPaymentServiceCheckoutFieldsTest {
 	}
 
 	@Test
-	void doPaymentWithoutPoiidWhenCheckoutPayloadsPresent() {
+	void doPaymentWithoutPoiidWhenOrderCreatedFalse() {
 		HttpServletRequest request = mock(HttpServletRequest.class);
 		LinkedHashMap<String, Object> auth = new LinkedHashMap<>();
 		auth.put("company_id", 1L);
@@ -229,10 +251,10 @@ class WxappPaymentServiceCheckoutFieldsTest {
 				.thenReturn(Map.of());
 
 		Map<String, Object> query = new LinkedHashMap<>();
+		query.put("order_id", "1001");
+		query.put("order_created", false);
 		query.put("pay_type", "adapay");
 		query.put("pay_channel", "wx_lite");
-		query.put("checkout_params", Map.of());
-		query.put("checkout_order_data", Map.of("total_fee", 5000, "pay_fee", 5000));
 
 		service.doPayment(request, query);
 

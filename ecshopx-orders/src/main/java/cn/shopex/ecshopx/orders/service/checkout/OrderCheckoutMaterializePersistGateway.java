@@ -101,6 +101,7 @@ public class OrderCheckoutMaterializePersistGateway implements OrderPersistGatew
 		NormalOrderCreateParams p = new NormalOrderCreateParams();
 		mergeJson(snap.getParamsJson(), p.getParams());
 		mergeJson(snap.getOrderDataJson(), p.getOrderData());
+		p.getOrderData().put("order_id", snap.getReservedOrderId());
 		p.getOrdersInsertResult().put("order_id", snap.getReservedOrderId());
 		p.getOrdersInsertResult().put("company_id", snap.getCompanyId());
 		p.getOrdersInsertResult().put("user_id", snap.getUserId());

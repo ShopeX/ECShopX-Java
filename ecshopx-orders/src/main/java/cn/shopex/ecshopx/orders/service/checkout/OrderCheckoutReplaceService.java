@@ -23,10 +23,6 @@ import org.springframework.util.StringUtils;
 public class OrderCheckoutReplaceService {
 
 	public static final String CHECKOUT_ACTION_CONTINUE_PAY = "continue_pay";
-	public static final String CHECKOUT_ACTION_VIEW_OLD_ORDER = "view_old_order";
-
-	private static final List<String> PAID_POPUP_ACTIONS =
-			List.of(CHECKOUT_ACTION_CONTINUE_PAY, CHECKOUT_ACTION_VIEW_OLD_ORDER);
 
 	private static final ObjectMapper FALLBACK_JSON = new ObjectMapper();
 	private static final Set<String> ORDER_DATA_PRESENTATION_KEYS =
@@ -52,10 +48,6 @@ public class OrderCheckoutReplaceService {
 		this.materializeService = materializeService;
 		this.tradeMapper = tradeMapper;
 		this.objectMapper = objectMapper;
-	}
-
-	public static List<String> paidPopupActions() {
-		return PAID_POPUP_ACTIONS;
 	}
 
 	/**
@@ -136,8 +128,13 @@ public class OrderCheckoutReplaceService {
 		return replaceWithMaterialChange(oldSnap, currentPage);
 	}
 
-	private ReplaceResult replaceWithMaterialChange(
-			OrderCheckoutSnapshot oldSnap, Map<String, Object> currentPage) {
+	public AbandonResult abandonForCreateFirst(OrderCheckoutSnapshot oldSnap) {
+		if (oldSnap == null) {
+			throw new ResourceException("结算快照不存在");
+		}
+		if (OrderCheckoutSnapshotStatus.PAID_WAIT_ORDER.equals(oldSnap.getStatus())) {
+			throw new ResourceException("支付处理中，请稍后查询");
+		}
 		if (StringUtils.hasText(oldSnap.getTradeId())) {
 			CloseOutcome outcome =
 					closePort.closeUnpaidTrade(
@@ -151,11 +148,22 @@ public class OrderCheckoutReplaceService {
 					throw new ResourceException("支付处理中，请稍后查询");
 				}
 				materializeService.onPaidTrade(trade);
-				return ReplaceResult.popup(oldSnap.getReservedOrderId(), oldSnap);
+				return AbandonResult.popup(oldSnap.getReservedOrderId());
 			}
 		}
-		resourceService.releaseUnconfirmed(oldSnap);
+		if (OrderCheckoutSnapshotStatus.occupiesResources(oldSnap.getStatus())) {
+			resourceService.releaseUnconfirmed(oldSnap);
+		}
 		snapshotService.markStatus(oldSnap.getSnapshotId(), OrderCheckoutSnapshotStatus.VOIDED);
+		return AbandonResult.abandoned();
+	}
+
+	private ReplaceResult replaceWithMaterialChange(
+			OrderCheckoutSnapshot oldSnap, Map<String, Object> currentPage) {
+		AbandonResult abandoned = abandonForCreateFirst(oldSnap);
+		if (abandoned.needPopup()) {
+			return ReplaceResult.popup(abandoned.oldOrderId(), oldSnap);
+		}
 		int snapshotFee =
 				intVal(
 						currentPage.get("pay_fee"),
@@ -316,11 +324,109 @@ public class OrderCheckoutReplaceService {
 	}
 
 	private static Map<String, Object> mergeOrderDataMap(String existingJson, Map<String, Object> currentPage) {
-		Map<String, Object> merged = new LinkedHashMap<>(parseJsonMap(existingJson));
+		Map<String, Object> existing = parseJsonMap(existingJson);
+		Map<String, Object> merged = new LinkedHashMap<>(existing);
 		if (currentPage != null) {
 			merged.putAll(currentPage);
 		}
+		restorePersistedDualSplit(existing, merged);
 		return merged;
+	}
+
+	private static void restorePersistedDualSplit(Map<String, Object> existing, Map<String, Object> merged) {
+		Object oldRaw = existing.get("items");
+		if (oldRaw == null) {
+			oldRaw = existing.get("lines");
+		}
+		String itemsKey = "items";
+		Object newRaw = merged.get("items");
+		if (newRaw == null) {
+			newRaw = merged.get("lines");
+			itemsKey = "lines";
+		}
+		if (!(oldRaw instanceof List<?> oldItems) || !(newRaw instanceof List<?> newItems)) {
+			return;
+		}
+		boolean[] used = new boolean[oldItems.size()];
+		List<Object> rewritten = new ArrayList<>();
+		for (Object raw : newItems) {
+			if (!(raw instanceof Map<?, ?> itemMap)) {
+				rewritten.add(raw);
+				continue;
+			}
+			Map<String, Object> item = new LinkedHashMap<>();
+			for (Map.Entry<?, ?> entry : itemMap.entrySet()) {
+				if (entry.getKey() != null) {
+					item.put(String.valueOf(entry.getKey()), entry.getValue());
+				}
+			}
+			int index = findMatchingPersistedItem(oldItems, used, item);
+			if (index >= 0
+					&& oldItems.get(index) instanceof Map<?, ?> oldItem
+					&& truthySplitFlag(oldItem.get("store_pool_split_persisted"))) {
+				item.put("store_pool_num", oldItem.get("store_pool_num"));
+				item.put("store_pool_split_persisted", true);
+				used[index] = true;
+			}
+			rewritten.add(item);
+		}
+		merged.put(itemsKey, rewritten);
+	}
+
+	private static int findMatchingPersistedItem(
+			List<?> oldItems, boolean[] used, Map<String, Object> item) {
+		long itemId = longVal(item.get("item_id") != null ? item.get("item_id") : item.get("itemId"));
+		String itemType = itemTypeOf(item);
+		for (int i = 0; i < oldItems.size(); i++) {
+			if (used[i] || !(oldItems.get(i) instanceof Map<?, ?> oldItem)) {
+				continue;
+			}
+			long oldItemId =
+					longVal(oldItem.get("item_id") != null ? oldItem.get("item_id") : oldItem.get("itemId"));
+			if (oldItemId != itemId) {
+				continue;
+			}
+			if (itemType.equalsIgnoreCase(itemTypeOf(oldItem))) {
+				return i;
+			}
+		}
+		return -1;
+	}
+
+	private static String itemTypeOf(Map<?, ?> item) {
+		String itemType = str(item.get("order_item_type"));
+		if (itemType.isEmpty()) {
+			itemType = str(item.get("orderItemType"));
+		}
+		if (itemType.isEmpty()) {
+			itemType = truthySplitFlag(item.get("is_gift")) || truthySplitFlag(item.get("gift")) ? "gift" : "normal";
+		}
+		return itemType;
+	}
+
+	private static boolean truthySplitFlag(Object raw) {
+		if (raw instanceof Boolean b) {
+			return b;
+		}
+		if (raw instanceof Number n) {
+			return n.intValue() != 0;
+		}
+		String text = str(raw);
+		return "1".equals(text) || "true".equalsIgnoreCase(text);
+	}
+
+	private static long longVal(Object raw) {
+		if (raw instanceof Number n) {
+			return n.longValue();
+		}
+		if (raw == null) {
+			return 0L;
+		}
+		try {
+			return Long.parseLong(String.valueOf(raw).trim());
+		} catch (NumberFormatException ex) {
+			return 0L;
+		}
 	}
 
 	private static Map<String, Object> parseJsonMap(String raw) {
@@ -474,6 +580,17 @@ public class OrderCheckoutReplaceService {
 
 		public static ReplaceResult popup(long oldOrderId, OrderCheckoutSnapshot snapshot) {
 			return new ReplaceResult(snapshot, true, oldOrderId);
+		}
+	}
+
+	public record AbandonResult(boolean needPopup, Long oldOrderId) {
+
+		public static AbandonResult abandoned() {
+			return new AbandonResult(false, null);
+		}
+
+		public static AbandonResult popup(Long oldOrderId) {
+			return new AbandonResult(true, oldOrderId);
 		}
 	}
 }

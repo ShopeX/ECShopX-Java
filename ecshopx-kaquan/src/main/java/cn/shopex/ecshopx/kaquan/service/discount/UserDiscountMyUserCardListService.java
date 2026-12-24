@@ -16,6 +16,7 @@
 
 package cn.shopex.ecshopx.kaquan.service.discount;
 
+import cn.shopex.ecshopx.common.order.CheckoutPayingCouponLockReadPort;
 import cn.shopex.ecshopx.common.util.ValuePresence;
 import cn.shopex.ecshopx.companys.domain.CurrencyExchangeRate;
 import cn.shopex.ecshopx.companys.service.currency.CompanyDefaultCurrencyService;
@@ -42,16 +43,19 @@ public class UserDiscountMyUserCardListService {
 	private final CompanyDefaultCurrencyService companyDefaultCurrencyService;
 	private final DiscountCardAppendDistributorIdForListService discountCardAppendDistributorIdForListService;
 	private final DistributorCouponListAppendService distributorCouponListAppendService;
+	private final CheckoutPayingCouponLockReadPort payingCouponLockReadPort;
 
 	public UserDiscountMyUserCardListService(
 			UserDiscountMapper userDiscountMapper,
 			CompanyDefaultCurrencyService companyDefaultCurrencyService,
 			DiscountCardAppendDistributorIdForListService discountCardAppendDistributorIdForListService,
-			DistributorCouponListAppendService distributorCouponListAppendService) {
+			DistributorCouponListAppendService distributorCouponListAppendService,
+			CheckoutPayingCouponLockReadPort payingCouponLockReadPort) {
 		this.userDiscountMapper = userDiscountMapper;
 		this.companyDefaultCurrencyService = companyDefaultCurrencyService;
 		this.discountCardAppendDistributorIdForListService = discountCardAppendDistributorIdForListService;
 		this.distributorCouponListAppendService = distributorCouponListAppendService;
+		this.payingCouponLockReadPort = payingCouponLockReadPort;
 	}
 
 	public Map<String, Object> build(
@@ -72,6 +76,8 @@ public class UserDiscountMyUserCardListService {
 
 		UserDiscountMyCardListFilterParams f = buildFilterParams(
 				companyId, userId, nowEpoch, status, cardType, scopeType, sourceType, sourceIdParam);
+		List<Long> snapshotLockOrderIds = payingCouponLockReadPort.listPayingReservedOrderIds(companyId, userId);
+		f.setSnapshotLockOrderIds(snapshotLockOrderIds);
 
 		long total = userDiscountMapper.countMyUserCardListDistinct(f);
 		if (total == 0L) {
@@ -85,7 +91,7 @@ public class UserDiscountMyUserCardListService {
 		List<Map<String, Object>> rows = userDiscountMapper.selectMyUserCardListPage(f, offset, ps);
 		List<Map<String, Object>> list = new ArrayList<>();
 		for (Map<String, Object> row : rows) {
-			list.add(decorateRow(row, nowEpoch));
+			list.add(decorateRow(row, nowEpoch, snapshotLockOrderIds));
 		}
 
 		UserDiscountMyCardListFilterParams countBase = copyForCount(f);
@@ -179,10 +185,11 @@ public class UserDiscountMyUserCardListService {
 		c.setCardTypeFilter(src.getCardTypeFilter());
 		c.setDiscountCardSourceType(src.getDiscountCardSourceType());
 		c.setDiscountCardSourceId(src.getDiscountCardSourceId());
+		c.setSnapshotLockOrderIds(src.getSnapshotLockOrderIds());
 		return c;
 	}
 
-	private Map<String, Object> decorateRow(Map<String, Object> row, int nowEpoch) {
+	private Map<String, Object> decorateRow(Map<String, Object> row, int nowEpoch, List<Long> snapshotLockOrderIds) {
 		Map<String, Object> item = new LinkedHashMap<>();
 		for (Map.Entry<String, Object> e : row.entrySet()) {
 			item.put(camelToSnakeKey(e.getKey()), e.getValue());
@@ -199,7 +206,14 @@ public class UserDiscountMyUserCardListService {
 
 		Integer st = intFromRow(row, "status", "status");
 		Long lockOrderId = longFromRowAllowZero(row, "lockOrderId", "lock_order_id");
-		boolean frozenUnused = lockOrderId != null && lockOrderId != 0L && st != null && (st == 1 || st == 4);
+		boolean snapshotFrozen = lockOrderId != null
+				&& snapshotLockOrderIds != null
+				&& snapshotLockOrderIds.contains(lockOrderId);
+		boolean frozenUnused = lockOrderId != null
+				&& lockOrderId != 0L
+				&& st != null
+				&& (st == 1 || st == 4)
+				&& !snapshotFrozen;
 		if (frozenUnused) {
 			item.put("status", 2);
 			st = 2;

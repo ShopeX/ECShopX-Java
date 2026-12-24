@@ -44,6 +44,8 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import cn.shopex.ecshopx.orders.service.resource.OrderFulfillResourceServiceTestSupport;
@@ -200,6 +202,57 @@ class OrdersTradeFinishNormalOrderPaySuccessApplyServiceTest {
 		verify(orderAssociationsMapper, never()).update(any(), any());
 		verify(supplierOrderMapper, never()).update(any(), any());
 		verify(tradeUpdatePublisher, never()).publish(any());
+	}
+
+	@Test
+	void markPayedIfNeeded_readsCommittedCheckoutOrderAfterMaterialize() throws Exception {
+		Transactional tx =
+				OrdersTradeFinishNormalOrderPaySuccessApplyService.class
+						.getMethod("markPayedIfNeeded", Map.class)
+						.getAnnotation(Transactional.class);
+		assertEquals(Isolation.READ_COMMITTED, tx.isolation());
+	}
+
+	@Test
+	void markPayedIfNeeded_checkoutOrderPayTradeSource_updatesExistingNormalOrder() {
+		NormalOrders existing = new NormalOrders();
+		existing.setOrderStatus("NOTPAY");
+		existing.setPayStatus("NOTPAY");
+		existing.setOrderType("normal");
+		existing.setOrderClass("normal");
+		when(normalOrdersMapper.selectOne(any())).thenReturn(existing);
+		when(normalOrdersMapper.update(any(), any())).thenReturn(1);
+		when(orderAssociationsMapper.update(any(), any())).thenReturn(1);
+		SupplierOrderMapper supplierOrderMapper = mock(SupplierOrderMapper.class);
+		when(supplierOrderMapper.update(any(), any())).thenReturn(1);
+		ThirdPartyTradeUpdateDispatchPublisher tradeUpdatePublisher =
+				mock(ThirdPartyTradeUpdateDispatchPublisher.class);
+		OrdersTradeFinishNormalOrderPaySuccessApplyService service =
+				new OrdersTradeFinishNormalOrderPaySuccessApplyService(
+						normalOrdersMapper,
+						normalOrdersItemsMapper,
+						orderAssociationsMapper,
+						supplierOrderMapper,
+						orderValiditySettingRedisReadService,
+						presalePaymentStateService,
+						tradeUpdatePublisher,
+						mock(cn.shopex.ecshopx.common.resource.OrderCouponResourcePort.class),
+						mock(cn.shopex.ecshopx.common.resource.OrderPointResourcePort.class),
+						mock(cn.shopex.ecshopx.common.resource.OrderQuotaResourcePort.class));
+		service.setOrderFulfillResourceService(OrderFulfillResourceServiceTestSupport.mockNoop());
+
+		Map<String, Object> payload = new LinkedHashMap<>();
+		payload.put("trade_state", "SUCCESS");
+		payload.put("company_id", 1L);
+		payload.put("order_id", 5471741000080278L);
+		payload.put("trade_source_type", "order_pay");
+		payload.put("snapshot_id", 5471741000010278L);
+		payload.put("pay_type", "deposit");
+
+		Optional<Map<String, Object>> out = service.markPayedIfNeeded(payload);
+
+		assertTrue(out.isPresent());
+		verify(normalOrdersMapper).update(any(), any());
 	}
 
 	@Test

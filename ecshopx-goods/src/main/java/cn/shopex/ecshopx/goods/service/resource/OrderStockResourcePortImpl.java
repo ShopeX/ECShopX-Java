@@ -506,7 +506,7 @@ public class OrderStockResourcePortImpl implements OrderStockResourcePort {
 	}
 
 	private void applyPlatformPool(long companyId, OrderResourceLine line, StockAction action) {
-		Items row = loadItems(companyId, line.getItemId());
+		Items row = loadItems(companyId, line.getItemId(), action);
 		int book = intVal(row.getStore());
 		int frozen = intVal(row.getStoreFrozen());
 		int qty = line.getQty();
@@ -537,14 +537,14 @@ public class OrderStockResourcePortImpl implements OrderStockResourcePort {
 				lastFrozen = frozen - qty;
 			}
 			case RELEASE -> {
-				ensureFrozen(frozen, qty);
+				ensureFrozen(frozen, qty, action);
 				assertUpdated(itemsMapper.update(
 						null,
 						new LambdaUpdateWrapper<Items>()
 								.eq(Items::getCompanyId, companyId)
 								.eq(Items::getItemId, line.getItemId())
 								.apply("store_frozen >= {0}", qty)
-								.setSql("store_frozen = store_frozen - " + qty)));
+								.setSql("store_frozen = store_frozen - " + qty)), action);
 				lastBook = book;
 				lastFrozen = frozen - qty;
 				scheduleReleaseCache(() -> adjustPlatformRedis(line.getItemId(), qty, 0L));
@@ -568,7 +568,7 @@ public class OrderStockResourcePortImpl implements OrderStockResourcePort {
 		if (distributorId <= 0L) {
 			throw new ResourceException("门店库存不足");
 		}
-		DistributorItems row = loadDistributorItems(companyId, distributorId, line.getItemId());
+		DistributorItems row = loadDistributorItems(companyId, distributorId, line.getItemId(), action);
 		int book = intVal(row.getStore());
 		int frozen = intVal(row.getStoreFrozen());
 		int qty = line.getQty();
@@ -601,7 +601,7 @@ public class OrderStockResourcePortImpl implements OrderStockResourcePort {
 				lastFrozen = frozen - qty;
 			}
 			case RELEASE -> {
-				ensureFrozen(frozen, qty);
+				ensureFrozen(frozen, qty, action);
 				assertUpdated(distributorItemsMapper.update(
 						null,
 						new LambdaUpdateWrapper<DistributorItems>()
@@ -609,7 +609,7 @@ public class OrderStockResourcePortImpl implements OrderStockResourcePort {
 								.eq(DistributorItems::getDistributorId, distributorId)
 								.eq(DistributorItems::getItemId, line.getItemId())
 								.apply("store_frozen >= {0}", qty)
-								.setSql("store_frozen = store_frozen - " + qty)));
+								.setSql("store_frozen = store_frozen - " + qty)), action);
 				lastBook = book;
 				lastFrozen = frozen - qty;
 				scheduleReleaseCache(() -> adjustPlatformRedis(line.getItemId(), qty, distributorId));
@@ -631,7 +631,7 @@ public class OrderStockResourcePortImpl implements OrderStockResourcePort {
 
 	private void applySupplierPool(long companyId, OrderResourceLine line, StockAction action) {
 		long supplierItemId = resolveSupplierItemId(companyId, line);
-		SupplierItems row = loadSupplierItems(companyId, supplierItemId);
+		SupplierItems row = loadSupplierItems(companyId, supplierItemId, action);
 		int book = intVal(row.getStore());
 		int frozen = intVal(row.getStoreFrozen());
 		int qty = line.getQty();
@@ -662,14 +662,14 @@ public class OrderStockResourcePortImpl implements OrderStockResourcePort {
 				lastFrozen = frozen - qty;
 			}
 			case RELEASE -> {
-				ensureFrozen(frozen, qty);
+				ensureFrozen(frozen, qty, action);
 				assertUpdated(supplierItemsMapper.update(
 						null,
 						new LambdaUpdateWrapper<SupplierItems>()
 								.eq(SupplierItems::getCompanyId, companyId)
 								.eq(SupplierItems::getItemId, supplierItemId)
 								.apply("store_frozen >= {0}", qty)
-								.setSql("store_frozen = store_frozen - " + qty)));
+								.setSql("store_frozen = store_frozen - " + qty)), action);
 				lastBook = book;
 				lastFrozen = frozen - qty;
 				scheduleReleaseCache(() -> adjustSupplierRedis(supplierItemId, qty));
@@ -690,7 +690,7 @@ public class OrderStockResourcePortImpl implements OrderStockResourcePort {
 
 	private void applyDualSource(long companyId, OrderResourceLine line, StockAction action) {
 		if (onlineRuleInventoryService == null) {
-			throw new ResourceException("商品库存不足");
+			throw stockChangeFailed(action);
 		}
 		long distributorId = line.getDistributorId();
 		int need = line.getQty();
@@ -765,14 +765,14 @@ public class OrderStockResourcePortImpl implements OrderStockResourcePort {
 			applySupplierPresale(companyId, supplierItemId, line, action);
 			return;
 		}
-		Items row = loadItems(companyId, line.getItemId());
+		Items row = loadItems(companyId, line.getItemId(), action);
 		int book = intVal(row.getPresaleStock());
 		int frozen = intVal(row.getPresaleStockFrozen());
 		mutatePresaleItems(companyId, line.getItemId(), book, frozen, line.getQty(), action);
 	}
 
 	private void applySupplierPresale(long companyId, long supplierItemId, OrderResourceLine line, StockAction action) {
-		SupplierItems row = loadSupplierItems(companyId, supplierItemId);
+		SupplierItems row = loadSupplierItems(companyId, supplierItemId, action);
 		int book = intVal(row.getPresaleStock());
 		int frozen = intVal(row.getPresaleStockFrozen());
 		int qty = line.getQty();
@@ -803,14 +803,14 @@ public class OrderStockResourcePortImpl implements OrderStockResourcePort {
 				lastFrozen = frozen - qty;
 			}
 			case RELEASE -> {
-				ensureFrozen(frozen, qty);
+				ensureFrozen(frozen, qty, action);
 				assertUpdated(supplierItemsMapper.update(
 						null,
 						new LambdaUpdateWrapper<SupplierItems>()
 								.eq(SupplierItems::getCompanyId, companyId)
 								.eq(SupplierItems::getItemId, supplierItemId)
 								.apply("presale_stock_frozen >= {0}", qty)
-								.setSql("presale_stock_frozen = presale_stock_frozen - " + qty)));
+								.setSql("presale_stock_frozen = presale_stock_frozen - " + qty)), action);
 				lastBook = book;
 				lastFrozen = frozen - qty;
 			}
@@ -880,14 +880,14 @@ public class OrderStockResourcePortImpl implements OrderStockResourcePort {
 				lastFrozen = frozen - qty;
 			}
 			case RELEASE -> {
-				ensureFrozen(frozen, qty);
+				ensureFrozen(frozen, qty, action);
 				assertUpdated(itemsMapper.update(
 						null,
 						new LambdaUpdateWrapper<Items>()
 								.eq(Items::getCompanyId, companyId)
 								.eq(Items::getItemId, itemId)
 								.apply("presale_stock_frozen >= {0}", qty)
-								.setSql("presale_stock_frozen = presale_stock_frozen - " + qty)));
+								.setSql("presale_stock_frozen = presale_stock_frozen - " + qty)), action);
 				lastBook = book;
 				lastFrozen = frozen - qty;
 			}
@@ -915,7 +915,7 @@ public class OrderStockResourcePortImpl implements OrderStockResourcePort {
 				.eq(PointsmallItems::getItemId, line.getItemId())
 				.last("LIMIT 1"));
 		if (row == null) {
-			throw new ResourceException("商品库存不足");
+			throw stockChangeFailed(action);
 		}
 		int book = intVal(row.getStore());
 		int frozen = intVal(row.getStoreFrozen());
@@ -947,14 +947,14 @@ public class OrderStockResourcePortImpl implements OrderStockResourcePort {
 				lastFrozen = frozen - qty;
 			}
 			case RELEASE -> {
-				ensureFrozen(frozen, qty);
+				ensureFrozen(frozen, qty, action);
 				assertUpdated(pointsmallItemsMapper.update(
 						null,
 						new LambdaUpdateWrapper<PointsmallItems>()
 								.eq(PointsmallItems::getCompanyId, companyId)
 								.eq(PointsmallItems::getItemId, line.getItemId())
 								.apply("store_frozen >= {0}", qty)
-								.setSql("store_frozen = store_frozen - " + qty)));
+								.setSql("store_frozen = store_frozen - " + qty)), action);
 				lastBook = book;
 				lastFrozen = frozen - qty;
 				scheduleReleaseCache(() -> adjustRedisCounter("pointsmall_item_store:" + line.getItemId(), qty));
@@ -976,7 +976,7 @@ public class OrderStockResourcePortImpl implements OrderStockResourcePort {
 	private void applySeckill(long companyId, OrderResourceLine line, StockAction action) {
 		long seckillId = line.getSupplierId();
 		if (seckillId <= 0L) {
-			throw new ResourceException("商品库存不足");
+			throw stockChangeFailed(action);
 		}
 		SeckillRelGoods row = seckillRelGoodsMapper.selectOne(new LambdaQueryWrapper<SeckillRelGoods>()
 				.eq(SeckillRelGoods::getCompanyId, companyId)
@@ -984,7 +984,7 @@ public class OrderStockResourcePortImpl implements OrderStockResourcePort {
 				.eq(SeckillRelGoods::getItemId, line.getItemId())
 				.last("LIMIT 1"));
 		if (row == null) {
-			throw new ResourceException("商品库存不足");
+			throw stockChangeFailed(action);
 		}
 		int book = intVal(row.getActivityStore());
 		int frozen = intVal(row.getActivityStoreFrozen());
@@ -1021,7 +1021,7 @@ public class OrderStockResourcePortImpl implements OrderStockResourcePort {
 				lastFrozen = frozen - qty;
 			}
 			case RELEASE -> {
-				ensureFrozen(frozen, qty);
+				ensureFrozen(frozen, qty, action);
 				assertUpdated(seckillRelGoodsMapper.update(
 						null,
 						new LambdaUpdateWrapper<SeckillRelGoods>()
@@ -1029,7 +1029,7 @@ public class OrderStockResourcePortImpl implements OrderStockResourcePort {
 								.eq(SeckillRelGoods::getSeckillId, seckillId)
 								.eq(SeckillRelGoods::getItemId, line.getItemId())
 								.apply("activity_store_frozen >= {0}", qty)
-								.setSql("activity_store_frozen = activity_store_frozen - " + qty)));
+								.setSql("activity_store_frozen = activity_store_frozen - " + qty)), action);
 				lastBook = book;
 				lastFrozen = frozen - qty;
 				scheduleReleaseCache(() -> adjustRedisHash(redisKey, field, qty));
@@ -1056,7 +1056,7 @@ public class OrderStockResourcePortImpl implements OrderStockResourcePort {
 	private void applyGroup(long companyId, OrderResourceLine line, StockAction action) {
 		long actId = line.getSupplierId();
 		if (actId <= 0L) {
-			throw new ResourceException("商品库存不足");
+			throw stockChangeFailed(action);
 		}
 		PromotionGroupsRelGoods row = promotionGroupsRelGoodsMapper.selectOne(new LambdaQueryWrapper<PromotionGroupsRelGoods>()
 				.eq(PromotionGroupsRelGoods::getCompanyId, companyId)
@@ -1064,7 +1064,7 @@ public class OrderStockResourcePortImpl implements OrderStockResourcePort {
 				.eq(PromotionGroupsRelGoods::getItemId, line.getItemId())
 				.last("LIMIT 1"));
 		if (row == null) {
-			throw new ResourceException("商品库存不足");
+			throw stockChangeFailed(action);
 		}
 		int book = intVal(row.getActivityStore());
 		int frozen = intVal(row.getActivityStoreFrozen());
@@ -1100,7 +1100,7 @@ public class OrderStockResourcePortImpl implements OrderStockResourcePort {
 				lastFrozen = frozen - qty;
 			}
 			case RELEASE -> {
-				ensureFrozen(frozen, qty);
+				ensureFrozen(frozen, qty, action);
 				assertUpdated(promotionGroupsRelGoodsMapper.update(
 						null,
 						new LambdaUpdateWrapper<PromotionGroupsRelGoods>()
@@ -1108,7 +1108,7 @@ public class OrderStockResourcePortImpl implements OrderStockResourcePort {
 								.eq(PromotionGroupsRelGoods::getGroupsActivityId, actId)
 								.eq(PromotionGroupsRelGoods::getItemId, line.getItemId())
 								.apply("activity_store_frozen >= {0}", qty)
-								.setSql("activity_store_frozen = activity_store_frozen - " + qty)));
+								.setSql("activity_store_frozen = activity_store_frozen - " + qty)), action);
 				lastBook = book;
 				lastFrozen = frozen - qty;
 				scheduleReleaseCache(() -> adjustRedisCounter(redisKey, qty));
@@ -1139,7 +1139,7 @@ public class OrderStockResourcePortImpl implements OrderStockResourcePort {
 			return;
 		}
 		if (jdbcTemplate == null) {
-			throw new ResourceException("商品库存不足");
+			throw stockChangeFailed(action);
 		}
 		int book;
 		int frozen;
@@ -1159,7 +1159,7 @@ public class OrderStockResourcePortImpl implements OrderStockResourcePort {
 					activityId,
 					line.getItemId());
 		} catch (EmptyResultDataAccessException ex) {
-			throw new ResourceException("商品库存不足");
+			throw stockChangeFailed(action);
 		}
 		book = intVal(book);
 		frozen = intVal(frozen);
@@ -1192,7 +1192,7 @@ public class OrderStockResourcePortImpl implements OrderStockResourcePort {
 								qty);
 					}
 					case RELEASE -> {
-						ensureFrozen(frozen, qty);
+						ensureFrozen(frozen, qty, action);
 						yield jdbcTemplate.update(
 								"UPDATE employee_purchase_activity_items SET activity_store_frozen = activity_store_frozen - ? "
 										+ "WHERE company_id = ? AND activity_id = ? AND item_id = ? AND activity_store_frozen >= ?",
@@ -1213,7 +1213,7 @@ public class OrderStockResourcePortImpl implements OrderStockResourcePort {
 									activityId,
 									line.getItemId());
 				};
-		assertUpdated(rows);
+		assertUpdated(rows, action);
 		final int releaseBook = book;
 		final int releaseFrozen = frozen;
 		try {
@@ -1294,35 +1294,48 @@ public class OrderStockResourcePortImpl implements OrderStockResourcePort {
 	}
 
 	private Items loadItems(long companyId, long itemId) {
+		return loadItems(companyId, itemId, StockAction.FULFILL);
+	}
+
+	private Items loadItems(long companyId, long itemId, StockAction action) {
 		Items row = itemsMapper.selectOne(new LambdaQueryWrapper<Items>()
 				.eq(Items::getCompanyId, companyId)
 				.eq(Items::getItemId, itemId)
 				.last("LIMIT 1"));
 		if (row == null) {
-			throw new ResourceException("商品库存不足");
+			throw stockChangeFailed(action);
 		}
 		return row;
 	}
 
 	private DistributorItems loadDistributorItems(long companyId, long distributorId, long itemId) {
+		return loadDistributorItems(companyId, distributorId, itemId, StockAction.FULFILL);
+	}
+
+	private DistributorItems loadDistributorItems(
+			long companyId, long distributorId, long itemId, StockAction action) {
 		DistributorItems row = distributorItemsMapper.selectOne(new LambdaQueryWrapper<DistributorItems>()
 				.eq(DistributorItems::getCompanyId, companyId)
 				.eq(DistributorItems::getDistributorId, distributorId)
 				.eq(DistributorItems::getItemId, itemId)
 				.last("LIMIT 1"));
 		if (row == null) {
-			throw new ResourceException("商品库存不足");
+			throw stockChangeFailed(action);
 		}
 		return row;
 	}
 
 	private SupplierItems loadSupplierItems(long companyId, long supplierItemId) {
+		return loadSupplierItems(companyId, supplierItemId, StockAction.FULFILL);
+	}
+
+	private SupplierItems loadSupplierItems(long companyId, long supplierItemId, StockAction action) {
 		SupplierItems row = supplierItemsMapper.selectOne(new LambdaQueryWrapper<SupplierItems>()
 				.eq(SupplierItems::getCompanyId, companyId)
 				.eq(SupplierItems::getItemId, supplierItemId)
 				.last("LIMIT 1"));
 		if (row == null) {
-			throw new ResourceException("商品库存不足");
+			throw stockChangeFailed(action);
 		}
 		return row;
 	}
@@ -1334,15 +1347,30 @@ public class OrderStockResourcePortImpl implements OrderStockResourcePort {
 	}
 
 	private static void ensureFrozen(int frozen, int qty) {
+		ensureFrozen(frozen, qty, StockAction.FULFILL);
+	}
+
+	private static void ensureFrozen(int frozen, int qty, StockAction action) {
 		if (frozen < qty) {
-			throw new ResourceException("商品库存不足");
+			throw stockChangeFailed(action);
 		}
 	}
 
 	private static void assertUpdated(int rows) {
+		assertUpdated(rows, StockAction.FULFILL);
+	}
+
+	private static void assertUpdated(int rows, StockAction action) {
 		if (rows < 1) {
-			throw new ResourceException("商品库存不足");
+			throw stockChangeFailed(action);
 		}
+	}
+
+	private static ResourceException stockChangeFailed(StockAction action) {
+		if (action == StockAction.RELEASE) {
+			return new ResourceException("库存释放失败");
+		}
+		return new ResourceException("商品库存不足");
 	}
 
 	private static int intVal(Integer v) {

@@ -19,19 +19,16 @@ package cn.shopex.ecshopx.payment.service.orderclose;
 import cn.shopex.ecshopx.common.port.order.TradeByIdReadPort;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.huifu.adapay.Adapay;
-import com.huifu.adapay.core.exception.BaseAdaPayException;
-import com.huifu.adapay.model.MerConfig;
-import com.huifu.adapay.model.Payment;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Objects;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -46,27 +43,36 @@ public class AdapayChannelCloseClient {
 	private final StringRedisTemplate companysRedisTemplate;
 	private final ObjectMapper objectMapper;
 	private final ObjectProvider<TradeByIdReadPort> tradeByIdReadPort;
+	private final AdapayChannelSdk adapayChannelSdk;
 
 	@Value("${ecshopx.adapay.prod-mode:true}")
 	private boolean prodMode;
 
+	@Autowired
 	public AdapayChannelCloseClient(
 			@Qualifier("companysRedisTemplate") StringRedisTemplate companysRedisTemplate,
 			ObjectMapper objectMapper,
 			ObjectProvider<TradeByIdReadPort> tradeByIdReadPort) {
+		this(companysRedisTemplate, objectMapper, tradeByIdReadPort, new DefaultAdapayChannelSdk());
+	}
+
+	AdapayChannelCloseClient(
+			StringRedisTemplate companysRedisTemplate,
+			ObjectMapper objectMapper,
+			ObjectProvider<TradeByIdReadPort> tradeByIdReadPort,
+			AdapayChannelSdk adapayChannelSdk) {
 		this.companysRedisTemplate = companysRedisTemplate;
 		this.objectMapper = objectMapper;
 		this.tradeByIdReadPort = tradeByIdReadPort;
+		this.adapayChannelSdk = adapayChannelSdk;
 	}
 
 	public CloseOutcome closeOrQuery(long companyId, String tradeId) {
 		if (!StringUtils.hasText(tradeId)) {
 			return CloseOutcome.STILL_UNPAID;
 		}
-		String paymentId = resolvePaymentId(companyId, tradeId.trim());
-		if (!StringUtils.hasText(paymentId)) {
-			return CloseOutcome.STILL_UNPAID;
-		}
+		String normalizedTradeId = tradeId.trim();
+		String paymentId = resolvePaymentId(companyId, normalizedTradeId);
 		Map<String, Object> cfg = loadAdapaySetting(companyId);
 		if (cfg.isEmpty()) {
 			return CloseOutcome.STILL_UNPAID;
@@ -74,24 +80,73 @@ public class AdapayChannelCloseClient {
 		String merKey = String.valueOf(companyId);
 		synchronized (ADAPAY_MUTEX) {
 			try {
-				configureMer(cfg, merKey);
-				Map<String, Object> queryRoot = Payment.query(paymentId, merKey);
-				if (isAdapayPaid(queryRoot)) {
-					return CloseOutcome.ALREADY_PAID;
+				adapayChannelSdk.configure(cfg, merKey, prodMode);
+				if (!StringUtils.hasText(paymentId)) {
+					return closeOrQueryByOrderNo(cfg, merKey, normalizedTradeId);
 				}
-				Map<String, Object> closeParams = new LinkedHashMap<>();
-				closeParams.put("payment_id", paymentId);
-				Map<String, Object> closeRoot = Payment.close(closeParams, merKey);
-				if (isAdapayCloseSucceeded(closeRoot)) {
-					return CloseOutcome.CLOSED;
-				}
-				Map<String, Object> afterQuery = Payment.query(paymentId, merKey);
-				if (isAdapayPaid(afterQuery)) {
-					return CloseOutcome.ALREADY_PAID;
-				}
-			} catch (BaseAdaPayException | RuntimeException ignored) {
+				return closeThenQuery(paymentId, merKey);
+			} catch (Exception ignored) {
 				return CloseOutcome.STILL_UNPAID;
 			}
+		}
+	}
+
+	private CloseOutcome closeOrQueryByOrderNo(Map<String, Object> cfg, String merKey, String tradeId)
+			throws Exception {
+		String appId = str(cfg.get("app_id"));
+		if (!StringUtils.hasText(appId)) {
+			return CloseOutcome.STILL_UNPAID;
+		}
+		Map<String, Object> queryParams = new LinkedHashMap<>();
+		queryParams.put("app_id", appId);
+		queryParams.put("order_no", tradeId);
+		Map<String, Object> listRoot = adapayChannelSdk.queryList(queryParams, merKey);
+		Map<String, Object> payment = firstPayment(listRoot, tradeId);
+		if (payment.isEmpty()) {
+			if (isAdapayTradeGone(listRoot)) {
+				return CloseOutcome.CLOSED;
+			}
+			if (hasAdapayError(listRoot)) {
+				return CloseOutcome.STILL_UNPAID;
+			}
+			return CloseOutcome.CLOSED;
+		}
+		if (isAdapayPaid(payment)) {
+			return CloseOutcome.ALREADY_PAID;
+		}
+		if (isAdapayTradeGone(payment) || isAdapayFailed(payment)) {
+			return CloseOutcome.CLOSED;
+		}
+		String foundId = firstNonBlank(str(payment.get("id")), str(payment.get("payment_id")));
+		if (!StringUtils.hasText(foundId)) {
+			return CloseOutcome.STILL_UNPAID;
+		}
+		return closeThenQuery(foundId, merKey);
+	}
+
+	private CloseOutcome closeThenQuery(String paymentId, String merKey) throws Exception {
+		Map<String, Object> closeParams = new LinkedHashMap<>();
+		closeParams.put("payment_id", paymentId);
+		Map<String, Object> closeRoot = adapayChannelSdk.close(closeParams, merKey);
+		if (isAdapayCloseSucceeded(closeRoot)) {
+			return CloseOutcome.CLOSED;
+		}
+		if (isAdapayTradeGone(closeRoot)) {
+			return CloseOutcome.CLOSED;
+		}
+		return queryCloseOutcome(paymentId, merKey);
+	}
+
+	private CloseOutcome queryCloseOutcome(String paymentId, String merKey) throws Exception {
+		Map<String, Object> queryRoot = adapayChannelSdk.query(paymentId, merKey);
+		if (isAdapayPaid(queryRoot)) {
+			return CloseOutcome.ALREADY_PAID;
+		}
+		if (isAdapayTradeGone(queryRoot) || isAdapayFailed(queryRoot)) {
+			return CloseOutcome.CLOSED;
+		}
+		if (isAdapayPending(queryRoot)) {
+			return CloseOutcome.STILL_UNPAID;
 		}
 		return CloseOutcome.STILL_UNPAID;
 	}
@@ -107,42 +162,78 @@ public class AdapayChannelCloseClient {
 				.orElse("");
 	}
 
-	private void configureMer(Map<String, Object> cfg, String merKey) throws BaseAdaPayException {
-		String liveKey = str(cfg.get("live_api_key"));
-		String testKey = str(cfg.get("test_api_key"));
-		String rsaPrivate = str(cfg.get("rsa_private_key"));
-		if (!StringUtils.hasText(rsaPrivate) || (!StringUtils.hasText(liveKey) && !StringUtils.hasText(testKey))) {
-			throw new IllegalStateException("missing adapay config");
-		}
-		Adapay.prodMode = prodMode;
-		MerConfig mc = new MerConfig();
-		mc.setApiKey(prodMode ? firstNonBlank(liveKey, testKey) : firstNonBlank(testKey, liveKey));
-		mc.setApiMockKey(testKey);
-		mc.setRSAPrivateKey(rsaPrivate);
-		try {
-			Adapay.addMerConfig(mc, merKey);
-		} catch (Exception e) {
-			throw new IllegalStateException("adapay mer config failed", e);
-		}
+	private static boolean isAdapayPaid(Map<String, Object> root) {
+		return "succeeded".equals(adapayStatus(root));
 	}
 
-	private static boolean isAdapayPaid(Map<String, Object> root) {
-		Map<String, Object> data = adapayData(root);
-		String status = str(data.get("status")).toLowerCase(Locale.ROOT);
-		return "succeeded".equals(status);
+	private static boolean isAdapayPending(Map<String, Object> root) {
+		return "pending".equals(adapayStatus(root));
+	}
+
+	private static boolean isAdapayFailed(Map<String, Object> root) {
+		return "failed".equals(adapayStatus(root)) && !hasAdapayError(root);
 	}
 
 	private static boolean isAdapayCloseSucceeded(Map<String, Object> root) {
-		if (root == null) {
+		if (root == null || hasAdapayError(root) || isAdapayTradeGone(root)) {
 			return false;
 		}
-		String topStatus = str(root.get("status")).toLowerCase(Locale.ROOT);
-		if ("succeeded".equals(topStatus) || "success".equals(topStatus)) {
+		String status = adapayStatus(root);
+		return "succeeded".equals(status) || "success".equals(status);
+	}
+
+	private static boolean isAdapayTradeGone(Map<String, Object> root) {
+		String code = adapayField(root, "error_code");
+		if ("payment_id_not_exists".equals(code)
+				|| "payment_order_not_exist".equals(code)
+				|| "payment_order_is_not_created".equals(code)
+				|| "payment_order_is_failed".equals(code)
+				|| "order_id_not_exists".equals(code)) {
 			return true;
 		}
-		Map<String, Object> data = adapayData(root);
-		String dataStatus = str(data.get("status")).toLowerCase(Locale.ROOT);
-		return "succeeded".equals(dataStatus);
+		String msg = adapayField(root, "error_msg");
+		return msg.contains("不存在") || msg.contains("未创建成功") || msg.contains("交易已失败");
+	}
+
+	private static boolean hasAdapayError(Map<String, Object> root) {
+		return StringUtils.hasText(adapayField(root, "error_code"))
+				|| StringUtils.hasText(adapayField(root, "error_msg"));
+	}
+
+	private static String adapayStatus(Map<String, Object> root) {
+		return adapayField(root, "status").toLowerCase(Locale.ROOT);
+	}
+
+	private static String adapayField(Map<String, Object> root, String key) {
+		if (root == null) {
+			return "";
+		}
+		String top = str(root.get(key));
+		if (StringUtils.hasText(top)) {
+			return top;
+		}
+		return str(adapayData(root).get(key));
+	}
+
+	@SuppressWarnings("unchecked")
+	private static Map<String, Object> firstPayment(Map<String, Object> root, String tradeId) {
+		Object payments = root == null ? null : root.get("payments");
+		if (payments == null) {
+			payments = adapayData(root).get("payments");
+		}
+		if (!(payments instanceof List<?> list) || list.isEmpty()) {
+			return Map.of();
+		}
+		for (Object item : list) {
+			if (item instanceof Map<?, ?> map) {
+				Map<String, Object> payment = (Map<String, Object>) map;
+				String orderNo = str(payment.get("order_no"));
+				if (!StringUtils.hasText(orderNo) || tradeId.equals(orderNo)) {
+					return payment;
+				}
+			}
+		}
+		return Map.of();
 	}
 
 	@SuppressWarnings("unchecked")

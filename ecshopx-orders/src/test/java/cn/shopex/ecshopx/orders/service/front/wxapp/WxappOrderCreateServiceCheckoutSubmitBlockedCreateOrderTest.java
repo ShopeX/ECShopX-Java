@@ -1,0 +1,105 @@
+package cn.shopex.ecshopx.orders.service.front.wxapp;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import cn.shopex.ecshopx.common.dispatch.SendPayOrdersRemindJobDispatchPublisher;
+import cn.shopex.ecshopx.common.distribution.DistributorGetInfoSimpleByDistributorIdPort;
+import cn.shopex.ecshopx.common.distribution.DistributorWhiteListCheckUserValidPort;
+import cn.shopex.ecshopx.common.port.order.OrderProcessLogPublishPort;
+import cn.shopex.ecshopx.companys.domain.CurrencyExchangeRate;
+import cn.shopex.ecshopx.companys.service.currency.CompanyDefaultCurrencyService;
+import cn.shopex.ecshopx.members.service.account.MemberAccountService;
+import cn.shopex.ecshopx.orders.service.epidemic.OrderEpidemicRegisterValidateService;
+import cn.shopex.ecshopx.orders.service.epidemic.OrderEpidemicRegisterWxappAfterOrderService;
+import cn.shopex.ecshopx.orders.service.payment.OrdersPaymentDoPaymentService;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import jakarta.servlet.http.HttpServletRequest;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+
+@ExtendWith(MockitoExtension.class)
+class WxappOrderCreateServiceCheckoutSubmitBlockedCreateOrderTest {
+
+	@Mock private WxappOrderSourceFromResolveService wxappOrderSourceFromResolveService;
+	@Mock private WxappOrderClientIpResolveService wxappOrderClientIpResolveService;
+	@Mock private OrderEpidemicRegisterValidateService orderEpidemicRegisterValidateService;
+	@Mock private OrderEpidemicRegisterWxappAfterOrderService orderEpidemicRegisterWxappAfterOrderService;
+	@Mock private WxappOrderSalespersonResolveService wxappOrderSalespersonResolveService;
+	@Mock private WxappOrderTypeRegistry wxappOrderTypeRegistry;
+	@Mock private MemberAccountService memberAccountService;
+	@Mock private OrdersPaymentDoPaymentService ordersPaymentDoPaymentService;
+	@Mock private DistributorGetInfoSimpleByDistributorIdPort distributorGetInfoSimpleByDistributorIdPort;
+	@Mock private CompanyDefaultCurrencyService companyDefaultCurrencyService;
+	@Mock private DistributorWhiteListCheckUserValidPort distributorWhiteListCheckUserValidPort;
+	@Mock private ObjectMapper objectMapper;
+	@Mock private SendPayOrdersRemindJobDispatchPublisher sendPayOrdersRemindJobDispatchPublisher;
+	@Mock private OrderProcessLogPublishPort orderProcessLogPublishPort;
+	@Mock private WxappOrderNewCreateResponsePayFieldsEnricher wxappOrderNewCreateResponsePayFieldsEnricher;
+	@Mock private HttpServletRequest httpServletRequest;
+
+	private WxappOrderCreateService service;
+
+	@BeforeEach
+	void setUp() {
+		service =
+				new WxappOrderCreateService(
+						wxappOrderSourceFromResolveService,
+						wxappOrderClientIpResolveService,
+						orderEpidemicRegisterValidateService,
+						orderEpidemicRegisterWxappAfterOrderService,
+						wxappOrderSalespersonResolveService,
+						wxappOrderTypeRegistry,
+						memberAccountService,
+						ordersPaymentDoPaymentService,
+						distributorGetInfoSimpleByDistributorIdPort,
+						companyDefaultCurrencyService,
+						distributorWhiteListCheckUserValidPort,
+						objectMapper,
+						sendPayOrdersRemindJobDispatchPublisher,
+						orderProcessLogPublishPort,
+						wxappOrderNewCreateResponsePayFieldsEnricher);
+		when(wxappOrderSourceFromResolveService.resolve(any(Long.class), any(), any()))
+				.thenReturn("wxapp");
+		when(wxappOrderClientIpResolveService.resolve(any())).thenReturn("127.0.0.1");
+		CurrencyExchangeRate rate = new CurrencyExchangeRate();
+		rate.setCurrency("CNY");
+		rate.setRate(1.0);
+		rate.setSymbol("￥");
+		when(companyDefaultCurrencyService.getCur(any(Long.class))).thenReturn(rate);
+	}
+
+	@Test
+	void continueBlockedFromRegistrySurfacesOnCreateOrderWithoutAutoPay() {
+		LinkedHashMap<String, Object> blockedResult = new LinkedHashMap<>();
+		blockedResult.put("checkout_continue_blocked", true);
+		blockedResult.put("old_order_id", "9002");
+		blockedResult.put("message", "上一笔已成交，当前修改因资源不足无法继续");
+		when(wxappOrderTypeRegistry.create(any())).thenReturn(blockedResult);
+
+		LinkedHashMap<String, Object> merged = new LinkedHashMap<>();
+		merged.put("company_id", 1L);
+		merged.put("user_id", 9L);
+		merged.put("order_type", "normal");
+		merged.put("pay_type", "wxpay");
+		Map<String, Object> auth = Map.of("user_id", 9L, "company_id", 1L);
+
+		Map<String, Object> out = service.createOrder(httpServletRequest, merged, auth);
+
+		verify(ordersPaymentDoPaymentService, never()).doPayment(any(), any(), any(Boolean.class));
+		verify(orderProcessLogPublishPort, never()).publish(any());
+		assertEquals(true, out.get("checkout_continue_blocked"));
+		assertEquals("9002", out.get("old_order_id"));
+		assertEquals(blockedResult.get("message"), out.get("message"));
+		assertFalse(out.containsKey("order_created"));
+	}
+}

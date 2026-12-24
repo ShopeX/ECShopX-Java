@@ -16,29 +16,40 @@
 
 package cn.shopex.ecshopx.kaquan.service.discount;
 
+import cn.shopex.ecshopx.common.order.CheckoutPayingCouponLockReadPort;
 import cn.shopex.ecshopx.kaquan.domain.UserDiscount;
 import cn.shopex.ecshopx.kaquan.mapper.UserDiscountMapper;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import java.util.Arrays;
+import java.util.List;
 import org.springframework.stereotype.Service;
 
 @Service
 public class UserDiscountValidCountForMemberService {
 
 	private final UserDiscountMapper userDiscountMapper;
+	private final CheckoutPayingCouponLockReadPort payingCouponLockReadPort;
 
-	public UserDiscountValidCountForMemberService(UserDiscountMapper userDiscountMapper) {
+	public UserDiscountValidCountForMemberService(
+			UserDiscountMapper userDiscountMapper, CheckoutPayingCouponLockReadPort payingCouponLockReadPort) {
 		this.userDiscountMapper = userDiscountMapper;
+		this.payingCouponLockReadPort = payingCouponLockReadPort;
 	}
 
 	public long countValidForMember(long companyId, long userId) {
 		int nowEpoch = (int) (System.currentTimeMillis() / 1000L);
+		List<Long> snapshotLockOrderIds = payingCouponLockReadPort.listPayingReservedOrderIds(companyId, userId);
 		LambdaQueryWrapper<UserDiscount> w = new LambdaQueryWrapper<UserDiscount>()
 				.eq(UserDiscount::getUserId, userId)
 				.eq(UserDiscount::getCompanyId, companyId)
 				.in(UserDiscount::getStatus, Arrays.asList(1, 10))
 				.gt(UserDiscount::getEndDate, nowEpoch)
-				.and(q -> q.isNull(UserDiscount::getLockOrderId).or().eq(UserDiscount::getLockOrderId, 0L));
+				.and(q -> {
+					q.isNull(UserDiscount::getLockOrderId).or().eq(UserDiscount::getLockOrderId, 0L);
+					if (snapshotLockOrderIds != null && !snapshotLockOrderIds.isEmpty()) {
+						q.or().in(UserDiscount::getLockOrderId, snapshotLockOrderIds);
+					}
+				});
 		Long c = userDiscountMapper.selectCount(w);
 		return c == null ? 0L : c.longValue();
 	}

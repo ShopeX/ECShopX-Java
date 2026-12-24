@@ -30,6 +30,7 @@ import java.security.SecureRandom;
 import java.util.Locale;
 import java.util.Map;
 import java.util.TreeMap;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Component;
@@ -49,16 +50,29 @@ public class WxpayChannelCloseClient {
 	private final ObjectMapper objectMapper;
 	private final PaymentSubjectDistributorIdPort paymentSubjectDistributorIdPort;
 	private final AlipayNotifyOrderSidePort alipayNotifyOrderSidePort;
+	private final WxpayChannelHttp wxpayChannelHttp;
 
+	@Autowired
 	public WxpayChannelCloseClient(
 			@Qualifier("companysRedisTemplate") StringRedisTemplate companysRedisTemplate,
 			ObjectMapper objectMapper,
 			PaymentSubjectDistributorIdPort paymentSubjectDistributorIdPort,
 			AlipayNotifyOrderSidePort alipayNotifyOrderSidePort) {
+		this(companysRedisTemplate, objectMapper, paymentSubjectDistributorIdPort, alipayNotifyOrderSidePort,
+				WxpayChannelCloseClient::postXml);
+	}
+
+	WxpayChannelCloseClient(
+			StringRedisTemplate companysRedisTemplate,
+			ObjectMapper objectMapper,
+			PaymentSubjectDistributorIdPort paymentSubjectDistributorIdPort,
+			AlipayNotifyOrderSidePort alipayNotifyOrderSidePort,
+			WxpayChannelHttp wxpayChannelHttp) {
 		this.companysRedisTemplate = companysRedisTemplate;
 		this.objectMapper = objectMapper;
 		this.paymentSubjectDistributorIdPort = paymentSubjectDistributorIdPort;
 		this.alipayNotifyOrderSidePort = alipayNotifyOrderSidePort;
+		this.wxpayChannelHttp = wxpayChannelHttp;
 	}
 
 	public CloseOutcome closeOrQuery(long companyId, String tradeId) {
@@ -85,7 +99,7 @@ public class WxpayChannelCloseClient {
 		closeParams.put("sign", signParams(closeParams, apiKey));
 		String closeXml = buildXml(closeParams);
 
-		String closeRespXml = postXml(WX_CLOSE_URL, closeXml);
+		String closeRespXml = wxpayChannelHttp.postXml(WX_CLOSE_URL, closeXml);
 		if (StringUtils.hasText(closeRespXml)) {
 			String returnCode = xmlText(closeRespXml, "return_code");
 			String resultCode = xmlText(closeRespXml, "result_code");
@@ -93,6 +107,9 @@ public class WxpayChannelCloseClient {
 				return CloseOutcome.CLOSED;
 			}
 			String errCode = xmlText(closeRespXml, "err_code");
+			if (isWxTradeGone(errCode, xmlText(closeRespXml, "err_code_des"))) {
+				return CloseOutcome.CLOSED;
+			}
 			if ("ORDERPAID".equals(errCode)) {
 				return queryPaidOutcome(cfg, servicer, apiKey, merchantId, tradeId);
 			}
@@ -102,39 +119,60 @@ public class WxpayChannelCloseClient {
 
 	private CloseOutcome queryPaidOutcome(
 			Map<String, Object> cfg, boolean servicer, String apiKey, String merchantId, String tradeId) {
-		String tradeState = queryTradeState(cfg, servicer, apiKey, merchantId, tradeId);
-		if ("SUCCESS".equals(tradeState)) {
-			return CloseOutcome.ALREADY_PAID;
-		}
-		return CloseOutcome.STILL_UNPAID;
+		return queryCloseOutcome(cfg, servicer, apiKey, merchantId, tradeId);
 	}
 
 	private CloseOutcome queryUnpaidOrPaidOutcome(
 			Map<String, Object> cfg, boolean servicer, String apiKey, String merchantId, String tradeId) {
-		String tradeState = queryTradeState(cfg, servicer, apiKey, merchantId, tradeId);
-		if ("SUCCESS".equals(tradeState)) {
+		return queryCloseOutcome(cfg, servicer, apiKey, merchantId, tradeId);
+	}
+
+	private CloseOutcome queryCloseOutcome(
+			Map<String, Object> cfg, boolean servicer, String apiKey, String merchantId, String tradeId) {
+		WxQuerySnapshot snapshot = queryTrade(cfg, servicer, apiKey, merchantId, tradeId);
+		if ("SUCCESS".equals(snapshot.tradeState)) {
 			return CloseOutcome.ALREADY_PAID;
+		}
+		if (isWxTradeGone(snapshot.errCode, snapshot.errDesc) || isWxTradeGone(snapshot.tradeState, "")) {
+			return CloseOutcome.CLOSED;
 		}
 		return CloseOutcome.STILL_UNPAID;
 	}
 
-	private String queryTradeState(
+	private WxQuerySnapshot queryTrade(
 			Map<String, Object> cfg, boolean servicer, String apiKey, String merchantId, String tradeId) {
 		TreeMap<String, String> q = baseWxParams(cfg, servicer, tradeId);
 		if (q.isEmpty()) {
-			return "";
+			return WxQuerySnapshot.unknown();
 		}
 		q.put("nonce_str", randomNonce());
 		q.put("sign", signParams(q, apiKey));
-		String respXml = postXml(WX_ORDER_QUERY_URL, buildXml(q));
+		String respXml = wxpayChannelHttp.postXml(WX_ORDER_QUERY_URL, buildXml(q));
 		if (!StringUtils.hasText(respXml)) {
-			return "";
+			return WxQuerySnapshot.unknown();
 		}
-		if (!"SUCCESS".equals(xmlText(respXml, "return_code"))
-				|| !"SUCCESS".equals(xmlText(respXml, "result_code"))) {
-			return "";
+		if (!"SUCCESS".equals(xmlText(respXml, "return_code"))) {
+			return WxQuerySnapshot.unknown();
 		}
-		return xmlText(respXml, "trade_state");
+		if (!"SUCCESS".equals(xmlText(respXml, "result_code"))) {
+			return new WxQuerySnapshot("", xmlText(respXml, "err_code"), xmlText(respXml, "err_code_des"));
+		}
+		return new WxQuerySnapshot(xmlText(respXml, "trade_state"), "", "");
+	}
+
+	private static boolean isWxTradeGone(String codeOrState, String message) {
+		String code = codeOrState == null ? "" : codeOrState.trim();
+		if ("ORDERNOTEXIST".equals(code) || "ORDERCLOSED".equals(code) || "CLOSED".equals(code) || "REVOKED".equals(code)) {
+			return true;
+		}
+		String msg = message == null ? "" : message;
+		return msg.contains("订单不存在") || msg.contains("订单已关闭");
+	}
+
+	private record WxQuerySnapshot(String tradeState, String errCode, String errDesc) {
+		private static WxQuerySnapshot unknown() {
+			return new WxQuerySnapshot("", "", "");
+		}
 	}
 
 	private TreeMap<String, String> baseWxParams(Map<String, Object> cfg, boolean servicer, String tradeId) {

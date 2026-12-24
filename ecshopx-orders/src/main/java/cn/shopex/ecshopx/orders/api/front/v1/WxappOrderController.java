@@ -130,6 +130,7 @@ import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontOrderNewBizFailEnvel
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontOrderNewBodyDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontOrderNewParam400EnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontOrderNewSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.orders.service.checkout.OrderCheckoutCashierViewService;
 import cn.shopex.ecshopx.orders.service.epidemic.OrderEpidemicRegisterFrontDelService;
 import cn.shopex.ecshopx.orders.service.front.wxapp.WxappOfflinePaymentUpdateVoucherService;
 import cn.shopex.ecshopx.orders.service.front.wxapp.WxappOfflinePaymentUploadVoucherService;
@@ -266,6 +267,8 @@ public class WxappOrderController {
 
 	private final WxappOrderZitiQrCodeService wxappOrderZitiQrCodeService;
 
+	private final OrderCheckoutCashierViewService orderCheckoutCashierViewService;
+
 	public WxappOrderController(
 			OrderEpidemicRegisterFrontDelService orderEpidemicRegisterFrontDelService,
 			WxappOfflinePaymentUploadVoucherService wxappOfflinePaymentUploadVoucherService,
@@ -290,7 +293,8 @@ public class WxappOrderController {
 			WxappGroupOrderDetailService wxappGroupOrderDetailService,
 			WxappOrderOfflineBackaccountService wxappOrderOfflineBackaccountService,
 			WxappOrderTrackerPullService wxappOrderTrackerPullService,
-			WxappOrderZitiQrCodeService wxappOrderZitiQrCodeService) {
+			WxappOrderZitiQrCodeService wxappOrderZitiQrCodeService,
+			OrderCheckoutCashierViewService orderCheckoutCashierViewService) {
 		this.orderEpidemicRegisterFrontDelService = orderEpidemicRegisterFrontDelService;
 		this.wxappOfflinePaymentUploadVoucherService = wxappOfflinePaymentUploadVoucherService;
 		this.wxappOfflinePaymentUpdateVoucherService = wxappOfflinePaymentUpdateVoucherService;
@@ -315,6 +319,7 @@ public class WxappOrderController {
 		this.wxappOrderOfflineBackaccountService = wxappOrderOfflineBackaccountService;
 		this.wxappOrderTrackerPullService = wxappOrderTrackerPullService;
 		this.wxappOrderZitiQrCodeService = wxappOrderZitiQrCodeService;
+		this.orderCheckoutCashierViewService = orderCheckoutCashierViewService;
 	}
 
 	@Operation(
@@ -3250,6 +3255,73 @@ public class WxappOrderController {
 	}
 
 	@Operation(
+			summary = "结算快照收银台",
+			description =
+					"鉴权面 front：@FrontAuth；company_id/user_id 取自登录 claims。"
+							+ "query order_id 为预留订单号、order_created 须为 false；仅返回当前会员 PAYING 前台结算快照的收银台字段，"
+							+ "不复用正式订单详情接口。",
+			operationId = "h5app.wxapp.checkout.cashier",
+			parameters = {
+				@Parameter(
+						in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+						name = "order_id",
+						required = true,
+						description = "预留订单号",
+						schema = @Schema(type = "string"),
+						example = "1001"),
+				@Parameter(
+						in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+						name = "order_created",
+						required = true,
+						description = "须为 false（先支付后创单）",
+						schema = @Schema(type = "string"),
+						example = "false")
+			})
+	@FrontAuth
+	@GetMapping(
+			value = "/checkout/cashier",
+			name = "结算快照收银台",
+			produces = MediaType.APPLICATION_JSON_VALUE)
+	public ResponseEntity<ApiResult<Object>> checkoutCashier(
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "order_id", required = false) String orderIdParam,
+			@Parameter(hidden = true) @RequestParam(value = "order_created", required = false) String orderCreatedParam) {
+		Object rawAuth = request.getAttribute(WxappMemberAuthAttributes.REQUEST_ATTR);
+		if (rawAuth == null) {
+			rawAuth = request.getAttribute(H5FrontAuthAttributes.H5_AUTH_CLAIMS);
+		}
+		if (!(rawAuth instanceof Map<?, ?> authRaw)) {
+			throw new UnauthorizedException("未登录");
+		}
+		Map<String, Object> auth = new LinkedHashMap<>();
+		for (Map.Entry<?, ?> e : authRaw.entrySet()) {
+			auth.put(String.valueOf(e.getKey()), e.getValue());
+		}
+		long companyId = longVal(auth.get("company_id"));
+		long userId = longVal(auth.get("user_id"));
+		if (companyId <= 0L || userId <= 0L) {
+			throw new UnauthorizedException("未登录");
+		}
+		if (!isFrontCheckoutNotCreated(orderCreatedParam)) {
+			throw new ResourceException("结算已失效，请重新提交结算");
+		}
+		long reservedOrderId = longVal(orderIdParam);
+		if (reservedOrderId <= 0L) {
+			throw new BadRequestException("缺少订单号");
+		}
+		Object data = orderCheckoutCashierViewService.view(companyId, userId, reservedOrderId);
+		return ResponseEntity.ok(ApiResult.ok(data));
+	}
+
+	private static boolean isFrontCheckoutNotCreated(String orderCreated) {
+		if (orderCreated == null) {
+			return false;
+		}
+		String raw = orderCreated.trim();
+		return "false".equalsIgnoreCase(raw) || "0".equals(raw);
+	}
+
+	@Operation(
 			summary = "获取凭证",
 			description =
 					"鉴权面 front：方法级 @FrontAuth（分组默认 FrontToken；拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；claims.disabled → 真实 403 Dingo 403001）；"
@@ -3956,7 +4028,7 @@ public class WxappOrderController {
 							+ "不处理 epidemic_register_info；promoter_user_id 显式归一。创单校验链同 /order（isCheck=true **落库**：订单/行/库存/积分/拼团/员工购）。"
 							+ "**自动支付分支**：请求 pay_type=point 且 total_fee=0 且非处方 → 本地积分完结（pay_status=true+trade_info）；paypal 返回通道形态。"
 							+ "主形态 data 恒 5 键 {order_id,pay_type,order_type,team_id,total_fee}；"
-							+ "后支付创单开关开启且命中范围时 data 含 order_created=false、checkout_params、checkout_order_data（无正式 order_id）。"
+							+ "后支付创单开关开启且命中范围时 data 含预留 order_id、order_created=false（正式订单尚未生成）。"
 							+ "副作用：创建订单全链写库 + 流程日志/支付提醒异步 dispatch。失败：嵌入 422（创单/自动支付段）/ 嵌入 400（身份证/推荐加购）。",
 			operationId = "h5app.wxapp.order_new.create",
 			requestBody =

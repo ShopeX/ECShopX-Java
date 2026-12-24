@@ -71,19 +71,9 @@ class OrderCheckoutPayThenCreateFlowTest {
 		}
 
 		@Test
-		void firstPayOccupiesThenBindsSnapshot() {
+		void payAfterSubmitBindsTradeWithoutOccupy() {
 			OrderCheckoutSnapshot snap = paying(11L, 100L, 1990);
-			when(snapshotService.findActive(anyLong(), anyLong(), any())).thenReturn(Optional.empty());
-			when(snapshotService.createPayingSnapshot(
-							eq(1L),
-							eq(9L),
-							eq(OrderCheckoutSnapshotStatus.SCOPE_FRONT),
-							eq("wxpay"),
-							eq(1990),
-							anyLong(),
-							anyString(),
-							anyString()))
-					.thenReturn(snap);
+			when(snapshotService.findFrontByReservedOrderId(1L, 9L, 100L)).thenReturn(Optional.of(snap));
 			when(paymentService.doPayment(any(), any(), eq(false)))
 					.thenReturn(Map.of("pay_status", false, "trade_id", "T9"));
 			payService.payFrontCheckout(
@@ -91,11 +81,11 @@ class OrderCheckoutPayThenCreateFlowTest {
 					Map.of(
 							"company_id", 1L,
 							"user_id", 9L,
+							"order_id", 100L,
+							"order_created", false,
 							"pay_type", "wxpay",
-							"total_fee", 1990,
-							"checkout_params", Map.of(),
-							"checkout_order_data", Map.of("total_fee", 1990)));
-			verify(resourceService).occupy(snap);
+							"total_fee", 1990));
+			verify(resourceService, never()).occupy(any());
 			verify(tradeMapper).update(eq(null), any());
 		}
 	}

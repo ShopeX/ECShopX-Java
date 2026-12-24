@@ -288,9 +288,7 @@ class OrdersPaymentDoPaymentServiceWxappSyncTradeFinishPublishTest {
 								mock(cn.shopex.ecshopx.common.resource.OrderCouponResourcePort.class),
 								mock(cn.shopex.ecshopx.common.resource.OrderPointResourcePort.class),
 								mock(cn.shopex.ecshopx.common.resource.OrderQuotaResourcePort.class)),
-						checkoutPayServiceProvider(),
-						null,
-						null);
+						checkoutPayServiceProvider());
 	}
 
 	@SuppressWarnings("unchecked")

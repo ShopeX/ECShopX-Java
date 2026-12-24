@@ -42,6 +42,11 @@ public class UserDiscountCardValidityEvaluator {
 
 	public void evaluate(long companyId, long userId, UserDiscountNewGetCardListRequest req, Map<Long, Map<String, Object>> items,
 			List<Map<String, Object>> cards) {
+		evaluate(companyId, userId, req, items, cards, 0L);
+	}
+
+	public void evaluate(long companyId, long userId, UserDiscountNewGetCardListRequest req, Map<Long, Map<String, Object>> items,
+			List<Map<String, Object>> cards, long checkoutLockOrderId) {
 		if (cards == null || cards.isEmpty()) {
 			return;
 		}
@@ -54,7 +59,7 @@ public class UserDiscountCardValidityEvaluator {
 				userDiscountCardMatchedAmountService.loadScopes(companyId, itemFees.keySet());
 		for (Map<String, Object> card : cards) {
 			String tagClass = computeTagClass(card, nowEpoch);
-			boolean valid = isCardCurrentlyValid(card, nowEpoch);
+			boolean valid = isCardCurrentlyValid(card, nowEpoch, checkoutLockOrderId);
 			String invalidDesc = initialInvalidDesc(tagClass);
 			card.put("valid", valid);
 			if (StringUtils.hasText(tagClass)) {
@@ -237,12 +242,14 @@ public class UserDiscountCardValidityEvaluator {
 		return s.contains(token);
 	}
 
-	private static boolean isCardCurrentlyValid(Map<String, Object> row, long nowEpoch) {
+	private static boolean isCardCurrentlyValid(Map<String, Object> row, long nowEpoch, long checkoutLockOrderId) {
 		int status = parseInt(first(row, "status"));
 		long begin = parseLong(first(row, "begin_date", "beginDate"));
 		long end = parseLong(first(row, "end_date", "endDate"));
 		long lockOrderId = parseLong(first(row, "lock_order_id", "lockOrderId"));
-		return (status == 1 || status == 4) && begin <= nowEpoch && end > nowEpoch && lockOrderId == 0L;
+		boolean unlockedOrCurrentCheckout = lockOrderId == 0L
+				|| (checkoutLockOrderId > 0L && lockOrderId == checkoutLockOrderId);
+		return (status == 1 || status == 4) && begin <= nowEpoch && end > nowEpoch && unlockedOrCurrentCheckout;
 	}
 
 	private static boolean isAllShops(Object relShops) {

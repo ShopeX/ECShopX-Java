@@ -44,6 +44,7 @@ import cn.shopex.ecshopx.dispatch.ListenerDispatchOptions;
 import cn.shopex.ecshopx.dispatch.RetryPolicy;
 import cn.shopex.ecshopx.members.service.account.MemberAccountService;
 import cn.shopex.ecshopx.orders.service.checkout.OrderCheckoutRestoreService;
+import cn.shopex.ecshopx.orders.service.checkout.OrderCheckoutSubmitService;
 import cn.shopex.ecshopx.orders.service.epidemic.OrderEpidemicRegisterValidateService;
 import cn.shopex.ecshopx.orders.service.setting.OrderValiditySettingRedisReadService;
 import cn.shopex.ecshopx.orders.service.epidemic.OrderEpidemicRegisterWxappAfterOrderService;
@@ -191,7 +192,11 @@ class WxappOrderCreateServiceCreateNewOrderNormalOrderAddDispatchPublishProbeTes
 						mock(cn.shopex.ecshopx.orders.service.normal.create.OrderPresaleCheckoutPreviewEnrichmentService.class),
 						mock(cn.shopex.ecshopx.orders.service.normal.create.NormalOrderPointDeductFormatter.class),
 						orderValiditySettingRedisReadService,
-						orderCheckoutRestoreService);
+						orderCheckoutRestoreService,
+						mock(OrderCheckoutSubmitService.class),
+						mock(cn.shopex.ecshopx.orders.service.checkout.OrderCheckoutSnapshotService.class),
+						mock(cn.shopex.ecshopx.orders.service.checkout.OrderCheckoutReplaceService.class),
+						objectMapper);
 		WxappPhysicalNormalOrderCreateSupport wxappPhysicalNormalOrderCreateSupport =
 				new WxappPhysicalNormalOrderCreateSupport(wxappNormalOrderCreateOrchestrator);
 		WxappNormalOrderCreateStrategy wxappNormalOrderCreateStrategy =

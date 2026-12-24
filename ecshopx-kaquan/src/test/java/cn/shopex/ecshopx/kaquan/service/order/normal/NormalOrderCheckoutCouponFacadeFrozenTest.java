@@ -52,7 +52,7 @@ class NormalOrderCheckoutCouponFacadeFrozenTest {
 	void explicitFrozenCouponIsNotApplied() {
 		when(adminUserCardListFacadeService.buildList(
 						anyLong(), anyLong(), anyLong(), anyLong(), anyString(), anyString(), anyString(),
-						anyBoolean(), anyInt(), anyInt(), any()))
+						anyBoolean(), anyInt(), anyInt(), any(), anyLong()))
 				.thenReturn(Map.of("list", new ArrayList<>(List.of(cashCard("FROZEN-1", 10000, 5469616000110278L)))));
 
 		NormalOrderCreateParams p = checkoutParams("FROZEN-1");
@@ -64,11 +64,33 @@ class NormalOrderCheckoutCouponFacadeFrozenTest {
 	}
 
 	@Test
+	@DisplayName("本结算占用的冻结券再次结算仍扣减")
+	void couponLockedByCurrentCheckoutIsStillApplied() {
+		Map<String, Object> frozen = cashCard("FROZEN-1", 10000, 5471579000500278L);
+		frozen.put("valid", false);
+		frozen.put("locked", true);
+		@SuppressWarnings("unchecked")
+		Map<String, Object> coupon = (Map<String, Object>) frozen.get("coupon");
+		coupon.put("valid", false);
+		when(adminUserCardListFacadeService.buildList(
+						anyLong(), anyLong(), anyLong(), anyLong(), anyString(), anyString(), anyString(),
+						anyBoolean(), anyInt(), anyInt(), any(), org.mockito.ArgumentMatchers.eq(5471579000500278L)))
+				.thenReturn(Map.of("list", new ArrayList<>(List.of(frozen))));
+
+		NormalOrderCreateParams p = checkoutParams("FROZEN-1");
+		p.getParams().put("checkout_lock_order_id", 5471579000500278L);
+		facade.applyOptimalCouponAndSilentDeduction(p);
+
+		assertThat(((Number) p.getOrderData().get("total_fee")).longValue()).isEqualTo(24900L);
+		assertThat(((Number) p.getOrderData().get("coupon_discount")).intValue()).isEqualTo(10000);
+	}
+
+	@Test
 	@DisplayName("自动选最优券跳过冻结券并使用下一张可用券")
 	void autoPickSkipsFrozenCoupon() {
 		when(adminUserCardListFacadeService.buildList(
 						anyLong(), anyLong(), anyLong(), anyLong(), anyString(), anyString(), anyString(),
-						anyBoolean(), anyInt(), anyInt(), any()))
+						anyBoolean(), anyInt(), anyInt(), any(), anyLong()))
 				.thenReturn(Map.of(
 						"list",
 						new ArrayList<>(List.of(

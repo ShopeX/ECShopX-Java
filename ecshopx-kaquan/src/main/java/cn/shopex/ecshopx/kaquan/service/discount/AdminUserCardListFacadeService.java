@@ -61,6 +61,14 @@ public class AdminUserCardListFacadeService {
 	public Map<String, Object> buildList(long companyId, long operatorId, long userId, long distributorId, String code,
 			String cardId, String amountRaw, boolean hasItemsParam, int pageNo, int pageSize,
 			Map<Long, CartItemMoneyRow> lineItemsInsteadOfOperatorCart) {
+		return buildList(companyId, operatorId, userId, distributorId, code, cardId, amountRaw, hasItemsParam, pageNo,
+				pageSize, lineItemsInsteadOfOperatorCart, 0L);
+	}
+
+	@SuppressWarnings("unchecked")
+	public Map<String, Object> buildList(long companyId, long operatorId, long userId, long distributorId, String code,
+			String cardId, String amountRaw, boolean hasItemsParam, int pageNo, int pageSize,
+			Map<Long, CartItemMoneyRow> lineItemsInsteadOfOperatorCart, long checkoutLockOrderId) {
 		Map<String, Object> filter = new LinkedHashMap<>();
 		filter.put("company_id", companyId);
 		filter.put("user_id", userId);
@@ -110,6 +118,9 @@ public class AdminUserCardListFacadeService {
 		if (!items.isEmpty()) {
 			filter.put("item_id", new ArrayList<>(items.keySet()));
 		}
+		if (checkoutLockOrderId > 0L) {
+			filter.put("checkout_lock_order_id", checkoutLockOrderId);
+		}
 		Map<String, Object> cardLists = userDiscountNewCardListService.loadPage(filter, pageNo, pageSize);
 		Object listObj = cardLists.get("list");
 		List<?> list = listObj instanceof List<?> l ? l : List.of();
@@ -128,9 +139,13 @@ public class AdminUserCardListFacadeService {
 			if (status == 4) {
 				cardMap.put("locked", true);
 			}
-			if (lockOrderIdOf(cardMap) != 0L) {
+			long lockOrderId = lockOrderIdOf(cardMap);
+			boolean lockedByCurrentCheckout = checkoutLockOrderId > 0L && lockOrderId == checkoutLockOrderId;
+			if (lockOrderId != 0L) {
 				cardMap.put("locked", true);
-				cardMap.put("valid", false);
+				if (!lockedByCurrentCheckout) {
+					cardMap.put("valid", false);
+				}
 			}
 			int begin = intVal(firstKey(cardMap, "begin_date"));
 			int end = intVal(firstKey(cardMap, "end_date"));
@@ -161,7 +176,7 @@ public class AdminUserCardListFacadeService {
 					coupon.put("valid", false);
 				}
 			}
-			if (lockOrderIdOf(cardMap) != 0L) {
+			if (lockOrderIdOf(cardMap) != 0L && !lockedByCurrentCheckout) {
 				cardMap.put("valid", false);
 				coupon.put("valid", false);
 			}

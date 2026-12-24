@@ -215,6 +215,24 @@ class OrdersTradeFinishReconcileServiceTest {
 	}
 
 	@Test
+	@DisplayName("结算快照支付成功但正式单尚未可见时，走 checkout 建单并入账")
+	void missingCheckoutOrderMarksPayed() {
+		OrdersTradeFinishReconcileService svc = service();
+		stubTradeLoad();
+		Trade checkoutTrade = successTrade(TRADE_ID, "deposit");
+		checkoutTrade.setSnapshotId(11L);
+		when(tradeMapper.selectById(TRADE_ID)).thenReturn(checkoutTrade);
+		when(normalOrdersMapper.selectOne(any())).thenReturn(null);
+		Map<String, Object> paySuccess = Map.of("order_id", ORDER_ID, "company_id", COMPANY_ID);
+		when(applyService.markPayedIfNeeded(any())).thenReturn(Optional.of(paySuccess));
+
+		Optional<Map<String, Object>> out = svc.reconcile(successPayload());
+
+		assertThat(out).contains(paySuccess);
+		verify(applyService).markPayedIfNeeded(any());
+	}
+
+	@Test
 	void casMissRetriesThenSucceeds() {
 		OrdersTradeFinishReconcileService svc = service();
 		stubTradeLoad();

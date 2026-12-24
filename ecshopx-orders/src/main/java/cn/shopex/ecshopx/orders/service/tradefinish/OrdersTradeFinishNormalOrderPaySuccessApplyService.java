@@ -50,6 +50,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
@@ -152,8 +153,15 @@ public class OrdersTradeFinishNormalOrderPaySuccessApplyService {
 	 * TX {@code afterCommit}: joining that already-committed TX and registering another {@code afterCommit}
 	 * never fires (Spring snapshots synchronizations before invoking them). A fresh TX commits PAYED, then
 	 * its own afterCommit publishes {@code TradeUpdate}.
+	 *
+	 * <p>{@link Isolation#READ_COMMITTED} is required because checkout materialize commits the formal
+	 * order in a nested {@code REQUIRES_NEW} transaction. Under MySQL REPEATABLE READ the first trade
+	 * lookup would hide that newly committed row and leave the order {@code NOTPAY}.
 	 */
-	@Transactional(propagation = Propagation.REQUIRES_NEW, rollbackFor = Exception.class)
+	@Transactional(
+			propagation = Propagation.REQUIRES_NEW,
+			isolation = Isolation.READ_COMMITTED,
+			rollbackFor = Exception.class)
 	public Optional<Map<String, Object>> markPayedIfNeeded(Map<String, Object> tradeFinishPayload) {
 		if (tradeFinishPayload == null || tradeFinishPayload.isEmpty()) {
 			return Optional.empty();
@@ -168,7 +176,9 @@ public class OrdersTradeFinishNormalOrderPaySuccessApplyService {
 			return Optional.empty();
 		}
 		String tradeSource = normalizeSourceType(tradeFinishPayload.get("trade_source_type"));
-		if (tradeSource.isEmpty() || !NORMAL_TRADE_SOURCE_TYPES.contains(tradeSource)) {
+		if (tradeSource.isEmpty()
+				|| (!NORMAL_TRADE_SOURCE_TYPES.contains(tradeSource)
+						&& !isCheckoutOrderPayTrade(tradeSource, tradeFinishPayload))) {
 			return Optional.empty();
 		}
 
@@ -688,6 +698,11 @@ public class OrdersTradeFinishNormalOrderPaySuccessApplyService {
 	private static boolean usesPlatformItemStock(NormalOrders order) {
 		Integer v = order.getUsesPlatformItemStock();
 		return v != null && v != 0;
+	}
+
+	private static boolean isCheckoutOrderPayTrade(String tradeSource, Map<String, Object> tradeFinishPayload) {
+		Long snapshotId = longFrom(tradeFinishPayload.get("snapshot_id"));
+		return "order_pay".equals(tradeSource) && snapshotId != null && snapshotId > 0L;
 	}
 
 	private static String normalizeSourceType(Object raw) {

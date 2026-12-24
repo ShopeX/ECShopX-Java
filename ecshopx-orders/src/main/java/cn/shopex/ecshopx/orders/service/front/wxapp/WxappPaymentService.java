@@ -34,6 +34,7 @@ import cn.shopex.ecshopx.orders.mapper.NormalOrdersMapper;
 import cn.shopex.ecshopx.orders.mapper.OrderAssociationsMapper;
 import cn.shopex.ecshopx.orders.service.admin.AdminNormalOrderDetailService;
 import cn.shopex.ecshopx.orders.service.admin.OrderAssociationEffectiveTypeService;
+import cn.shopex.ecshopx.orders.service.checkout.OrderCheckoutPayService;
 import cn.shopex.ecshopx.orders.service.payment.OrderPrescriptionPaymentGuardService;
 import cn.shopex.ecshopx.orders.service.payment.OrdersPaymentDoPaymentService;
 import cn.shopex.ecshopx.orders.service.payment.OrdersPaymentTradeQueryService;
@@ -53,11 +54,6 @@ import org.springframework.util.StringUtils;
 
 @Service
 public class WxappPaymentService {
-
-	static final String CHECKOUT_FIELD_PARAMS = "checkout_params";
-	static final String CHECKOUT_FIELD_ORDER_DATA = "checkout_order_data";
-	static final String CHECKOUT_FIELD_ACTION = "checkout_action";
-	static final String CHECKOUT_FIELD_OLD_ORDER_ID = "old_order_id";
 
 	private final DepositTradeWxappPaymentService depositTradeWxappPaymentService;
 	private final OrderAssociationsMapper orderAssociationsMapper;
@@ -115,7 +111,7 @@ public class WxappPaymentService {
 			auth.put("user_card_code", card);
 		}
 
-		boolean checkoutPayPath = shouldDelegateCheckoutPay(companyId, query);
+		boolean checkoutPayPath = shouldDelegateCheckoutPay(query);
 
 		if (isMissingOrderId(query.get("order_id")) && !checkoutPayPath) {
 			String poi = str(query.get("poiid"));
@@ -282,48 +278,11 @@ public class WxappPaymentService {
 			data.put("client_ip", clientIpFrom(query));
 		}
 
-		copyCheckoutPayFields(query, data);
 		return ordersPaymentDoPaymentService.doPayment(auth, data, isDiscount);
 	}
 
-	static void copyCheckoutPayFields(Map<String, Object> source, Map<String, Object> target) {
-		if (source == null || target == null) {
-			return;
-		}
-		copyCheckoutFieldIfPresent(source, target, CHECKOUT_FIELD_PARAMS);
-		copyCheckoutFieldIfPresent(source, target, CHECKOUT_FIELD_ORDER_DATA);
-		copyCheckoutFieldIfPresent(source, target, CHECKOUT_FIELD_ACTION);
-		copyCheckoutFieldIfPresent(source, target, CHECKOUT_FIELD_OLD_ORDER_ID);
-	}
-
-	static boolean hasCheckoutPayPayloads(Map<String, Object> input) {
-		return isCheckoutFieldPresent(input, CHECKOUT_FIELD_PARAMS)
-				&& isCheckoutFieldPresent(input, CHECKOUT_FIELD_ORDER_DATA);
-	}
-
-	private boolean shouldDelegateCheckoutPay(long companyId, Map<String, Object> input) {
-		if (!hasCheckoutPayPayloads(input)) {
-			return false;
-		}
-		if (isMissingOrderId(input.get("order_id"))) {
-			return true;
-		}
-		try {
-			long orderIdLong = parseOrderIdLong(input.get("order_id"));
-			return !formalOrderExists(companyId, orderIdLong);
-		} catch (BadRequestException e) {
-			return true;
-		}
-	}
-
-	private boolean formalOrderExists(long companyId, long orderIdLong) {
-		NormalOrders row =
-				normalOrdersMapper.selectOne(
-						new LambdaQueryWrapper<NormalOrders>()
-								.eq(NormalOrders::getCompanyId, companyId)
-								.eq(NormalOrders::getOrderId, orderIdLong)
-								.last("LIMIT 1"));
-		return row != null;
+	private boolean shouldDelegateCheckoutPay(Map<String, Object> input) {
+		return OrderCheckoutPayService.isFrontCheckoutPay(input);
 	}
 
 	private Map<String, Object> buildCheckoutDelegatedPaymentData(
@@ -331,23 +290,18 @@ public class WxappPaymentService {
 			Map<String, Object> authInfo,
 			long companyId,
 			String payType) {
-		Map<String, Object> orderData = checkoutOrderDataAsMap(mergedInput);
 		Map<String, Object> data = new LinkedHashMap<>();
 		data.put("company_id", companyId);
-		data.put("order_id", "");
-		data.put("order_id_numeric", 0L);
+		long orderIdLong = parseOrderIdLong(mergedInput.get("order_id"));
+		data.put("order_id", Long.toString(orderIdLong));
+		data.put("order_id_numeric", orderIdLong);
+		data.put("order_created", false);
 		data.put("pay_type", payType);
 		data.put("trade_source_type", "order_pay");
-		long userId = longOrZero(orderData.get("user_id"));
-		if (userId == 0L) {
-			userId = longOrZero(authInfo.get("user_id"));
-		}
-		data.put("user_id", userId);
-		data.put("distributor_id", longOrZero(orderData.get("distributor_id")));
-		data.put("shop_id", longOrZero(orderData.get("shop_id")));
-		data.put(
-				"mobile",
-				firstNonEmpty(str(orderData.get("mobile")), str(authInfo.get("mobile")), ""));
+		data.put("user_id", longOrZero(authInfo.get("user_id")));
+		data.put("distributor_id", 0L);
+		data.put("shop_id", 0L);
+		data.put("mobile", str(authInfo.get("mobile")));
 		data.put(
 				"open_id",
 				firstNonEmpty(str(authInfo.get("open_id")), str(mergedInput.get("open_id")), ""));
@@ -355,13 +309,12 @@ public class WxappPaymentService {
 				"wxa_appid",
 				firstNonEmpty(str(authInfo.get("wxapp_appid")), str(authInfo.get("wxa_appid")), ""));
 		data.put("authorizer_appid", str(authInfo.get("woa_appid")));
-		String title = str(orderData.get("title"));
-		data.put("body", title);
-		data.put("detail", title);
+		data.put("body", "");
+		data.put("detail", "");
 		data.put("return_url", str(mergedInput.get("return_url")));
 		data.put("client_ip", clientIpFrom(mergedInput));
-		int totalFee = resolveCheckoutFee(mergedInput, orderData, "total_fee");
-		int payFee = resolveCheckoutFee(mergedInput, orderData, "pay_fee");
+		int totalFee = parseTotalFeeInt(mergedInput.get("total_fee"));
+		int payFee = parseTotalFeeInt(mergedInput.get("pay_fee"));
 		if (payFee <= 0) {
 			payFee = totalFee;
 		}
@@ -373,52 +326,7 @@ public class WxappPaymentService {
 		} else {
 			data.put("pay_channel", "");
 		}
-		copyCheckoutPayFields(mergedInput, data);
 		return data;
-	}
-
-	@SuppressWarnings("unchecked")
-	private static Map<String, Object> checkoutOrderDataAsMap(Map<String, Object> input) {
-		if (input == null) {
-			return new LinkedHashMap<>();
-		}
-		Object raw = input.get(CHECKOUT_FIELD_ORDER_DATA);
-		if (raw instanceof Map<?, ?> m) {
-			return new LinkedHashMap<>((Map<String, Object>) m);
-		}
-		return new LinkedHashMap<>();
-	}
-
-	private static int resolveCheckoutFee(
-			Map<String, Object> mergedInput, Map<String, Object> orderData, String key) {
-		if (mergedInput.containsKey(key)) {
-			int fromRequest = parseTotalFeeInt(mergedInput.get(key));
-			if (fromRequest > 0) {
-				return fromRequest;
-			}
-		}
-		return parseTotalFeeInt(orderData.get(key));
-	}
-
-	private static boolean isCheckoutFieldPresent(Map<String, Object> input, String key) {
-		if (input == null || !input.containsKey(key)) {
-			return false;
-		}
-		Object raw = input.get(key);
-		if (raw instanceof Map<?, ?>) {
-			return true;
-		}
-		if (raw instanceof CharSequence cs) {
-			return StringUtils.hasText(cs.toString().trim());
-		}
-		return raw != null;
-	}
-
-	private static void copyCheckoutFieldIfPresent(
-			Map<String, Object> source, Map<String, Object> target, String key) {
-		if (source.containsKey(key)) {
-			target.put(key, source.get(key));
-		}
 	}
 
 	private static String firstNonEmpty(String a, String b, String c) {
@@ -612,7 +520,7 @@ public class WxappPaymentService {
 		}
 
 		long companyId = readCompanyIdStrict(authInfo);
-		if (shouldDelegateCheckoutPay(companyId, mergedInput)) {
+		if (shouldDelegateCheckoutPay(mergedInput)) {
 			String payType = resolveNormalBranchPayType(payTypeRaw, authCodeRaw);
 			Map<String, Object> data = buildCheckoutDelegatedPaymentData(mergedInput, authInfo, companyId, payType);
 			if (authCodePresent) {
@@ -910,7 +818,6 @@ public class WxappPaymentService {
 			data.put("pay_channel", "");
 		}
 
-		copyCheckoutPayFields(mergedInput, data);
 		return data;
 	}
 

@@ -19,10 +19,6 @@ package cn.shopex.ecshopx.payment.service.orderclose;
 import cn.shopex.ecshopx.common.port.order.TradeByIdReadPort;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.huifu.bspay.sdk.opps.client.BasePayClient;
-import com.huifu.bspay.sdk.opps.core.BasePay;
-import com.huifu.bspay.sdk.opps.core.config.MerConfig;
-import com.huifu.bspay.sdk.opps.core.exception.BasePayException;
 import com.huifu.bspay.sdk.opps.core.request.V2TradePaymentScanpayCloseRequest;
 import com.huifu.bspay.sdk.opps.core.request.V3TradePaymentScanpayQueryRequest;
 import java.nio.charset.StandardCharsets;
@@ -36,6 +32,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -50,17 +47,28 @@ public class BspayChannelCloseClient {
 	private final StringRedisTemplate companysRedisTemplate;
 	private final ObjectMapper objectMapper;
 	private final ObjectProvider<TradeByIdReadPort> tradeByIdReadPort;
+	private final BspayChannelSdk bspayChannelSdk;
 
 	@Value("${ecshopx.bspay.prod-mode:true}")
 	private boolean bspayProdMode;
 
+	@Autowired
 	public BspayChannelCloseClient(
 			@Qualifier("companysRedisTemplate") StringRedisTemplate companysRedisTemplate,
 			ObjectMapper objectMapper,
 			ObjectProvider<TradeByIdReadPort> tradeByIdReadPort) {
+		this(companysRedisTemplate, objectMapper, tradeByIdReadPort, new DefaultBspayChannelSdk());
+	}
+
+	BspayChannelCloseClient(
+			StringRedisTemplate companysRedisTemplate,
+			ObjectMapper objectMapper,
+			ObjectProvider<TradeByIdReadPort> tradeByIdReadPort,
+			BspayChannelSdk bspayChannelSdk) {
 		this.companysRedisTemplate = companysRedisTemplate;
 		this.objectMapper = objectMapper;
 		this.tradeByIdReadPort = tradeByIdReadPort;
+		this.bspayChannelSdk = bspayChannelSdk;
 	}
 
 	public CloseOutcome closeOrQuery(long companyId, String tradeId) {
@@ -68,7 +76,7 @@ public class BspayChannelCloseClient {
 			return CloseOutcome.STILL_UNPAID;
 		}
 		Map<String, Object> tradeRow = loadTradeRow(companyId, tradeId.trim());
-		String orgReqDate = str(tradeRow.get("bspay_req_date"));
+		String orgReqDate = resolveOrgReqDate(tradeRow);
 		if (!StringUtils.hasText(orgReqDate)) {
 			return CloseOutcome.STILL_UNPAID;
 		}
@@ -90,23 +98,37 @@ public class BspayChannelCloseClient {
 		String merKey = String.valueOf(companyId);
 		synchronized (BSPAY_MUTEX) {
 			try {
-				configureMer(sysId, productId, rsaMerchPrivate, rsaHuifuPublic, merKey);
-				Map<String, Object> queryData =
-						queryScanpay(sysId, orgReqDate, tradeId.trim(), transactionId, merKey);
-				if (isBsPayPaid(queryData)) {
-					return CloseOutcome.ALREADY_PAID;
-				}
-				if (closeScanpay(sysId, orgReqDate, tradeId.trim(), transactionId, merKey)) {
-					return CloseOutcome.CLOSED;
-				}
-				Map<String, Object> afterQuery =
-						queryScanpay(sysId, orgReqDate, tradeId.trim(), transactionId, merKey);
-				if (isBsPayPaid(afterQuery)) {
-					return CloseOutcome.ALREADY_PAID;
-				}
-			} catch (BasePayException | IllegalAccessException | RuntimeException ignored) {
+				bspayChannelSdk.configure(
+						sysId, productId, rsaMerchPrivate, rsaHuifuPublic, merKey, bspayProdMode);
+				return closeThenQuery(sysId, orgReqDate, tradeId.trim(), transactionId, merKey);
+			} catch (Exception ignored) {
 				return CloseOutcome.STILL_UNPAID;
 			}
+		}
+	}
+
+	private CloseOutcome closeThenQuery(
+			String sysId, String orgReqDate, String tradeId, String transactionId, String merKey)
+			throws Exception {
+		Map<String, Object> closeData = closeScanpayData(sysId, orgReqDate, tradeId, transactionId, merKey);
+		if (isBsPayCloseSucceeded(closeData)) {
+			return CloseOutcome.CLOSED;
+		}
+		if (isBsPayTradeGone(closeData)) {
+			return CloseOutcome.CLOSED;
+		}
+		return queryCloseOutcome(sysId, orgReqDate, tradeId, transactionId, merKey);
+	}
+
+	private CloseOutcome queryCloseOutcome(
+			String sysId, String orgReqDate, String tradeId, String transactionId, String merKey)
+			throws Exception {
+		Map<String, Object> queryData = queryScanpay(sysId, orgReqDate, tradeId, transactionId, merKey);
+		if (isBsPayPaid(queryData)) {
+			return CloseOutcome.ALREADY_PAID;
+		}
+		if (isBsPayTradeGone(queryData) || isBsPayFailed(queryData)) {
+			return CloseOutcome.CLOSED;
 		}
 		return CloseOutcome.STILL_UNPAID;
 	}
@@ -119,29 +141,13 @@ public class BspayChannelCloseClient {
 		return port.getByTradeId(tradeId, companyId).orElse(Map.of());
 	}
 
-	private void configureMer(
-			String sysId, String productId, String rsaMerchPrivate, String rsaHuifuPublic, String merKey) {
-		BasePay.prodMode = bspayProdMode ? BasePay.MODE_PROD : BasePay.MODE_TEST;
-		BasePay.debug = false;
-		MerConfig mc = new MerConfig();
-		mc.setSysId(sysId);
-		mc.setProcutId(productId);
-		mc.setRsaPrivateKey(rsaMerchPrivate);
-		mc.setRsaPublicKey(rsaHuifuPublic);
-		try {
-			BasePay.addMerConfig(mc, merKey);
-		} catch (Exception e) {
-			throw new IllegalStateException("bspay mer config failed", e);
-		}
-	}
-
-	private static Map<String, Object> queryScanpay(
+	private Map<String, Object> queryScanpay(
 			String sysId,
 			String orgReqDate,
 			String tradeId,
 			String transactionId,
 			String merKey)
-			throws BasePayException, IllegalAccessException {
+			throws Exception {
 		V3TradePaymentScanpayQueryRequest req = new V3TradePaymentScanpayQueryRequest();
 		req.setHuifuId(sysId);
 		req.setOrgReqDate(orgReqDate);
@@ -149,7 +155,7 @@ public class BspayChannelCloseClient {
 		if (StringUtils.hasText(transactionId)) {
 			req.setOrgHfSeqId(transactionId.trim());
 		}
-		Map<String, Object> resp = BasePayClient.request(req, merKey, false);
+		Map<String, Object> resp = bspayChannelSdk.request(req, merKey);
 		return extractDataPayload(resp);
 	}
 
@@ -167,15 +173,22 @@ public class BspayChannelCloseClient {
 		return req;
 	}
 
-	private static boolean closeScanpay(
+	private Map<String, Object> closeScanpayData(
 			String sysId, String orgReqDate, String tradeId, String transactionId, String merKey)
-			throws BasePayException, IllegalAccessException {
+			throws Exception {
 		V2TradePaymentScanpayCloseRequest req =
 				buildScanpayCloseRequest(sysId, orgReqDate, tradeId, transactionId);
-		Map<String, Object> resp = BasePayClient.request(req, merKey, false);
-		Map<String, Object> data = extractDataPayload(resp);
-		String respCode = Objects.toString(data.get("resp_code"), "");
-		return "00000000".equals(respCode);
+		Map<String, Object> resp = bspayChannelSdk.request(req, merKey);
+		return extractDataPayload(resp);
+	}
+
+	private static boolean isBsPayCloseSucceeded(Map<String, Object> data) {
+		if (data == null || data.isEmpty() || isBsPayTradeGone(data)) {
+			return false;
+		}
+		String respCode = Objects.toString(data.get("resp_code"), "").trim();
+		String transStat = Objects.toString(data.get("trans_stat"), "").trim();
+		return "00000000".equals(respCode) && (!StringUtils.hasText(transStat) || "S".equalsIgnoreCase(transStat));
 	}
 
 	private static boolean isBsPayPaid(Map<String, Object> data) {
@@ -183,6 +196,46 @@ public class BspayChannelCloseClient {
 			return false;
 		}
 		return "S".equalsIgnoreCase(Objects.toString(data.get("trans_stat"), "").trim());
+	}
+
+	private static boolean isBsPayFailed(Map<String, Object> data) {
+		if (data == null || data.isEmpty()) {
+			return false;
+		}
+		return "F".equalsIgnoreCase(Objects.toString(data.get("trans_stat"), "").trim());
+	}
+
+	private static boolean isBsPayTradeGone(Map<String, Object> data) {
+		if (data == null || data.isEmpty()) {
+			return false;
+		}
+		String respCode = Objects.toString(data.get("resp_code"), "").trim();
+		if ("20000004".equals(respCode) || "99010003".equals(respCode)) {
+			return true;
+		}
+		String desc = Objects.toString(data.get("resp_desc"), "");
+		return desc.contains("交易不存在") || desc.contains("订单不存在");
+	}
+
+	private static String resolveOrgReqDate(Map<String, Object> tradeRow) {
+		String orgReqDate = str(tradeRow.get("bspay_req_date"));
+		if (StringUtils.hasText(orgReqDate)) {
+			return orgReqDate;
+		}
+		String timeStart = str(tradeRow.get("time_start"));
+		if (!StringUtils.hasText(timeStart)) {
+			return "";
+		}
+		try {
+			long epoch = Long.parseLong(timeStart);
+			if (epoch > 10_000_000_000L) {
+				epoch = epoch / 1000L;
+			}
+			return LocalDate.ofInstant(java.time.Instant.ofEpochSecond(epoch), java.time.ZoneId.systemDefault())
+					.format(DateTimeFormatter.BASIC_ISO_DATE);
+		} catch (NumberFormatException ignored) {
+			return timeStart.length() >= 8 ? timeStart.substring(0, 8) : "";
+		}
 	}
 
 	@SuppressWarnings("unchecked")

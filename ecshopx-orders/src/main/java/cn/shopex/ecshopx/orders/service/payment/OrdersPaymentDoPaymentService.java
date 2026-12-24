@@ -25,13 +25,10 @@ import cn.shopex.ecshopx.companys.domain.CurrencyExchangeRate;
 import cn.shopex.ecshopx.companys.service.currency.CompanyDefaultCurrencyService;
 import cn.shopex.ecshopx.deposit.service.DepositTradeConsumeService;
 import cn.shopex.ecshopx.orders.domain.DistributionDistributorPeek;
-import cn.shopex.ecshopx.orders.domain.NormalOrders;
 import cn.shopex.ecshopx.orders.domain.Trade;
-import cn.shopex.ecshopx.orders.mapper.NormalOrdersMapper;
 import cn.shopex.ecshopx.orders.service.checkout.OrderCheckoutPayService;
 import cn.shopex.ecshopx.orders.service.checkout.OrderCheckoutSnapshotPresaleSupport;
 import cn.shopex.ecshopx.orders.service.checkout.OrderCheckoutTimeoutService;
-import cn.shopex.ecshopx.orders.service.setting.OrderValiditySettingRedisReadService;
 import cn.shopex.ecshopx.common.dispatch.OrdersTradeFinishDispatchPublisher;
 import cn.shopex.ecshopx.orders.mapper.DistributionDistributorPeekMapper;
 import cn.shopex.ecshopx.orders.mapper.TradeMapper;
@@ -67,6 +64,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
@@ -102,8 +100,6 @@ public class OrdersPaymentDoPaymentService {
 	private final PaymentSubjectDistributorIdPort paymentSubjectDistributorIdPort;
 	private final OrderPresalePaymentStateService presalePaymentStateService;
 	private final ObjectProvider<OrderCheckoutPayService> checkoutPayService;
-	private final OrderValiditySettingRedisReadService validitySettingReadService;
-	private final NormalOrdersMapper normalOrdersMapper;
 	private final ObjectProvider<OrderCheckoutTimeoutService> checkoutTimeoutService;
 
 	public OrdersPaymentDoPaymentService(
@@ -129,9 +125,7 @@ public class OrdersPaymentDoPaymentService {
 			ObjectProvider<VipGradeMembercardTradePaidPort> vipGradeMembercardTradePaidPort,
 			PaymentSubjectDistributorIdPort paymentSubjectDistributorIdPort,
 			OrderPresalePaymentStateService presalePaymentStateService,
-			ObjectProvider<OrderCheckoutPayService> checkoutPayService,
-			OrderValiditySettingRedisReadService validitySettingReadService,
-			NormalOrdersMapper normalOrdersMapper) {
+			ObjectProvider<OrderCheckoutPayService> checkoutPayService) {
 		this(
 				tradeMapper,
 				normalOrderNumericIdService,
@@ -156,11 +150,10 @@ public class OrdersPaymentDoPaymentService {
 				paymentSubjectDistributorIdPort,
 				presalePaymentStateService,
 				checkoutPayService,
-				validitySettingReadService,
-				normalOrdersMapper,
 				null);
 	}
 
+	@Autowired
 	public OrdersPaymentDoPaymentService(
 			TradeMapper tradeMapper,
 			NormalOrderNumericIdService normalOrderNumericIdService,
@@ -185,8 +178,6 @@ public class OrdersPaymentDoPaymentService {
 			PaymentSubjectDistributorIdPort paymentSubjectDistributorIdPort,
 			OrderPresalePaymentStateService presalePaymentStateService,
 			ObjectProvider<OrderCheckoutPayService> checkoutPayService,
-			OrderValiditySettingRedisReadService validitySettingReadService,
-			NormalOrdersMapper normalOrdersMapper,
 			ObjectProvider<OrderCheckoutTimeoutService> checkoutTimeoutService) {
 		this.tradeMapper = tradeMapper;
 		this.normalOrderNumericIdService = normalOrderNumericIdService;
@@ -211,15 +202,13 @@ public class OrdersPaymentDoPaymentService {
 		this.paymentSubjectDistributorIdPort = paymentSubjectDistributorIdPort;
 		this.presalePaymentStateService = presalePaymentStateService;
 		this.checkoutPayService = checkoutPayService;
-		this.validitySettingReadService = validitySettingReadService;
-		this.normalOrdersMapper = normalOrdersMapper;
 		this.checkoutTimeoutService = checkoutTimeoutService;
 	}
 
 	public Map<String, Object> doPayment(Map<String, Object> authInfo, Map<String, Object> data, boolean unusedFalse) {
 		long companyId = longVal(data.get("company_id"));
 		OrderCheckoutPayService checkoutPay = checkoutPayService == null ? null : checkoutPayService.getIfAvailable();
-		if (checkoutPay != null && shouldDelegateToCheckoutPay(companyId, data)) {
+		if (checkoutPay != null && shouldDelegateToCheckoutPay(data)) {
 			return checkoutPay.payFrontCheckout(authInfo, data);
 		}
 		try {
@@ -329,9 +318,6 @@ public class OrdersPaymentDoPaymentService {
 		String nodeType = platformOrderId > 0
 				? presalePaymentStateService.resolveTradeNodeType(companyId, platformOrderId, payFee, payType)
 				: null;
-		if (nodeType == null) {
-			nodeType = OrderCheckoutSnapshotPresaleSupport.resolveTradeNodeTypeFromCheckoutData(data);
-		}
 		if (nodeType == null) {
 			long checkoutSnapshotId = longVal(data.get("checkout_snapshot_id"));
 			Object snapOrderData = data.get("checkout_snapshot_order_data");
@@ -1013,35 +999,8 @@ public class OrdersPaymentDoPaymentService {
 		}
 	}
 
-	private boolean shouldDelegateToCheckoutPay(long companyId, Map<String, Object> data) {
-		if (!data.containsKey("checkout_params") || !data.containsKey("checkout_order_data")) {
-			return false;
-		}
-		if (validitySettingReadService == null || !validitySettingReadService.createOrderAfterPayEnabled(companyId)) {
-			return false;
-		}
-		String orderId = str(data.get("order_id"));
-		if (!StringUtils.hasText(orderId)) {
-			return true;
-		}
-		long orderIdLong = longVal(orderId);
-		if (orderIdLong <= 0) {
-			return true;
-		}
-		return !formalOrderExists(companyId, orderIdLong);
-	}
-
-	private boolean formalOrderExists(long companyId, long orderIdLong) {
-		if (normalOrdersMapper == null) {
-			return false;
-		}
-		NormalOrders row =
-				normalOrdersMapper.selectOne(
-						new LambdaQueryWrapper<NormalOrders>()
-								.eq(NormalOrders::getCompanyId, companyId)
-								.eq(NormalOrders::getOrderId, orderIdLong)
-								.last("LIMIT 1"));
-		return row != null;
+	private boolean shouldDelegateToCheckoutPay(Map<String, Object> data) {
+		return OrderCheckoutPayService.isFrontCheckoutPay(data);
 	}
 
 	private static Map<String, Object> buildTradeInfoMap(String orderId, String tradeId, String tradeSourceType) {

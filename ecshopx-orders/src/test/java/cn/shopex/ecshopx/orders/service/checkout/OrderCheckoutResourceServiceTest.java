@@ -4,6 +4,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -29,6 +30,7 @@ class OrderCheckoutResourceServiceTest {
 	@Mock private OrderPointResourcePort pointPort;
 	@Mock private OrderQuotaResourcePort quotaPort;
 	@Mock private OrderResourceLineFactory lineFactory;
+	@Mock private OrderCheckoutSnapshotService snapshotService;
 	@InjectMocks private OrderCheckoutResourceService service;
 
 	@Test
@@ -52,6 +54,48 @@ class OrderCheckoutResourceServiceTest {
 		verify(couponPort).confirmCoupon(1L, 9L, 100L);
 		verify(pointPort).confirmPoint(1L, 9L, 100L, 20);
 		verify(quotaPort).confirmQuota(1L, 100L);
+	}
+
+	@Test
+	void payingReleaseUnconfirmedReleasesPorts() {
+		OrderCheckoutSnapshot snap = snapshot();
+		snap.setStatus(OrderCheckoutSnapshotStatus.PAYING);
+		when(lineFactory.fromCreateParams(any())).thenReturn(List.of());
+		when(lineFactory.pointOf(any())).thenReturn(20);
+		service.releaseUnconfirmed(snap);
+		verify(stockPort).releaseStock(eq(1L), eq(100L), anyList());
+		verify(couponPort).releaseCoupon(1L, 9L, 100L, false);
+		verify(pointPort).releasePoint(1L, 9L, 100L, 20, false);
+		verify(quotaPort).releaseQuota(eq(1L), eq(9L), eq(100L), anyList());
+	}
+
+	@Test
+	void payFailedRetryableReleaseUnconfirmedSkipsAlreadyReleasedResources() {
+		OrderCheckoutSnapshot snap = snapshot();
+		snap.setStatus(OrderCheckoutSnapshotStatus.PAY_FAILED_RETRYABLE);
+		service.releaseUnconfirmed(snap);
+		verify(stockPort, never()).releaseStock(eq(1L), eq(100L), anyList());
+		verify(couponPort, never()).releaseCoupon(1L, 9L, 100L, false);
+		verify(pointPort, never()).releasePoint(1L, 9L, 100L, 20, false);
+		verify(quotaPort, never()).releaseQuota(eq(1L), eq(9L), eq(100L), anyList());
+	}
+
+	@Test
+	void timedOutReleaseUnconfirmedSkipsAlreadyReleasedResources() {
+		OrderCheckoutSnapshot snap = snapshot();
+		snap.setStatus(OrderCheckoutSnapshotStatus.TIMED_OUT);
+		service.releaseUnconfirmed(snap);
+		verify(stockPort, never()).releaseStock(eq(1L), eq(100L), anyList());
+		verify(couponPort, never()).releaseCoupon(1L, 9L, 100L, false);
+	}
+
+	@Test
+	void voidedReleaseUnconfirmedSkipsAlreadyReleasedResources() {
+		OrderCheckoutSnapshot snap = snapshot();
+		snap.setStatus(OrderCheckoutSnapshotStatus.VOIDED);
+		service.releaseUnconfirmed(snap);
+		verify(stockPort, never()).releaseStock(eq(1L), eq(100L), anyList());
+		verify(couponPort, never()).releaseCoupon(1L, 9L, 100L, false);
 	}
 
 	private static OrderCheckoutSnapshot snapshot() {

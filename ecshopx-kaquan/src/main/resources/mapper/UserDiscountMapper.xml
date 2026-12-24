@@ -20,7 +20,12 @@
 				<foreach collection="f.statuses" item="st" open="(" separator="," close=")">#{st}</foreach>
 				AND kudc.begin_date &lt;= #{f.nowEpoch}
 				AND kudc.end_date &gt; #{f.nowEpoch}
-				AND (kudc.lock_order_id IS NULL OR kudc.lock_order_id = 0)
+				AND (
+					kudc.lock_order_id IS NULL OR kudc.lock_order_id = 0
+					<if test="f.checkoutLockOrderId != null and f.checkoutLockOrderId &gt; 0">
+						OR kudc.lock_order_id = #{f.checkoutLockOrderId}
+					</if>
+				)
 			</otherwise>
 		</choose>
 		<if test="f.code != null and f.code != ''">
@@ -60,7 +65,13 @@
 			<when test='f.statusFilterMode == "TAB1"'>
 				AND kudc.status IN (1, 4, 10)
 				AND kudc.end_date &gt; #{f.nowEpoch}
-				AND (kudc.lock_order_id IS NULL OR kudc.lock_order_id = 0)
+				AND (
+					kudc.lock_order_id IS NULL OR kudc.lock_order_id = 0
+					<if test="f.snapshotLockOrderIds != null and f.snapshotLockOrderIds.size() &gt; 0">
+						OR kudc.lock_order_id IN
+						<foreach collection="f.snapshotLockOrderIds" item="oid" open="(" separator="," close=")">#{oid}</foreach>
+					</if>
+				)
 			</when>
 			<when test='f.statusFilterMode == "TAB2"'>
 				AND (
@@ -69,13 +80,23 @@
 						kudc.status IN (1, 4)
 						AND kudc.lock_order_id IS NOT NULL
 						AND kudc.lock_order_id &lt;&gt; 0
+						<if test="f.snapshotLockOrderIds != null and f.snapshotLockOrderIds.size() &gt; 0">
+							AND kudc.lock_order_id NOT IN
+							<foreach collection="f.snapshotLockOrderIds" item="oid" open="(" separator="," close=")">#{oid}</foreach>
+						</if>
 					)
 				)
 			</when>
 			<when test='f.statusFilterMode == "TAB3"'>
 				AND kudc.status IN (1, 5, 6)
 				AND kudc.end_date &lt; #{f.nowEpoch}
-				AND (kudc.lock_order_id IS NULL OR kudc.lock_order_id = 0)
+				AND (
+					kudc.lock_order_id IS NULL OR kudc.lock_order_id = 0
+					<if test="f.snapshotLockOrderIds != null and f.snapshotLockOrderIds.size() &gt; 0">
+						OR kudc.lock_order_id IN
+						<foreach collection="f.snapshotLockOrderIds" item="oid" open="(" separator="," close=")">#{oid}</foreach>
+					</if>
+				)
 			</when>
 		</choose>
 		<if test="f.scopeTypeAll == null || f.scopeTypeAll == false">

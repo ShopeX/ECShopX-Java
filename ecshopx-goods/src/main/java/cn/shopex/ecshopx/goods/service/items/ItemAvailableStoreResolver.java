@@ -59,12 +59,15 @@ public class ItemAvailableStoreResolver {
 				distributorId = longVal(ctx.get("distributor_id"), 0L);
 			}
 			if (itemId > 0L) {
+				int publicAvailable;
 				if ("ziti".equalsIgnoreCase(receiptType) || "merchant".equalsIgnoreCase(receiptType)) {
-					return Math.max(0, onlineRuleInventoryService.storePoolSellable(companyId, distributorId, itemId));
+					publicAvailable = onlineRuleInventoryService.storePoolSellable(companyId, distributorId, itemId);
+				} else {
+					publicAvailable = onlineRuleInventoryService.mergedSellable(
+							onlineRuleInventoryService.effectiveSource(companyId, distributorId, itemId),
+							companyId, distributorId, itemId);
 				}
-				return Math.max(0, onlineRuleInventoryService.mergedSellable(
-						onlineRuleInventoryService.effectiveSource(companyId, distributorId, itemId),
-						companyId, distributorId, itemId));
+				return CheckoutOwnOccupySupport.addBackFromLine(publicAvailable, ctx, receiptType);
 			}
 			return availableOf(ctx, "store", "store_frozen");
 		}

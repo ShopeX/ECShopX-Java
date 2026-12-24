@@ -282,4 +282,160 @@ class CheckoutCartLogisticsSupplierStoreClampServiceTest {
 		org.mockito.Mockito.verifyNoInteractions(supplierItemStoreService);
 	}
 
+	@Test
+	void logistics_addsBackOwnPayingOccupyWhenPublicSellableIsZero() {
+		Map<String, Object> line = new HashMap<>();
+		line.put("item_id", 6773L);
+		line.put("item_name", "冲锋衣");
+		line.put("num", 1);
+		line.put("distributor_id", 129L);
+		line.put("store", 9);
+		line.put("is_checked", true);
+		List<Map<String, Object>> valid = new ArrayList<>();
+		valid.add(line);
+		EffectiveSource src = new EffectiveSource(true, true, true, EffectiveSource.SOURCE_GLOBAL);
+		when(onlineRuleInventoryService.effectiveSource(38L, 129L, 6773L)).thenReturn(src);
+		when(onlineRuleInventoryService.mergedSellable(src, 38L, 129L, 6773L)).thenReturn(0);
+		Map<String, Object> occupy = new HashMap<>();
+		occupy.put("item_id", 6773L);
+		occupy.put("num", 1);
+		occupy.put("store_pool_num", 1);
+		occupy.put("store_pool_split_persisted", true);
+		Map<String, Object> input = new HashMap<>();
+		input.put("receipt_type", "logistics");
+		input.put("checkout_occupy_fingerprint", "6773x1");
+		input.put("checkout_occupy_items", List.of(occupy));
+
+		List<Map<String, Object>> tips = service.clampIfNeeded(
+				38L, true, input, valid, new ArrayList<>(), Map.of());
+
+		assertTrue(tips.isEmpty());
+		assertEquals(1, line.get("num"));
+		assertEquals(1, valid.size());
+	}
+
+	@Test
+	void logistics_ownOccupyDoesNotCoverExtraCartQty() {
+		Map<String, Object> line = new HashMap<>();
+		line.put("item_id", 6773L);
+		line.put("item_name", "冲锋衣");
+		line.put("num", 2);
+		line.put("distributor_id", 129L);
+		line.put("store", 9);
+		line.put("is_checked", true);
+		List<Map<String, Object>> valid = new ArrayList<>();
+		valid.add(line);
+		EffectiveSource src = new EffectiveSource(true, true, true, EffectiveSource.SOURCE_GLOBAL);
+		when(onlineRuleInventoryService.effectiveSource(38L, 129L, 6773L)).thenReturn(src);
+		when(onlineRuleInventoryService.mergedSellable(src, 38L, 129L, 6773L)).thenReturn(0);
+		Map<String, Object> occupy = new HashMap<>();
+		occupy.put("item_id", 6773L);
+		occupy.put("num", 1);
+		occupy.put("store_pool_num", 1);
+		occupy.put("store_pool_split_persisted", true);
+		Map<String, Object> input = new HashMap<>();
+		input.put("receipt_type", "logistics");
+		input.put("checkout_occupy_fingerprint", "6773x1");
+		input.put("checkout_occupy_items", List.of(occupy));
+
+		List<Map<String, Object>> tips = service.clampIfNeeded(
+				38L, true, input, valid, new ArrayList<>(), Map.of());
+
+		assertEquals(1, tips.size());
+		assertEquals(1, tips.get(0).get("available_num"));
+		assertEquals(1, line.get("num"));
+	}
+
+	@Test
+	void logistics_changedGoodsDoesNotAddBackOwnOccupy() {
+		Map<String, Object> line = new HashMap<>();
+		line.put("item_id", 6773L);
+		line.put("item_name", "冲锋衣");
+		line.put("num", 1);
+		line.put("distributor_id", 129L);
+		line.put("store", 9);
+		line.put("is_checked", true);
+		List<Map<String, Object>> valid = new ArrayList<>();
+		valid.add(line);
+		List<Map<String, Object>> invalid = new ArrayList<>();
+		EffectiveSource src = new EffectiveSource(true, true, true, EffectiveSource.SOURCE_GLOBAL);
+		when(onlineRuleInventoryService.effectiveSource(38L, 129L, 6773L)).thenReturn(src);
+		when(onlineRuleInventoryService.mergedSellable(src, 38L, 129L, 6773L)).thenReturn(0);
+		Map<String, Object> occupy = new HashMap<>();
+		occupy.put("item_id", 100L);
+		occupy.put("num", 1);
+		Map<String, Object> input = new HashMap<>();
+		input.put("receipt_type", "logistics");
+		input.put("checkout_occupy_fingerprint", "100x1");
+		input.put("checkout_occupy_items", List.of(occupy));
+
+		List<Map<String, Object>> tips = service.clampIfNeeded(
+				38L, true, input, valid, invalid, Map.of());
+
+		assertEquals(1, tips.size());
+		assertEquals(0, tips.get(0).get("available_num"));
+		assertTrue(valid.isEmpty());
+	}
+
+	@Test
+	void ziti_addsBackOnlyPersistedStorePoolOccupy() {
+		Map<String, Object> line = new HashMap<>();
+		line.put("item_id", 6773L);
+		line.put("item_name", "冲锋衣");
+		line.put("num", 1);
+		line.put("distributor_id", 129L);
+		line.put("store", 9);
+		line.put("is_checked", true);
+		List<Map<String, Object>> valid = new ArrayList<>();
+		valid.add(line);
+		when(onlineRuleInventoryService.storePoolSellable(38L, 129L, 6773L)).thenReturn(0);
+		Map<String, Object> occupy = new HashMap<>();
+		occupy.put("item_id", 6773L);
+		occupy.put("num", 1);
+		occupy.put("store_pool_num", 0);
+		occupy.put("store_pool_split_persisted", true);
+		Map<String, Object> input = new HashMap<>();
+		input.put("receipt_type", "ziti");
+		input.put("checkout_occupy_fingerprint", "6773x1");
+		input.put("checkout_occupy_items", List.of(occupy));
+		List<Map<String, Object>> invalid = new ArrayList<>();
+
+		List<Map<String, Object>> tips = service.clampIfNeeded(
+				38L, true, input, valid, invalid, Map.of());
+
+		assertEquals(1, tips.size());
+		assertEquals(0, tips.get(0).get("available_num"));
+		assertTrue(valid.isEmpty());
+	}
+
+	@Test
+	void ziti_addsBackPersistedStorePoolOccupyWhenPublicSellableIsZero() {
+		Map<String, Object> line = new HashMap<>();
+		line.put("item_id", 6773L);
+		line.put("item_name", "冲锋衣");
+		line.put("num", 1);
+		line.put("distributor_id", 129L);
+		line.put("store", 9);
+		line.put("is_checked", true);
+		List<Map<String, Object>> valid = new ArrayList<>();
+		valid.add(line);
+		when(onlineRuleInventoryService.storePoolSellable(38L, 129L, 6773L)).thenReturn(0);
+		Map<String, Object> occupy = new HashMap<>();
+		occupy.put("item_id", 6773L);
+		occupy.put("num", 1);
+		occupy.put("store_pool_num", 1);
+		occupy.put("store_pool_split_persisted", true);
+		Map<String, Object> input = new HashMap<>();
+		input.put("receipt_type", "ziti");
+		input.put("checkout_occupy_fingerprint", "6773x1");
+		input.put("checkout_occupy_items", List.of(occupy));
+
+		List<Map<String, Object>> tips = service.clampIfNeeded(
+				38L, true, input, valid, new ArrayList<>(), Map.of());
+
+		assertTrue(tips.isEmpty());
+		assertEquals(1, line.get("num"));
+		assertEquals(1, valid.size());
+	}
+
 }

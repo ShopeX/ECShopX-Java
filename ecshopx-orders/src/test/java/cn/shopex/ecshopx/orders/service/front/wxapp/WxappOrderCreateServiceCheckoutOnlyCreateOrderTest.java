@@ -3,6 +3,7 @@ package cn.shopex.ecshopx.orders.service.front.wxapp;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -88,8 +89,16 @@ class WxappOrderCreateServiceCheckoutOnlyCreateOrderTest {
 
 		LinkedHashMap<String, Object> checkoutResult = new LinkedHashMap<>();
 		checkoutResult.put("order_created", false);
+		checkoutResult.put("order_id", "1001");
 		checkoutResult.put("pay_type", "wxpay");
 		checkoutResult.put("total_fee", 1990);
+		checkoutResult.put("snapshot_id", 11L);
+		checkoutResult.put("title", "结算商品");
+		checkoutResult.put("items", List.of(Map.of("item_id", 1, "num", 1)));
+		checkoutResult.put("discount_fee", 0);
+		checkoutResult.put("freight_fee", 100);
+		checkoutResult.put("pay_status", "NOTPAY");
+		checkoutResult.put("pay_fee", 1990);
 		checkoutResult.put(
 				"checkout_params",
 				Map.of("order_type", "normal", "company_id", 1L, "user_id", 9L, "pay_type", "wxpay"));
@@ -113,7 +122,15 @@ class WxappOrderCreateServiceCheckoutOnlyCreateOrderTest {
 		verify(orderProcessLogPublishPort, never()).publish(any());
 		assertEquals(false, out.get("order_created"));
 		assertFalse(out.containsKey("trade_id"));
-		assertEquals(checkoutResult.get("checkout_params"), out.get("checkout_params"));
-		assertEquals(checkoutResult.get("checkout_order_data"), out.get("checkout_order_data"));
+		assertFalse(out.containsKey("checkout_params"));
+		assertFalse(out.containsKey("checkout_order_data"));
+		assertFalse(out.containsKey("snapshot_id"));
+		assertFalse(out.containsKey("title"));
+		assertFalse(out.containsKey("items"));
+		assertFalse(out.containsKey("discount_fee"));
+		assertFalse(out.containsKey("freight_fee"));
+		assertFalse(out.containsKey("pay_status"));
+		assertFalse(out.containsKey("pay_fee"));
+		verify(wxappOrderNewCreateResponsePayFieldsEnricher, never()).enrich(anyLong(), any());
 	}
 }

@@ -6,8 +6,10 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 import cn.shopex.ecshopx.common.dispatch.NormalOrderAddDispatchPublisher;
 import cn.shopex.ecshopx.common.dispatch.OrdersDispatchEventNames;
@@ -29,10 +31,13 @@ import cn.shopex.ecshopx.dispatch.DispatchMessage;
 import cn.shopex.ecshopx.dispatch.DispatchMessageType;
 import cn.shopex.ecshopx.dispatch.DispatchMode;
 import cn.shopex.ecshopx.dispatch.DispatchOptions;
+import cn.shopex.ecshopx.dispatch.InMemoryDispatchMessageRecorder;
 import cn.shopex.ecshopx.dispatch.InMemoryDispatchRegistry;
 import cn.shopex.ecshopx.dispatch.ListenerDispatchOptions;
 import cn.shopex.ecshopx.dispatch.RetryPolicy;
 import cn.shopex.ecshopx.orders.service.checkout.OrderCheckoutRestoreService;
+import cn.shopex.ecshopx.orders.service.checkout.OrderCheckoutSubmitService;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import cn.shopex.ecshopx.orders.service.normal.create.NormalOrderCreateState;
 import cn.shopex.ecshopx.orders.service.setting.OrderValiditySettingRedisReadService;
 import jakarta.servlet.http.HttpServletRequest;
@@ -40,6 +45,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
+import org.mockito.ArgumentMatchers;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -93,6 +99,9 @@ class WxappNormalOrderCreateOrchestratorNormalOrderAddDispatchPublishProbeTest {
 	@Mock
 	private OrderCheckoutRestoreService orderCheckoutRestoreService;
 
+	@Mock
+	private OrderCheckoutSubmitService orderCheckoutSubmitService;
+
 	private DispatchFacade dispatchFacade;
 
 	private DispatchCore dispatchCore;
@@ -101,6 +110,8 @@ class WxappNormalOrderCreateOrchestratorNormalOrderAddDispatchPublishProbeTest {
 
 	@BeforeEach
 	void setUp() {
+		when(orderValiditySettingRedisReadService.createOrderAfterPayEnabled(ArgumentMatchers.anyLong()))
+				.thenReturn(false);
 		dispatchCore = mock(DispatchCore.class);
 		InMemoryDispatchRegistry registry = new InMemoryDispatchRegistry();
 		registry.registerEventListener(
@@ -108,7 +119,9 @@ class WxappNormalOrderCreateOrchestratorNormalOrderAddDispatchPublishProbeTest {
 				LISTENER_NAME,
 				ListenerDispatchOptions.async("default", null),
 				payload -> {});
-		dispatchFacade = new DispatchFacade(dispatchCore, new DispatchFanOutPlanner(registry));
+		dispatchFacade =
+				new DispatchFacade(
+						dispatchCore, new DispatchFanOutPlanner(registry), new InMemoryDispatchMessageRecorder(16));
 		NormalOrderAddDispatchPublisher publisher =
 				payload ->
 						dispatchFacade.publishEvent(
@@ -143,7 +156,13 @@ class WxappNormalOrderCreateOrchestratorNormalOrderAddDispatchPublishProbeTest {
 						org.mockito.Mockito.mock(
 								cn.shopex.ecshopx.orders.service.normal.create.NormalOrderPointDeductFormatter.class),
 						orderValiditySettingRedisReadService,
-						orderCheckoutRestoreService);
+						orderCheckoutRestoreService,
+						orderCheckoutSubmitService,
+						org.mockito.Mockito.mock(
+								cn.shopex.ecshopx.orders.service.checkout.OrderCheckoutSnapshotService.class),
+						org.mockito.Mockito.mock(
+								cn.shopex.ecshopx.orders.service.checkout.OrderCheckoutReplaceService.class),
+						new ObjectMapper());
 	}
 
 	@Test
@@ -169,6 +188,16 @@ class WxappNormalOrderCreateOrchestratorNormalOrderAddDispatchPublishProbeTest {
 		HttpServletRequest request = mock(HttpServletRequest.class);
 		orchestrator.create(state, request, "normal");
 
+		verify(orderCheckoutSubmitService, never())
+				.submitFront(
+						ArgumentMatchers.anyLong(),
+						ArgumentMatchers.anyLong(),
+						ArgumentMatchers.any(),
+						ArgumentMatchers.anyInt(),
+						ArgumentMatchers.any(),
+						ArgumentMatchers.any(),
+						ArgumentMatchers.any(),
+						ArgumentMatchers.any());
 		List<DispatchMessage> published = dispatchFacade.publishedMessages();
 		assertEquals(1, published.size());
 		assertEquals(LISTENER_NAME, published.get(0).listenerName());

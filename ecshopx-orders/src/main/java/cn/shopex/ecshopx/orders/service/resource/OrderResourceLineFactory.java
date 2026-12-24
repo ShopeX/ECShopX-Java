@@ -132,7 +132,7 @@ public class OrderResourceLineFactory {
 				if (orderItemType.isEmpty()) {
 					orderItemType = gift ? "gift" : "normal";
 				}
-				lines.add(new OrderResourceLine(
+				OrderResourceLine resourceLine = new OrderResourceLine(
 						orderItemId,
 						itemId,
 						qty,
@@ -144,7 +144,12 @@ public class OrderResourceLineFactory {
 						lineOrderClass,
 						presale,
 						gift,
-						orderItemType));
+						orderItemType);
+				boolean dualPool = "DUAL".equalsIgnoreCase(poolType) || "MERGED".equalsIgnoreCase(poolType);
+				if (dualPool && truthy(line.get("store_pool_split_persisted"))) {
+					resourceLine.setStorePoolSplitPersisted(true);
+				}
+				lines.add(resourceLine);
 			}
 		}
 		appendLimitLines(lines, od, orderDistributorId);

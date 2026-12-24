@@ -60,25 +60,6 @@ public final class OrderCheckoutSnapshotPresaleSupport {
 		return node.asText().trim();
 	}
 
-	/** 正式单尚未落库时，从支付请求里的 {@code checkout_order_data} 推断预售节点类型。 */
-	public static String resolveTradeNodeTypeFromCheckoutData(java.util.Map<String, Object> paymentData) {
-		if (paymentData == null) {
-			return null;
-		}
-		Object raw = paymentData.get("checkout_order_data");
-		String json = null;
-		if (raw instanceof String s) {
-			json = s;
-		} else if (raw instanceof java.util.Map<?, ?>) {
-			try {
-				json = MAPPER.writeValueAsString(raw);
-			} catch (Exception e) {
-				return null;
-			}
-		}
-		return resolveTradeNodeTypeFromOrderDataJson(json);
-	}
-
 	/** 从结账快照已保存的 {@code order_data_json} 推断预售节点类型。 */
 	public static String resolveTradeNodeTypeFromOrderDataJson(String orderDataJson) {
 		JsonNode root = readRoot(orderDataJson);

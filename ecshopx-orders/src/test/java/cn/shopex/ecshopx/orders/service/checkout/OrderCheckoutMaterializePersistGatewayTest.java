@@ -1,10 +1,14 @@
 package cn.shopex.ecshopx.orders.service.checkout;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import org.mockito.ArgumentCaptor;
+
+import cn.shopex.ecshopx.common.order.normal.NormalOrderCreateParams;
 import cn.shopex.ecshopx.common.order.normal.OrderCreateEmployeePurchaseExtendPort;
 import cn.shopex.ecshopx.common.order.normal.OrderCreateGroupsExtendPort;
 import cn.shopex.ecshopx.common.order.normal.OrderCreateMemberTaskExtendPort;
@@ -72,5 +76,24 @@ class OrderCheckoutMaterializePersistGatewayTest {
 		when(normalOrdersMapper.selectOne(any(Wrapper.class))).thenReturn(new NormalOrders());
 		gateway.persistReservedOrder(snap);
 		verify(orderCreatePersistencePort, never()).persistOrder(any());
+	}
+
+	@Test
+	@SuppressWarnings("unchecked")
+	void persistReservedOrderUsesReservedOrderIdAsFormalOrderId() {
+		OrderCheckoutSnapshot snap = new OrderCheckoutSnapshot();
+		snap.setCompanyId(38L);
+		snap.setUserId(278L);
+		snap.setReservedOrderId(5471741000080278L);
+		snap.setParamsJson("{\"company_id\":38,\"user_id\":278}");
+		snap.setOrderDataJson("{\"company_id\":38,\"user_id\":278,\"pay_type\":\"deposit\"}");
+		when(normalOrdersMapper.selectOne(any(Wrapper.class))).thenReturn(null);
+		when(orderResourceLineFactory.fromCreateParams(any())).thenReturn(java.util.List.of());
+
+		gateway.persistReservedOrder(snap);
+
+		ArgumentCaptor<NormalOrderCreateParams> captor = ArgumentCaptor.forClass(NormalOrderCreateParams.class);
+		verify(orderCreatePersistencePort).persistOrder(captor.capture());
+		assertThat(captor.getValue().getOrderData().get("order_id")).isEqualTo(5471741000080278L);
 	}
 }

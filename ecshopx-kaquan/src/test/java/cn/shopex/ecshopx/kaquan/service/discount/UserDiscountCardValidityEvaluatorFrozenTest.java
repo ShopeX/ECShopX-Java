@@ -55,6 +55,18 @@ class UserDiscountCardValidityEvaluatorFrozenTest {
 	}
 
 	@Test
+	@DisplayName("本结算 PAYING 快照占用的券仍可用")
+	void couponLockedByCurrentCheckoutStaysValid() {
+		Map<String, Object> card = cashCard(5471686000570278L);
+		List<Map<String, Object>> cards = new ArrayList<>();
+		cards.add(card);
+
+		evaluator.evaluate(38L, 278L, pickerRequest(), cartItems(), cards, 5471686000570278L);
+
+		assertThat(card.get("valid")).isEqualTo(true);
+	}
+
+	@Test
 	@DisplayName("未冻结且在有效期内的券仍可用")
 	void unlockedCouponStaysValid() {
 		Map<String, Object> card = cashCard(0L);

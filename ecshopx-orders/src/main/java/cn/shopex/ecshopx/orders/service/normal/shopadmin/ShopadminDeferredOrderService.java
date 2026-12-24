@@ -218,7 +218,11 @@ public class ShopadminDeferredOrderService {
 		try {
 			payResult = ordersPaymentDoPaymentService.doPayment(authInfo, payData, false);
 		} catch (RuntimeException e) {
-			orderCheckoutTimeoutService.markPayFailedRetryable(snap);
+			try {
+				orderCheckoutTimeoutService.markPayFailedRetryable(snap);
+			} catch (RuntimeException releaseEx) {
+				e.addSuppressed(releaseEx);
+			}
 			throw e;
 		}
 		if (OrderCheckoutPayService.isExplicitSyncPayFailure(payResult)) {

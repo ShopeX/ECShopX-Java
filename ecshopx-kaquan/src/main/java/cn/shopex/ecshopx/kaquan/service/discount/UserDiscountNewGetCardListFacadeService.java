@@ -16,6 +16,7 @@
 
 package cn.shopex.ecshopx.kaquan.service.discount;
 
+import cn.shopex.ecshopx.common.order.CheckoutPayingCouponLockReadPort;
 import cn.shopex.ecshopx.common.util.ValuePresence;
 import cn.shopex.ecshopx.companys.domain.CurrencyExchangeRate;
 import cn.shopex.ecshopx.companys.service.currency.CompanyDefaultCurrencyService;
@@ -35,17 +36,20 @@ public class UserDiscountNewGetCardListFacadeService {
 	private final UserDiscountCardValidityEvaluator userDiscountCardValidityEvaluator;
 	private final UserDiscountNewGetCardListResponseFormatter responseFormatter;
 	private final CompanyDefaultCurrencyService companyDefaultCurrencyService;
+	private final CheckoutPayingCouponLockReadPort payingCouponLockReadPort;
 
 	public UserDiscountNewGetCardListFacadeService(UserDiscountValidItemsResolver userDiscountValidItemsResolver,
 			UserDiscountNewCardListService userDiscountNewCardListService,
 			UserDiscountCardValidityEvaluator userDiscountCardValidityEvaluator,
 			UserDiscountNewGetCardListResponseFormatter responseFormatter,
-			CompanyDefaultCurrencyService companyDefaultCurrencyService) {
+			CompanyDefaultCurrencyService companyDefaultCurrencyService,
+			CheckoutPayingCouponLockReadPort payingCouponLockReadPort) {
 		this.userDiscountValidItemsResolver = userDiscountValidItemsResolver;
 		this.userDiscountNewCardListService = userDiscountNewCardListService;
 		this.userDiscountCardValidityEvaluator = userDiscountCardValidityEvaluator;
 		this.responseFormatter = responseFormatter;
 		this.companyDefaultCurrencyService = companyDefaultCurrencyService;
+		this.payingCouponLockReadPort = payingCouponLockReadPort;
 	}
 
 	@SuppressWarnings("unchecked")
@@ -79,6 +83,13 @@ public class UserDiscountNewGetCardListFacadeService {
 
 		boolean validRequired = req.isValidRequired();
 		filter.put("valid_only", validRequired);
+		long checkoutLockOrderId = 0L;
+		if (req.isCheckoutRequired()) {
+			checkoutLockOrderId = payingCouponLockReadPort.findFrontPayingReservedOrderId(companyId, userId);
+			if (checkoutLockOrderId > 0L) {
+				filter.put("checkout_lock_order_id", checkoutLockOrderId);
+			}
+		}
 		if (validRequired) {
 			Map<Long, Map<String, Object>> validItems = userDiscountValidItemsResolver.resolve(companyId, userId, req);
 			if (!validItems.isEmpty()) {
@@ -86,14 +97,14 @@ public class UserDiscountNewGetCardListFacadeService {
 			}
 			Map<String, Object> page = userDiscountNewCardListService.loadPage(filter, req.getPageNo(), req.getPageSize());
 			List<Map<String, Object>> list = castCardList(page.get("list"));
-			userDiscountCardValidityEvaluator.evaluate(companyId, userId, req, validItems, list);
+			userDiscountCardValidityEvaluator.evaluate(companyId, userId, req, validItems, list, checkoutLockOrderId);
 			list = retainUsableCards(page, list);
 			return newGetCardListBody(companyId, page, list);
 		}
 
 		Map<String, Object> page = userDiscountNewCardListService.loadPage(filter, req.getPageNo(), req.getPageSize());
 		List<Map<String, Object>> list = castCardList(page.get("list"));
-		userDiscountCardValidityEvaluator.evaluate(companyId, userId, req, Map.of(), list);
+		userDiscountCardValidityEvaluator.evaluate(companyId, userId, req, Map.of(), list, checkoutLockOrderId);
 		return newGetCardListBody(companyId, page, list);
 	}
 

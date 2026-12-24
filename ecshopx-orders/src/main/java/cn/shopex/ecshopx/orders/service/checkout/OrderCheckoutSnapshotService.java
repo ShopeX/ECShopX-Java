@@ -7,6 +7,7 @@ import cn.shopex.ecshopx.orders.service.excard.NormalOrderNumericIdService;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -111,6 +112,21 @@ public class OrderCheckoutSnapshotService {
 		return rows.stream().filter(row -> !isTerminalShopadminRow(row.getStatus())).findFirst();
 	}
 
+	public Optional<OrderCheckoutSnapshot> findFrontByReservedOrderId(
+			long companyId, long userId, long reservedOrderId) {
+		List<OrderCheckoutSnapshot> rows =
+				mapper.selectList(
+						new LambdaQueryWrapper<OrderCheckoutSnapshot>()
+								.eq(OrderCheckoutSnapshot::getCompanyId, companyId)
+								.eq(OrderCheckoutSnapshot::getUserId, userId)
+								.eq(OrderCheckoutSnapshot::getReservedOrderId, reservedOrderId)
+								.eq(OrderCheckoutSnapshot::getScope, OrderCheckoutSnapshotStatus.SCOPE_FRONT)
+								.orderByDesc(OrderCheckoutSnapshot::getCreatedAt));
+		return rows.stream()
+				.filter(row -> OrderCheckoutSnapshotStatus.SCOPE_FRONT.equals(row.getScope()))
+				.findFirst();
+	}
+
 	public OrderCheckoutSnapshot createOrReuseShopadminPayingSnapshot(
 			long companyId,
 			long userId,
@@ -206,6 +222,40 @@ public class OrderCheckoutSnapshotService {
 		return snap;
 	}
 
+	public List<Long> listPayingReservedOrderIds(long companyId, long userId) {
+		List<OrderCheckoutSnapshot> rows = mapper.selectList(
+				new LambdaQueryWrapper<OrderCheckoutSnapshot>()
+						.select(OrderCheckoutSnapshot::getReservedOrderId)
+						.eq(OrderCheckoutSnapshot::getCompanyId, companyId)
+						.eq(OrderCheckoutSnapshot::getUserId, userId)
+						.eq(OrderCheckoutSnapshot::getStatus, OrderCheckoutSnapshotStatus.PAYING));
+		List<Long> ids = new ArrayList<>();
+		for (OrderCheckoutSnapshot row : rows) {
+			Long reservedOrderId = row.getReservedOrderId();
+			if (reservedOrderId != null && reservedOrderId > 0L && !ids.contains(reservedOrderId)) {
+				ids.add(reservedOrderId);
+			}
+		}
+		return ids;
+	}
+
+	public long findFrontPayingReservedOrderId(long companyId, long userId) {
+		List<OrderCheckoutSnapshot> rows = mapper.selectList(
+				new LambdaQueryWrapper<OrderCheckoutSnapshot>()
+						.select(OrderCheckoutSnapshot::getReservedOrderId)
+						.eq(OrderCheckoutSnapshot::getCompanyId, companyId)
+						.eq(OrderCheckoutSnapshot::getUserId, userId)
+						.eq(OrderCheckoutSnapshot::getScope, OrderCheckoutSnapshotStatus.SCOPE_FRONT)
+						.eq(OrderCheckoutSnapshot::getStatus, OrderCheckoutSnapshotStatus.PAYING)
+						.orderByDesc(OrderCheckoutSnapshot::getCreatedAt)
+						.last("LIMIT 1"));
+		if (rows.isEmpty() || rows.get(0).getReservedOrderId() == null) {
+			return 0L;
+		}
+		long reservedOrderId = rows.get(0).getReservedOrderId();
+		return reservedOrderId > 0L ? reservedOrderId : 0L;
+	}
+
 	public Optional<OrderCheckoutSnapshot> findActive(long companyId, long userId, String scope) {
 		List<OrderCheckoutSnapshot> rows = mapper.selectList(new LambdaQueryWrapper<OrderCheckoutSnapshot>()
 				.eq(OrderCheckoutSnapshot::getCompanyId, companyId)
@@ -247,16 +297,6 @@ public class OrderCheckoutSnapshotService {
 		patch.setParamsJson(paramsJson);
 		patch.setUpdatedAt(Instant.now().getEpochSecond());
 		mapper.updateById(patch);
-	}
-
-	public OrderCheckoutSnapshot requireByTradeId(String tradeId) {
-		OrderCheckoutSnapshot snap = mapper.selectOne(new LambdaQueryWrapper<OrderCheckoutSnapshot>()
-				.eq(OrderCheckoutSnapshot::getTradeId, tradeId)
-				.last("LIMIT 1"));
-		if (snap == null) {
-			throw new ResourceException("支付单不存在");
-		}
-		return snap;
 	}
 
 	public OrderCheckoutSnapshot requireBySnapshotId(long snapshotId) {

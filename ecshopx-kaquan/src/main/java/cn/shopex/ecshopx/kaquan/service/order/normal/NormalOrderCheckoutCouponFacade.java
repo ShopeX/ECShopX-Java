@@ -198,7 +198,7 @@ public class NormalOrderCheckoutCouponFacade {
 		Map<String, Object> lists =
 				adminUserCardListFacadeService.buildList(
 						companyId, operatorId, userId, distributorId, code, "", String.valueOf(totalBefore), true, 1, 50,
-						couponLineItemsInsteadOfOperatorCart(pr, cartMoney));
+						couponLineItemsInsteadOfOperatorCart(pr, cartMoney), checkoutLockOrderId(pr));
 		Object listObj = lists.get("list");
 		if (!(listObj instanceof List<?> raw)) {
 			return null;
@@ -209,7 +209,7 @@ public class NormalOrderCheckoutCouponFacade {
 			}
 			@SuppressWarnings("unchecked")
 			Map<String, Object> row = (Map<String, Object>) m;
-			if (!isCardUsable(row)) {
+			if (!isCardUsable(row, pr)) {
 				continue;
 			}
 			return row;
@@ -228,7 +228,7 @@ public class NormalOrderCheckoutCouponFacade {
 		Map<String, Object> lists =
 				adminUserCardListFacadeService.buildList(
 						companyId, operatorId, userId, distributorId, "", "", String.valueOf(totalBefore), true, 1, 50,
-						couponLineItemsInsteadOfOperatorCart(pr, cartMoney));
+						couponLineItemsInsteadOfOperatorCart(pr, cartMoney), checkoutLockOrderId(pr));
 		Object listObj = lists.get("list");
 		if (!(listObj instanceof List<?> raw)) {
 			return null;
@@ -241,7 +241,7 @@ public class NormalOrderCheckoutCouponFacade {
 			}
 			@SuppressWarnings("unchecked")
 			Map<String, Object> row = (Map<String, Object>) m;
-			if (!isCardUsable(row)) {
+			if (!isCardUsable(row, pr)) {
 				continue;
 			}
 			long saving = estimateSavingFen(row, totalBefore, cartMoney, companyId);
@@ -270,15 +270,39 @@ public class NormalOrderCheckoutCouponFacade {
 		return cartMoney;
 	}
 
-	private static boolean isCardUsable(Map<String, Object> row) {
-		if (Boolean.FALSE.equals(row.get("valid"))) {
-			return false;
+	private static boolean isCardUsable(Map<String, Object> row, Map<String, Object> pr) {
+		long lockOrderId = lockOrderIdOf(row);
+		boolean lockedByCurrentCheckout =
+				lockOrderId != 0L && lockOrderId == checkoutLockOrderId(pr);
+		if (!lockedByCurrentCheckout) {
+			if (Boolean.FALSE.equals(row.get("valid"))) {
+				return false;
+			}
+			Object coupon = row.get("coupon");
+			if (coupon instanceof Map<?, ?> cm && Boolean.FALSE.equals(cm.get("valid"))) {
+				return false;
+			}
+			return lockOrderId == 0L;
 		}
-		Object coupon = row.get("coupon");
-		if (coupon instanceof Map<?, ?> cm && Boolean.FALSE.equals(cm.get("valid"))) {
-			return false;
+		return true;
+	}
+
+	private static long checkoutLockOrderId(Map<String, Object> pr) {
+		if (pr == null) {
+			return 0L;
 		}
-		return lockOrderIdOf(row) == 0L;
+		Object raw = pr.get("checkout_lock_order_id");
+		if (raw instanceof Number n) {
+			return n.longValue();
+		}
+		if (raw == null) {
+			return 0L;
+		}
+		try {
+			return Long.parseLong(String.valueOf(raw).trim());
+		} catch (NumberFormatException e) {
+			return 0L;
+		}
 	}
 
 	private static long lockOrderIdOf(Map<String, Object> row) {

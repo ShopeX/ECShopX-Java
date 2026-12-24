@@ -123,6 +123,40 @@ class OrderResourceLineFactoryTest {
 	}
 
 	@Test
+	void dualSnapshotLineRestoresPersistedStoreSplitIncludingZero() {
+		when(onlineInventoryRuleConsumerPort.isOnlineInventoryRuleConsumerEnabled(COMPANY)).thenReturn(true);
+		NormalOrderCreateParams mixed = logisticsParams(10004L, 0L, true);
+		@SuppressWarnings("unchecked")
+		Map<String, Object> storePart = ((List<Map<String, Object>>) mixed.getOrderData().get("items")).get(0);
+		storePart.put("store_pool_num", 1);
+		storePart.put("store_pool_split_persisted", true);
+
+		OrderResourceLine restored = stockLine(factory.fromCreateParams(mixed));
+		assertThat(restored.getPoolType()).isEqualTo("DUAL");
+		assertThat(restored.getStorePoolNum()).isEqualTo(1);
+		assertThat(restored.isStorePoolSplitPersisted()).isTrue();
+
+		NormalOrderCreateParams warehouseOnly = logisticsParams(10004L, 0L, true);
+		@SuppressWarnings("unchecked")
+		Map<String, Object> warehouseItem =
+				((List<Map<String, Object>>) warehouseOnly.getOrderData().get("items")).get(0);
+		warehouseItem.put("store_pool_num", 0);
+		warehouseItem.put("store_pool_split_persisted", true);
+
+		OrderResourceLine warehouse = stockLine(factory.fromCreateParams(warehouseOnly));
+		assertThat(warehouse.getStorePoolNum()).isEqualTo(0);
+		assertThat(warehouse.isStorePoolSplitPersisted()).isTrue();
+	}
+
+	@Test
+	void dualSnapshotLineWithoutPersistedFlagStaysUnpersisted() {
+		when(onlineInventoryRuleConsumerPort.isOnlineInventoryRuleConsumerEnabled(COMPANY)).thenReturn(true);
+		OrderResourceLine dual = stockLine(factory.fromCreateParams(logisticsParams(10004L, 0L, true)));
+		assertThat(dual.getPoolType()).isEqualTo("DUAL");
+		assertThat(dual.isStorePoolSplitPersisted()).isFalse();
+	}
+
+	@Test
 	void dualPersistedRemainingQtyUsesRemainingStoreSplitAfterPartialFulfill() {
 		when(onlineInventoryRuleConsumerPort.isOnlineInventoryRuleConsumerEnabled(COMPANY)).thenReturn(true);
 		cn.shopex.ecshopx.orders.domain.NormalOrders order = new cn.shopex.ecshopx.orders.domain.NormalOrders();

@@ -29,8 +29,15 @@ import cn.shopex.ecshopx.common.order.normal.OrderCreateFormatDataPort;
 import cn.shopex.ecshopx.common.order.normal.OrderCreateGroupsNormalCheckoutPort;
 import cn.shopex.ecshopx.common.order.normal.OrderCreateItemCheckPort;
 import cn.shopex.ecshopx.common.order.normal.OrderCreateNeedParamsPort;
+import cn.shopex.ecshopx.orders.domain.OrderCheckoutSnapshot;
+import cn.shopex.ecshopx.orders.service.checkout.OrderCheckoutReplaceService;
 import cn.shopex.ecshopx.orders.service.checkout.OrderCheckoutRestoreService;
 import cn.shopex.ecshopx.orders.service.checkout.OrderCheckoutScope;
+import cn.shopex.ecshopx.orders.service.checkout.OrderCheckoutSnapshotService;
+import cn.shopex.ecshopx.orders.service.checkout.OrderCheckoutSnapshotStatus;
+import cn.shopex.ecshopx.orders.service.checkout.OrderCheckoutSubmitService;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import cn.shopex.ecshopx.orders.service.normal.create.NormalOrderCreateState;
 import cn.shopex.ecshopx.orders.service.normal.create.NormalOrderPointDeductFormatter;
 import cn.shopex.ecshopx.orders.service.normal.create.OrderPresaleCheckoutPreviewEnrichmentService;
@@ -40,6 +47,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.regex.Pattern;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
@@ -75,6 +83,14 @@ public class WxappNormalOrderCreateOrchestrator {
 
 	private final OrderCheckoutRestoreService orderCheckoutRestoreService;
 
+	private final OrderCheckoutSubmitService orderCheckoutSubmitService;
+
+	private final OrderCheckoutSnapshotService orderCheckoutSnapshotService;
+
+	private final OrderCheckoutReplaceService orderCheckoutReplaceService;
+
+	private final ObjectMapper objectMapper;
+
 	public WxappNormalOrderCreateOrchestrator(
 			OrderCreateNeedParamsPort orderCreateNeedParamsPort,
 			OrderCheckoutCartPort orderCheckoutCartPort,
@@ -94,7 +110,11 @@ public class WxappNormalOrderCreateOrchestrator {
 			OrderPresaleCheckoutPreviewEnrichmentService orderPresaleCheckoutPreviewEnrichmentService,
 			NormalOrderPointDeductFormatter normalOrderPointDeductFormatter,
 			OrderValiditySettingRedisReadService orderValiditySettingRedisReadService,
-			OrderCheckoutRestoreService orderCheckoutRestoreService) {
+			OrderCheckoutRestoreService orderCheckoutRestoreService,
+			OrderCheckoutSubmitService orderCheckoutSubmitService,
+			OrderCheckoutSnapshotService orderCheckoutSnapshotService,
+			OrderCheckoutReplaceService orderCheckoutReplaceService,
+			ObjectMapper objectMapper) {
 		this.orderCreateNeedParamsPort = orderCreateNeedParamsPort;
 		this.orderCheckoutCartPort = orderCheckoutCartPort;
 		this.orderCheckoutEmployeePurchaseCartPort = orderCheckoutEmployeePurchaseCartPort;
@@ -114,11 +134,16 @@ public class WxappNormalOrderCreateOrchestrator {
 		this.normalOrderPointDeductFormatter = normalOrderPointDeductFormatter;
 		this.orderValiditySettingRedisReadService = orderValiditySettingRedisReadService;
 		this.orderCheckoutRestoreService = orderCheckoutRestoreService;
+		this.orderCheckoutSubmitService = orderCheckoutSubmitService;
+		this.orderCheckoutSnapshotService = orderCheckoutSnapshotService;
+		this.orderCheckoutReplaceService = orderCheckoutReplaceService;
+		this.objectMapper = objectMapper;
 	}
 
 	public Map<String, Object> create(NormalOrderCreateState state, HttpServletRequest request, String expectedOrderType) {
 		assertKnownOrderType(state, expectedOrderType);
 		orderCreateNeedParamsPort.validate(state);
+		attachActiveCheckoutCouponLock(state);
 		applyRecommendCheckoutMerge(state);
 		fillCheckoutCart(state, request, expectedOrderType);
 		if (isStoreAdjustBlockCheckout(state)) {
@@ -152,6 +177,10 @@ public class WxappNormalOrderCreateOrchestrator {
 		if (shouldPayThenCreateWithoutPersist(state, expectedOrderType)) {
 			return buildPayThenCreatePayload(state);
 		}
+		Map<String, Object> paidPopup = abandonActiveFrontSnapshotForCreateFirst(state);
+		if (paidPopup != null) {
+			return paidPopup;
+		}
 		wxappNormalOrderCreateTransactionalRunner.runInTransaction(state, request);
 		splitSupplierOrders(state);
 		normalOrderAddDispatchPublisher.publish(buildNormalOrderAddPayload(state));
@@ -162,6 +191,7 @@ public class WxappNormalOrderCreateOrchestrator {
 			NormalOrderCreateState state, HttpServletRequest request, String expectedOrderType) {
 		assertKnownOrderType(state, expectedOrderType);
 		orderCreateNeedParamsPort.checkCreateOrderNeedParamsForTempInfo(state.getParams(), false);
+		attachActiveCheckoutCouponLock(state);
 		applyRecommendCheckoutMerge(state);
 		fillCheckoutCart(state, request, expectedOrderType);
 		if (isStoreAdjustBlockCheckout(state)) {
@@ -210,21 +240,64 @@ public class WxappNormalOrderCreateOrchestrator {
 		return payType == null ? "" : payType.toString().trim();
 	}
 
+	private Map<String, Object> abandonActiveFrontSnapshotForCreateFirst(NormalOrderCreateState state) {
+		if (orderCheckoutSnapshotService == null
+				|| orderCheckoutReplaceService == null
+				|| state == null
+				|| state.getParams() == null) {
+			return null;
+		}
+		long companyId = longVal(state.getParams().get("company_id"));
+		long userId = longVal(state.getParams().get("user_id"));
+		Optional<OrderCheckoutSnapshot> active =
+				orderCheckoutSnapshotService.findActive(
+						companyId, userId, OrderCheckoutSnapshotStatus.SCOPE_FRONT);
+		if (active == null || active.isEmpty()) {
+			return null;
+		}
+		OrderCheckoutReplaceService.AbandonResult abandoned =
+				orderCheckoutReplaceService.abandonForCreateFirst(active.get());
+		if (abandoned != null && abandoned.needPopup()) {
+			Map<String, Object> popup = new LinkedHashMap<>();
+			popup.put("need_popup", true);
+			popup.put(
+					"old_order_id",
+					abandoned.oldOrderId() == null ? "" : String.valueOf(abandoned.oldOrderId()));
+			return popup;
+		}
+		return null;
+	}
+
+	private void attachActiveCheckoutCouponLock(NormalOrderCreateState state) {
+		if (orderCheckoutRestoreService == null || state == null || state.getParams() == null) {
+			return;
+		}
+		long companyId = longVal(state.getParams().get("company_id"));
+		long userId = longVal(state.getParams().get("user_id"));
+		orderCheckoutRestoreService.attachActiveFrontCouponLock(companyId, userId, state.getParams());
+	}
+
 	private void applyFrontCheckoutRestoreIfSwitchOn(NormalOrderCreateState state, Map<String, Object> res) {
 		long companyId = longVal(state.getParams().get("company_id"));
 		long userId = longVal(state.getParams().get("user_id"));
-		if (orderValiditySettingRedisReadService == null
-				|| !orderValiditySettingRedisReadService.createOrderAfterPayEnabled(companyId)
-				|| orderCheckoutRestoreService == null) {
+		if (orderCheckoutRestoreService == null) {
 			return;
 		}
 		Map<String, Object> restored =
 				orderCheckoutRestoreService.restoreFrontCheckout(companyId, userId, res);
 		if (Boolean.TRUE.equals(restored.get("restore_snapshot"))) {
+			if (isCheckoutPreviewRequest(state.getParams())) {
+				res.put("restore_snapshot", false);
+				res.put("keep_old_snapshot", true);
+				return;
+			}
 			mergeRestoreSnapshotIntoPreview(res, restored);
 			return;
 		}
-		res.putAll(restored);
+		res.put("restore_snapshot", false);
+		if (Boolean.TRUE.equals(restored.get("keep_old_snapshot"))) {
+			res.put("keep_old_snapshot", true);
+		}
 	}
 
 	private static void mergeRestoreSnapshotIntoPreview(
@@ -246,16 +319,53 @@ public class WxappNormalOrderCreateOrchestrator {
 			}
 		}
 		res.put("restore_snapshot", true);
-		res.put("snapshot_id", restored.get("snapshot_id"));
+	}
+
+	static boolean isCheckoutPreviewRequest(Map<String, Object> params) {
+		if (params == null) {
+			return false;
+		}
+		Object raw = params.get("preview");
+		if (raw instanceof Boolean flag) {
+			return flag;
+		}
+		if (raw == null) {
+			return false;
+		}
+		String text = raw.toString().trim();
+		return "1".equals(text) || "true".equalsIgnoreCase(text);
 	}
 
 	private Map<String, Object> buildPayThenCreatePayload(NormalOrderCreateState state) {
-		Map<String, Object> res = buildFormattedOrderPayload(state);
-		res.put("order_created", Boolean.FALSE);
-		Map<String, Object> params = state.getParams();
-		res.put("checkout_params", params == null ? new LinkedHashMap<>() : new LinkedHashMap<>(params));
-		res.put("checkout_order_data", copyOrderDataToResponse(state.getOrderData()));
-		return res;
+		long companyId = longVal(state.getParams().get("company_id"));
+		long userId = longVal(state.getParams().get("user_id"));
+		String payType = resolvePayTypeForScope(state);
+		int totalFee = intFee(state.getOrderData().get("total_fee"));
+		try {
+			String paramsJson = objectMapper.writeValueAsString(state.getParams());
+			String orderDataJson = objectMapper.writeValueAsString(state.getOrderData());
+			String checkoutAction = stringVal(state.getParams().get("checkout_action"));
+			Long oldOrderId = longOrNull(state.getParams().get("old_order_id"));
+			Map<String, Object> submitted =
+					orderCheckoutSubmitService.submitFront(
+							companyId,
+							userId,
+							payType,
+							totalFee,
+							paramsJson,
+							orderDataJson,
+							checkoutAction,
+							oldOrderId);
+			if (Boolean.TRUE.equals(submitted.get("need_popup"))
+					|| Boolean.TRUE.equals(submitted.get("checkout_continue_blocked"))) {
+				return submitted;
+			}
+			Map<String, Object> res = buildFormattedOrderPayload(state);
+			res.putAll(submitted);
+			return res;
+		} catch (JsonProcessingException e) {
+			throw new IllegalStateException("Invalid checkout payload", e);
+		}
 	}
 
 	private static Map<String, Object> buildFormattedOrderPayload(NormalOrderCreateState state) {
@@ -336,6 +446,28 @@ public class WxappNormalOrderCreateOrchestrator {
 		} catch (NumberFormatException e) {
 			return 0L;
 		}
+	}
+
+	private static Long longOrNull(Object raw) {
+		if (raw == null) {
+			return null;
+		}
+		if (raw instanceof Number n) {
+			return n.longValue();
+		}
+		String s = raw.toString().trim();
+		if (s.isEmpty()) {
+			return null;
+		}
+		try {
+			return Long.parseLong(s);
+		} catch (NumberFormatException e) {
+			return null;
+		}
+	}
+
+	private static String stringVal(Object raw) {
+		return raw == null ? "" : raw.toString().trim();
 	}
 
 	private void fillCheckoutCart(NormalOrderCreateState state, HttpServletRequest request, String expectedOrderType) {

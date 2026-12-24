@@ -5,6 +5,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import cn.shopex.ecshopx.companys.service.currency.CompanyDefaultCurrencyService;
@@ -39,6 +40,9 @@ class UserDiscountNewGetCardListFacadeServiceTest {
 	@Mock
 	private CompanyDefaultCurrencyService companyDefaultCurrencyService;
 
+	@Mock
+	private cn.shopex.ecshopx.common.order.CheckoutPayingCouponLockReadPort payingCouponLockReadPort;
+
 	private UserDiscountNewGetCardListFacadeService facade;
 
 	@BeforeEach
@@ -48,7 +52,8 @@ class UserDiscountNewGetCardListFacadeServiceTest {
 				userDiscountNewCardListService,
 				userDiscountCardValidityEvaluator,
 				responseFormatter,
-				companyDefaultCurrencyService);
+				companyDefaultCurrencyService,
+				payingCouponLockReadPort);
 		when(responseFormatter.formatList(any())).thenAnswer(inv -> inv.getArgument(0));
 		when(responseFormatter.formatTotalCount(anyLong())).thenReturn("0");
 		when(responseFormatter.formatCur(any())).thenReturn(Map.of());
@@ -75,7 +80,7 @@ class UserDiscountNewGetCardListFacadeServiceTest {
 			List<Map<String, Object>> list = inv.getArgument(4);
 			list.get(0).put("valid", false);
 			return null;
-		}).when(userDiscountCardValidityEvaluator).evaluate(anyLong(), anyLong(), any(), any(), any());
+		}).when(userDiscountCardValidityEvaluator).evaluate(anyLong(), anyLong(), any(), any(), any(), anyLong());
 
 		UserDiscountNewGetCardListRequest req = new UserDiscountNewGetCardListRequest(
 				null, null, null, null, null, null, 1, 10, "mall", "picker", null, "0",
@@ -86,5 +91,26 @@ class UserDiscountNewGetCardListFacadeServiceTest {
 		List<Map<String, Object>> list = (List<Map<String, Object>>) body.get("list");
 		assertThat(list).isEmpty();
 		assertThat(body.get("total_count")).isEqualTo("0");
+	}
+
+	@Test
+	@DisplayName("结算选券带上当前 PAYING 快照占用单号")
+	void checkoutPickerPassesPayingSnapshotLockOrderId() {
+		when(payingCouponLockReadPort.findFrontPayingReservedOrderId(38L, 278L)).thenReturn(5471686000570278L);
+		when(userDiscountValidItemsResolver.resolve(anyLong(), anyLong(), any())).thenReturn(Map.of());
+		Map<String, Object> page = new HashMap<>();
+		page.put("total_count", 0);
+		page.put("list", new ArrayList<>());
+		when(userDiscountNewCardListService.loadPage(any(), anyInt(), anyInt())).thenReturn(page);
+
+		UserDiscountNewGetCardListRequest req = new UserDiscountNewGetCardListRequest(
+				null, null, null, null, null, null, 1, 10, "mall", "picker", null, "129",
+				"true", "fastbuy", null, null, "0", null, "true");
+		facade.build(38L, 278L, req);
+
+		@SuppressWarnings("unchecked")
+		org.mockito.ArgumentCaptor<Map<String, Object>> captor = org.mockito.ArgumentCaptor.forClass(Map.class);
+		verify(userDiscountNewCardListService).loadPage(captor.capture(), anyInt(), anyInt());
+		assertThat(captor.getValue().get("checkout_lock_order_id")).isEqualTo(5471686000570278L);
 	}
 }

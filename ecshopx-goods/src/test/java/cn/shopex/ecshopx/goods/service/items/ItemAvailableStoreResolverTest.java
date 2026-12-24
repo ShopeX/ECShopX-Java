@@ -136,4 +136,49 @@ class ItemAvailableStoreResolverTest {
 				.effectiveSource(org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.anyLong());
 	}
 
+	@Test
+	void checkoutOwnOccupy_addsBackLogisticsQtyWhenStampedOnLine() {
+		when(itemsCategoryDistributorIdResolver.isOnlineInventoryRuleConsumerEnabled(38L)).thenReturn(true);
+		Map<String, Object> ctx = ctx(0L, 0L, 9, 0, true);
+		ctx.put("item_id", 6773L);
+		ctx.put("distributor_id", 129L);
+		ctx.put("checkout_own_occupy_num", 1);
+		ctx.put("checkout_own_store_pool_num", 1);
+		ctx.put("checkout_own_store_split_persisted", true);
+		var source = new cn.shopex.ecshopx.goods.service.inventoryrule.EffectiveSource(true, true, true, "global");
+		when(onlineRuleInventoryService.effectiveSource(38L, 129L, 6773L)).thenReturn(source);
+		when(onlineRuleInventoryService.mergedSellable(source, 38L, 129L, 6773L)).thenReturn(0);
+
+		assertEquals(1, resolver.resolveAvailable(38L, "logistics", ctx));
+		assertEquals(1, resolver.resolveAvailableForCartDisplay(38L, ctx));
+	}
+
+	@Test
+	void checkoutOwnOccupy_addsBackPersistedStorePoolForZiti() {
+		when(itemsCategoryDistributorIdResolver.isOnlineInventoryRuleConsumerEnabled(38L)).thenReturn(true);
+		Map<String, Object> ctx = ctx(0L, 0L, 9, 0, true);
+		ctx.put("item_id", 6773L);
+		ctx.put("distributor_id", 129L);
+		ctx.put("checkout_own_occupy_num", 1);
+		ctx.put("checkout_own_store_pool_num", 1);
+		ctx.put("checkout_own_store_split_persisted", true);
+		when(onlineRuleInventoryService.storePoolSellable(38L, 129L, 6773L)).thenReturn(0);
+
+		assertEquals(1, resolver.resolveAvailable(38L, "ziti", ctx));
+	}
+
+	@Test
+	void checkoutOwnOccupy_zitiDoesNotAddWarehouseOnlyOccupy() {
+		when(itemsCategoryDistributorIdResolver.isOnlineInventoryRuleConsumerEnabled(38L)).thenReturn(true);
+		Map<String, Object> ctx = ctx(0L, 0L, 9, 0, true);
+		ctx.put("item_id", 6773L);
+		ctx.put("distributor_id", 129L);
+		ctx.put("checkout_own_occupy_num", 1);
+		ctx.put("checkout_own_store_pool_num", 0);
+		ctx.put("checkout_own_store_split_persisted", true);
+		when(onlineRuleInventoryService.storePoolSellable(38L, 129L, 6773L)).thenReturn(0);
+
+		assertEquals(0, resolver.resolveAvailable(38L, "ziti", ctx));
+	}
+
 }

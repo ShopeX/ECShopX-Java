@@ -24,6 +24,17 @@ class UserDiscountMapperAvailableCouponFrozenFilterTest {
 	}
 
 	@Test
+	@DisplayName("本结算占用的冻结券仍出现在可用券查询中")
+	void availableCouponQueryKeepsCouponLockedByCurrentCheckout() throws Exception {
+		String xml = Files.readString(Path.of("src/main/resources/mapper/UserDiscountMapper.xml"));
+		String where = fragment(xml, "NewUserCardListWhere");
+		String available = otherwiseBranch(where);
+
+		assertTrue(available.contains("checkoutLockOrderId"), available);
+		assertTrue(available.contains("lock_order_id = #{f.checkoutLockOrderId}"), available);
+	}
+
+	@Test
 	@DisplayName("不可用券查询仍按已核销或过期筛选")
 	void invalidCouponQueryKeepsUsedOrExpiredRule() throws Exception {
 		String xml = Files.readString(Path.of("src/main/resources/mapper/UserDiscountMapper.xml"));

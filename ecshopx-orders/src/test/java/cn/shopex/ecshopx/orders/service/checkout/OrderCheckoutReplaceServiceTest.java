@@ -189,6 +189,60 @@ class OrderCheckoutReplaceServiceTest {
 	}
 
 	@Test
+	void unchangedRepayKeepsPersistedDualSplit() {
+		OrderCheckoutSnapshot oldSnap = snap(11L, 100, "A");
+		oldSnap.setOrderDataJson(
+				"{\"fingerprint\":\"A\",\"distributor_id\":1,\"items\":[{\"item_id\":6773,\"num\":2,"
+						+ "\"order_item_type\":\"normal\",\"store_pool_num\":1,\"store_pool_split_persisted\":true}]}");
+		OrderCheckoutReplaceService.ReplaceResult result =
+				service.repay(
+						oldSnap,
+						Map.of(
+								"total_fee",
+								100,
+								"fingerprint",
+								"A",
+								"distributor_id",
+								1,
+								"receiver_address",
+								"new addr",
+								"items",
+								List.of(Map.of("item_id", 6773, "num", 2, "order_item_type", "normal"))));
+		ArgumentCaptor<String> orderDataCaptor = ArgumentCaptor.forClass(String.class);
+		verify(snapshotService).updateOrderDataJson(eq(11L), orderDataCaptor.capture());
+		String orderDataJson = orderDataCaptor.getValue();
+		assertTrue(orderDataJson.contains("\"store_pool_num\":1"));
+		assertTrue(orderDataJson.contains("\"store_pool_split_persisted\":true"));
+		assertTrue(orderDataJson.contains("\"receiver_address\":\"new addr\""));
+		assertEquals(11L, result.snapshot().getSnapshotId());
+	}
+
+	@Test
+	void payFailedRetryablePayTypeChangeVoidsOldSnapshotWithoutSecondRelease() {
+		OrderCheckoutSnapshot oldSnap = snap(11L, 100, "A");
+		oldSnap.setStatus(OrderCheckoutSnapshotStatus.PAY_FAILED_RETRYABLE);
+		when(closePort.closeUnpaidTrade(1L, "wxpay", "T1")).thenReturn(CloseOutcome.CLOSED);
+		OrderCheckoutSnapshot neu = snap(12L, 100, "A");
+		neu.setPayType("alipay");
+		when(snapshotService.createPayingSnapshot(
+						eq(1L),
+						eq(9L),
+						any(),
+						eq("alipay"),
+						eq(100),
+						anyLong(),
+						any(),
+						any()))
+				.thenReturn(neu);
+		OrderCheckoutReplaceService.ReplaceResult result =
+				service.repay(oldSnap, Map.of("pay_type", "alipay", "total_fee", 100, "fingerprint", "A"));
+		verify(resourceService, never()).releaseUnconfirmed(oldSnap);
+		verify(snapshotService).markStatus(11L, OrderCheckoutSnapshotStatus.VOIDED);
+		verify(resourceService).occupy(neu);
+		assertEquals(12L, result.snapshot().getSnapshotId());
+	}
+
+	@Test
 	void payTypeChangeIsMaterialAndClosesOldTrade() {
 		OrderCheckoutSnapshot oldSnap = snap(11L, 100, "A");
 		when(closePort.closeUnpaidTrade(1L, "wxpay", "T1")).thenReturn(CloseOutcome.CLOSED);

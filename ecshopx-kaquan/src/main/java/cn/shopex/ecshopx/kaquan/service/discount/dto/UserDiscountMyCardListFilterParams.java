@@ -36,4 +36,6 @@ public class UserDiscountMyCardListFilterParams {
 	private String cardTypeFilter;
 	private String discountCardSourceType;
 	private Long discountCardSourceId;
+	/** 当前用户 PAYING 快照预留单号；这些占用按未使用处理 */
+	private java.util.List<Long> snapshotLockOrderIds;
 }

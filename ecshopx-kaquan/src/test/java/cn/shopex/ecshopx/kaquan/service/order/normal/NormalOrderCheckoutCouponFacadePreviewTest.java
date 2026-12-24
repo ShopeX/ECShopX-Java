@@ -132,7 +132,7 @@ class NormalOrderCheckoutCouponFacadePreviewTest {
 	private void stubCardList(Map<String, Object> card) {
 		when(adminUserCardListFacadeService.buildList(
 						anyLong(), anyLong(), anyLong(), anyLong(), anyString(), anyString(), anyString(),
-						anyBoolean(), anyInt(), anyInt(), any()))
+						anyBoolean(), anyInt(), anyInt(), any(), anyLong()))
 				.thenReturn(Map.of("list", new ArrayList<>(List.of(card))));
 	}
 

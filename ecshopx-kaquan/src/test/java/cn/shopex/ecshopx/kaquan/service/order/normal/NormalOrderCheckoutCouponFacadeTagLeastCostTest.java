@@ -57,7 +57,7 @@ class NormalOrderCheckoutCouponFacadeTagLeastCostTest {
 		Map<String, Object> card = tagCashCard(true);
 		when(adminUserCardListFacadeService.buildList(
 						anyLong(), anyLong(), anyLong(), anyLong(), anyString(), anyString(), anyString(),
-						anyBoolean(), anyInt(), anyInt(), any()))
+						anyBoolean(), anyInt(), anyInt(), any(), anyLong()))
 				.thenReturn(Map.of("list", new ArrayList<>(List.of(card))));
 
 		NormalOrderCreateParams p = checkoutParams();
@@ -74,7 +74,7 @@ class NormalOrderCheckoutCouponFacadeTagLeastCostTest {
 		Map<String, Object> card = tagCashCard(false);
 		when(adminUserCardListFacadeService.buildList(
 						anyLong(), anyLong(), anyLong(), anyLong(), anyString(), anyString(), anyString(),
-						anyBoolean(), anyInt(), anyInt(), any()))
+						anyBoolean(), anyInt(), anyInt(), any(), anyLong()))
 				.thenReturn(Map.of("list", new ArrayList<>(List.of(card))));
 
 		NormalOrderCreateParams p = checkoutParams();

@@ -17,6 +17,7 @@
 package cn.shopex.ecshopx.goods.service.cart.wxapp;
 
 import cn.shopex.ecshopx.goods.service.ItemsCategoryDistributorIdResolver;
+import cn.shopex.ecshopx.goods.service.items.CheckoutOwnOccupySupport;
 import cn.shopex.ecshopx.goods.service.items.ItemAvailableStoreResolver;
 import cn.shopex.ecshopx.goods.service.items.OnlineRuleInventoryService;
 import java.util.ArrayList;
@@ -70,8 +71,32 @@ public class CheckoutCartLogisticsSupplierStoreClampService {
 		String receiptType = stringVal(inputData.get("receipt_type"));
 		Map<Long, Integer> presaleSellable = presaleCartSellableSupport.activePresaleSellableByItemId(
 				companyId, collectItemIds(validLines));
-		clampCheckoutLines(companyId, validLines, invalidLines, skuByItem, adjustments, receiptType, presaleSellable);
+		List<Map<String, Object>> fingerprintLines = snapshotFingerprintLines(validLines);
+		clampCheckoutLines(
+				companyId,
+				inputData,
+				fingerprintLines,
+				validLines,
+				invalidLines,
+				skuByItem,
+				adjustments,
+				receiptType,
+				presaleSellable);
 		return adjustments;
+	}
+
+	private static List<Map<String, Object>> snapshotFingerprintLines(List<Map<String, Object>> validLines) {
+		List<Map<String, Object>> copy = new ArrayList<>();
+		for (Map<String, Object> line : validLines) {
+			if (line == null) {
+				continue;
+			}
+			Map<String, Object> snap = new java.util.LinkedHashMap<>();
+			snap.put("item_id", line.get("item_id"));
+			snap.put("num", line.get("num"));
+			copy.add(snap);
+		}
+		return copy;
 	}
 
 	private static List<Long> collectItemIds(List<Map<String, Object>> lines) {
@@ -94,6 +119,8 @@ public class CheckoutCartLogisticsSupplierStoreClampService {
 	/** 按配送方式对结算行做库存 clamp（快递含自营合并可售，与详情/加购一致）。 */
 	private void clampCheckoutLines(
 			long companyId,
+			Map<String, Object> inputData,
+			List<Map<String, Object>> fingerprintLines,
 			List<Map<String, Object>> validLines,
 			List<Map<String, Object>> invalidLines,
 			Map<Long, Map<String, Object>> skuByItem,
@@ -118,6 +145,9 @@ public class CheckoutCartLogisticsSupplierStoreClampService {
 				distributorId = longVal(line.get("shop_id"), 0L);
 			}
 			int available = resolveCheckoutAvailable(companyId, receiptType, distributorId, itemId, ctx, presaleSellable);
+			available =
+					CheckoutOwnOccupySupport.addBack(
+							available, inputData, fingerprintLines, itemId, receiptType);
 			int logisticsDisplay =
 					itemAvailableStoreResolver.resolveLogisticsStoreForDisplay(receiptType, ctx, available);
 			applyClamp(line, it, invalidLines, available, logisticsDisplay, adjustments, receiptType);

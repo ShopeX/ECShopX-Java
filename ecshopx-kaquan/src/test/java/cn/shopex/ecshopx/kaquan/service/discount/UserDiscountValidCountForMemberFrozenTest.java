@@ -25,6 +25,9 @@ class UserDiscountValidCountForMemberFrozenTest {
 	@Mock
 	private UserDiscountMapper userDiscountMapper;
 
+	@Mock
+	private cn.shopex.ecshopx.common.order.CheckoutPayingCouponLockReadPort payingCouponLockReadPort;
+
 	@BeforeAll
 	static void initTable() {
 		MybatisConfiguration cfg = new MybatisConfiguration();
@@ -35,7 +38,9 @@ class UserDiscountValidCountForMemberFrozenTest {
 	@DisplayName("会员可用优惠券数排除已冻结券")
 	void validCountExcludesFrozenCoupons() {
 		when(userDiscountMapper.selectCount(any())).thenReturn(94L);
-		UserDiscountValidCountForMemberService service = new UserDiscountValidCountForMemberService(userDiscountMapper);
+		when(payingCouponLockReadPort.listPayingReservedOrderIds(38L, 278L)).thenReturn(java.util.List.of());
+		UserDiscountValidCountForMemberService service =
+				new UserDiscountValidCountForMemberService(userDiscountMapper, payingCouponLockReadPort);
 
 		long count = service.countValidForMember(38L, 278L);
 
@@ -46,5 +51,25 @@ class UserDiscountValidCountForMemberFrozenTest {
 		AbstractWrapper<?, ?, ?> wrapper = captor.getValue();
 		String sql = wrapper.getSqlSegment();
 		assertThat(sql).contains("lock_order_id");
+	}
+
+	@Test
+	@DisplayName("会员可用优惠券数计入 PAYING 快照冻结券")
+	void validCountIncludesPayingSnapshotFrozenCoupons() {
+		when(userDiscountMapper.selectCount(any())).thenReturn(95L);
+		when(payingCouponLockReadPort.listPayingReservedOrderIds(38L, 278L))
+				.thenReturn(java.util.List.of(5471686000570278L));
+		UserDiscountValidCountForMemberService service =
+				new UserDiscountValidCountForMemberService(userDiscountMapper, payingCouponLockReadPort);
+
+		long count = service.countValidForMember(38L, 278L);
+
+		assertThat(count).isEqualTo(95L);
+		@SuppressWarnings("unchecked")
+		ArgumentCaptor<LambdaQueryWrapper<UserDiscount>> captor = ArgumentCaptor.forClass(LambdaQueryWrapper.class);
+		org.mockito.Mockito.verify(userDiscountMapper).selectCount(captor.capture());
+		String sql = captor.getValue().getSqlSegment();
+		assertThat(sql).contains("lock_order_id");
+		assertThat(captor.getValue().getParamNameValuePairs().values()).contains(5471686000570278L);
 	}
 }

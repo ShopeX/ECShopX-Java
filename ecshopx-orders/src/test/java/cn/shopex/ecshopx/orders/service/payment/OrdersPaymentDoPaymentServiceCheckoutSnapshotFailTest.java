@@ -140,8 +140,6 @@ class OrdersPaymentDoPaymentServiceCheckoutSnapshotFailTest {
 						paymentSubjectDistributorIdPort,
 						mock(OrderPresalePaymentStateService.class),
 						checkoutPayProvider,
-						null,
-						null,
 						timeoutProvider);
 	}
 

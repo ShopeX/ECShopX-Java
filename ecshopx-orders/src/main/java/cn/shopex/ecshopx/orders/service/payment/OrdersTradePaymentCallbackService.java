@@ -36,6 +36,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.slf4j.Logger;
@@ -79,6 +80,7 @@ public class OrdersTradePaymentCallbackService {
 				null);
 	}
 
+	@Autowired
 	public OrdersTradePaymentCallbackService(
 			TradeMapper tradeMapper,
 			ObjectMapper objectMapper,

@@ -139,11 +139,14 @@ public class WxappOrderCreateService {
 
 		Map<String, Object> result = wxappOrderTypeRegistry.create(ctx);
 
+		if (isCheckoutSubmitPopupOrBlocked(result)) {
+			hydrateCurrency(companyId, result);
+			return buildCheckoutSubmitOutcomeResponse(companyId, params, result);
+		}
+
 		if (Boolean.FALSE.equals(result.get("order_created"))) {
 			hydrateCurrency(companyId, result);
-			LinkedHashMap<String, Object> out = buildCheckoutOnlyOrderNewResponse(companyId, params, result);
-			wxappOrderNewCreateResponsePayFieldsEnricher.enrich(companyId, out);
-			return out;
+			return buildCheckoutOnlyOrderNewResponse(companyId, params, result);
 		}
 
 		if (epidemicPayload != null) {
@@ -287,11 +290,14 @@ public class WxappOrderCreateService {
 
 		Map<String, Object> result = wxappOrderTypeRegistry.create(ctx);
 
+		if (isCheckoutSubmitPopupOrBlocked(result)) {
+			hydrateCurrency(companyId, result);
+			return buildCheckoutSubmitOutcomeResponse(companyId, params, result);
+		}
+
 		hydrateCurrency(companyId, result);
 		if (Boolean.FALSE.equals(result.get("order_created"))) {
-			LinkedHashMap<String, Object> out = buildCheckoutOnlyOrderNewResponse(companyId, params, result);
-			wxappOrderNewCreateResponsePayFieldsEnricher.enrich(companyId, out);
-			return out;
+			return buildCheckoutOnlyOrderNewResponse(companyId, params, result);
 		}
 		publishWxappOrderCreatedOrderProcessLog(companyId, orderUserId, result, params);
 		publishPayOrdersRemindIfApplicable(companyId, orderUserId, result, params, h5AuthClaims);
@@ -373,10 +379,29 @@ public class WxappOrderCreateService {
 		return out;
 	}
 
+	private static boolean isCheckoutSubmitPopupOrBlocked(Map<String, Object> result) {
+		return Boolean.TRUE.equals(result.get("need_popup"))
+				|| Boolean.TRUE.equals(result.get("checkout_continue_blocked"));
+	}
+
+	/** Popup / continue-blocked outcomes must not set {@code order_created=false} (reserved-order pay). */
+	private LinkedHashMap<String, Object> buildCheckoutSubmitOutcomeResponse(
+			long companyId, Map<String, Object> params, Map<String, Object> result) {
+		LinkedHashMap<String, Object> out = new LinkedHashMap<>();
+		copyCheckoutSubmitEnvelopeFields(out, params, result);
+		return out;
+	}
+
 	private LinkedHashMap<String, Object> buildCheckoutOnlyOrderNewResponse(
 			long companyId, Map<String, Object> params, Map<String, Object> result) {
 		LinkedHashMap<String, Object> out = new LinkedHashMap<>();
 		out.put("order_created", false);
+		copyCheckoutSubmitEnvelopeFields(out, params, result);
+		return out;
+	}
+
+	private void copyCheckoutSubmitEnvelopeFields(
+			LinkedHashMap<String, Object> out, Map<String, Object> params, Map<String, Object> result) {
 		String outPayType = stringVal(result.get("pay_type"));
 		if (!StringUtils.hasText(outPayType)) {
 			outPayType = stringVal(params.get("pay_type"));
@@ -385,16 +410,14 @@ public class WxappOrderCreateService {
 		out.put("order_type", stringVal(params.get("order_type")));
 		out.put("team_id", result.get("team_id"));
 		out.put("total_fee", result.get("total_fee"));
-		copyIfPresent(out, result, "checkout_params");
-		copyIfPresent(out, result, "checkout_order_data");
-		copyIfPresent(out, result, "title");
-		copyIfPresent(out, result, "items");
-		copyIfPresent(out, result, "discount_fee");
-		copyIfPresent(out, result, "freight_fee");
+		copyIfPresent(out, result, "order_id");
+		copyIfPresent(out, result, "need_popup");
+		copyIfPresent(out, result, "old_order_id");
+		copyIfPresent(out, result, "checkout_continue_blocked");
+		copyIfPresent(out, result, "message");
 		copyIfPresent(out, result, "fee_type");
 		copyIfPresent(out, result, "fee_rate");
 		copyIfPresent(out, result, "fee_symbol");
-		return out;
 	}
 
 	private static void copyIfPresent(Map<String, Object> dest, Map<String, Object> src, String key) {

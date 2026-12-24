@@ -2,6 +2,7 @@ package cn.shopex.ecshopx.orders.service.checkout;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.lenient;
@@ -13,8 +14,13 @@ import cn.shopex.ecshopx.common.exception.ResourceException;
 import cn.shopex.ecshopx.orders.domain.OrderCheckoutSnapshot;
 import cn.shopex.ecshopx.orders.mapper.OrderCheckoutSnapshotMapper;
 import cn.shopex.ecshopx.orders.service.excard.NormalOrderNumericIdService;
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import java.time.Duration;
 import java.util.List;
+import java.util.Optional;
+import org.apache.ibatis.builder.MapperBuilderAssistant;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -32,6 +38,12 @@ class OrderCheckoutSnapshotServiceTest {
 	@Mock private StringRedisTemplate sharedStringRedisTemplate;
 	@Mock private ValueOperations<String, String> valueOps;
 	@InjectMocks private OrderCheckoutSnapshotService service;
+
+	@BeforeAll
+	static void initSnapshotTable() {
+		MybatisConfiguration configuration = new MybatisConfiguration();
+		TableInfoHelper.initTableInfo(new MapperBuilderAssistant(configuration, ""), OrderCheckoutSnapshot.class);
+	}
 
 	@BeforeEach
 	void stubRedisLock() {
@@ -154,8 +166,49 @@ class OrderCheckoutSnapshotServiceTest {
 	}
 
 	@Test
-	void missingTradeSnapshotThrows() {
-		when(mapper.selectOne(any())).thenReturn(null);
-		assertThrows(ResourceException.class, () -> service.requireByTradeId("T-missing"));
+	void findFrontByReservedOrderIdReturnsPayingFrontRow() {
+		OrderCheckoutSnapshot paying = new OrderCheckoutSnapshot();
+		paying.setSnapshotId(11L);
+		paying.setCompanyId(1L);
+		paying.setUserId(9L);
+		paying.setScope(OrderCheckoutSnapshotStatus.SCOPE_FRONT);
+		paying.setStatus(OrderCheckoutSnapshotStatus.PAYING);
+		paying.setReservedOrderId(1001L);
+		when(mapper.selectList(any())).thenReturn(List.of(paying));
+		Optional<OrderCheckoutSnapshot> found = service.findFrontByReservedOrderId(1L, 9L, 1001L);
+		assertTrue(found.isPresent());
+		assertEquals(11L, found.get().getSnapshotId());
+	}
+
+	@Test
+	void listPayingReservedOrderIdsReturnsOnlyPayingReservedIds() {
+		OrderCheckoutSnapshot paying = new OrderCheckoutSnapshot();
+		paying.setReservedOrderId(1001L);
+		paying.setStatus(OrderCheckoutSnapshotStatus.PAYING);
+		when(mapper.selectList(any())).thenReturn(List.of(paying));
+
+		assertEquals(List.of(1001L), service.listPayingReservedOrderIds(1L, 9L));
+	}
+
+	@Test
+	void findFrontPayingReservedOrderIdReturnsFrontPayingReservedId() {
+		OrderCheckoutSnapshot paying = new OrderCheckoutSnapshot();
+		paying.setScope(OrderCheckoutSnapshotStatus.SCOPE_FRONT);
+		paying.setStatus(OrderCheckoutSnapshotStatus.PAYING);
+		paying.setReservedOrderId(1001L);
+		when(mapper.selectList(any())).thenReturn(List.of(paying));
+
+		assertEquals(1001L, service.findFrontPayingReservedOrderId(1L, 9L));
+	}
+
+	@Test
+	void findFrontByReservedOrderIdIgnoresShopadminAndOtherUser() {
+		OrderCheckoutSnapshot shop = new OrderCheckoutSnapshot();
+		shop.setScope(OrderCheckoutSnapshotStatus.SCOPE_SHOPADMIN);
+		shop.setStatus(OrderCheckoutSnapshotStatus.PAYING);
+		shop.setReservedOrderId(1001L);
+		shop.setUserId(9L);
+		when(mapper.selectList(any())).thenReturn(List.of(shop));
+		assertTrue(service.findFrontByReservedOrderId(1L, 9L, 1001L).isEmpty());
 	}
 }

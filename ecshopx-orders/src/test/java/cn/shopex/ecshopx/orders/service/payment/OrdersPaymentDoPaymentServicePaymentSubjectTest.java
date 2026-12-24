@@ -142,9 +142,7 @@ class OrdersPaymentDoPaymentServicePaymentSubjectTest {
 						vipGradeMembercardTradePaidPort,
 						paymentSubjectDistributorIdPort,
 						mock(cn.shopex.ecshopx.orders.service.normal.create.OrderPresalePaymentStateService.class),
-						checkoutPayServiceProvider(),
-						null,
-						null);
+						checkoutPayServiceProvider());
 	}
 
 	@SuppressWarnings("unchecked")

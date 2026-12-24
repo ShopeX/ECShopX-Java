@@ -148,6 +148,10 @@ public class UserDiscountNewCardListService {
 		if (filterUserDiscountIds != null) {
 			f.setFilterUserDiscountIds(filterUserDiscountIds);
 		}
+		Long checkoutLockOrderId = parseOptionalLong(filter.get("checkout_lock_order_id"));
+		if (checkoutLockOrderId != null) {
+			f.setCheckoutLockOrderId(checkoutLockOrderId);
+		}
 		return f;
 	}
 

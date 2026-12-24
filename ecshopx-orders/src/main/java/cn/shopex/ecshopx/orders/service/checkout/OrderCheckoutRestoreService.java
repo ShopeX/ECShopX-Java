@@ -25,6 +25,72 @@ public class OrderCheckoutRestoreService {
 		this.objectMapper = objectMapper != null ? objectMapper : FALLBACK_JSON;
 	}
 
+	public void attachActiveFrontCouponLock(long companyId, long userId, Map<String, Object> params) {
+		if (params == null) {
+			return;
+		}
+		Optional<OrderCheckoutSnapshot> active =
+				snapshotService.findActive(companyId, userId, OrderCheckoutSnapshotStatus.SCOPE_FRONT);
+		if (active.isEmpty()) {
+			return;
+		}
+		OrderCheckoutSnapshot snap = active.get();
+		if (!OrderCheckoutSnapshotStatus.PAYING.equals(snap.getStatus())) {
+			return;
+		}
+		Long reservedOrderId = snap.getReservedOrderId();
+		if (reservedOrderId != null && reservedOrderId > 0L) {
+			params.put("checkout_lock_order_id", reservedOrderId);
+		}
+		attachOwnOccupy(snap, params);
+	}
+
+	private void attachOwnOccupy(OrderCheckoutSnapshot snap, Map<String, Object> params) {
+		Map<String, Object> orderData = parseJsonMap(snap.getOrderDataJson());
+		String fingerprint = goodsFingerprint(orderData);
+		if (!goodsFingerprintComparable(fingerprint)) {
+			return;
+		}
+		List<Map<String, Object>> occupyItems = occupyItemsOf(orderData);
+		if (occupyItems.isEmpty()) {
+			return;
+		}
+		params.put("checkout_occupy_fingerprint", fingerprint);
+		params.put("checkout_occupy_items", occupyItems);
+	}
+
+	private static List<Map<String, Object>> occupyItemsOf(Map<String, Object> orderData) {
+		Object lines = orderData.get("items");
+		if (!(lines instanceof List<?> list)) {
+			return List.of();
+		}
+		List<Map<String, Object>> occupyItems = new ArrayList<>();
+		for (Object row : list) {
+			if (!(row instanceof Map<?, ?> map)) {
+				continue;
+			}
+			Object itemId = map.get("item_id");
+			if (itemId == null) {
+				itemId = map.get("itemId");
+			}
+			Object num = map.get("num");
+			if (itemId == null || num == null) {
+				continue;
+			}
+			Map<String, Object> occupy = new LinkedHashMap<>();
+			occupy.put("item_id", itemId);
+			occupy.put("num", num);
+			if (map.get("store_pool_num") != null) {
+				occupy.put("store_pool_num", map.get("store_pool_num"));
+			}
+			if (map.get("store_pool_split_persisted") != null) {
+				occupy.put("store_pool_split_persisted", map.get("store_pool_split_persisted"));
+			}
+			occupyItems.add(occupy);
+		}
+		return occupyItems;
+	}
+
 	public Map<String, Object> restoreFrontCheckout(
 			long companyId, long userId, Map<String, Object> currentCart) {
 		Optional<OrderCheckoutSnapshot> active =
@@ -42,13 +108,11 @@ public class OrderCheckoutRestoreService {
 		if (sameGoods) {
 			return Map.of(
 					"restore_snapshot", true,
-					"snapshot_id", snap.getSnapshotId(),
 					"order_data", parseJson(snap.getOrderDataJson()),
 					"params", parseJson(snap.getParamsJson()));
 		}
 		return Map.of(
 				"restore_snapshot", false,
-				"snapshot_id", snap.getSnapshotId(),
 				"keep_old_snapshot", true,
 				"checkout", currentCart);
 	}

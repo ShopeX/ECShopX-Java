@@ -43,4 +43,6 @@ public class UserDiscountListFilterParams {
 	private List<Long> filterUserDiscountIds;
 	/** {@link DiscountCardUserCardIdsByGoodsService} 各支路：与 {@code rel_item_ids} LIKE 组合的商品/类目/标签/品牌 id */
 	private List<Long> goodsItemIds;
+	/** 当前结算占用单号；可用券查询允许返回被该单锁定的券 */
+	private Long checkoutLockOrderId;
 }

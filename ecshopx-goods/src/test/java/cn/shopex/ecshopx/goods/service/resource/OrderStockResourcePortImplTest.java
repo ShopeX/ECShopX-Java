@@ -168,7 +168,38 @@ class OrderStockResourcePortImplTest {
 	@Test
 	void freezeFailsWhenAvailableInsufficient() {
 		when(itemsMapper.selectOne(any())).thenReturn(item(16L, 10, 8));
-		assertThrows(ResourceException.class, () -> port.freezeStock(1L, 100L, List.of(line(16L, 3))));
+		ResourceException ex =
+				assertThrows(ResourceException.class, () -> port.freezeStock(1L, 100L, List.of(line(16L, 3))));
+		assertEquals("商品库存不足", ex.getMessage());
+	}
+
+	@Test
+	void releaseFailsWhenFrozenInsufficientDoesNotReportStockShortage() {
+		when(itemsMapper.selectOne(any())).thenReturn(item(16L, 8, 0));
+		ResourceException ex =
+				assertThrows(ResourceException.class, () -> port.releaseStock(1L, 100L, List.of(line(16L, 1))));
+		assertEquals("库存释放失败", ex.getMessage());
+		verify(itemsMapper, never()).update(any(), any());
+	}
+
+	@Test
+	void distributorReleaseFailsWhenFrozenInsufficientDoesNotReportStockShortage() {
+		when(distributorItemsMapper.selectOne(any())).thenReturn(distributorItem(16L, 7, 0));
+		ResourceException ex =
+				assertThrows(
+						ResourceException.class,
+						() -> port.releaseStock(1L, 100L, List.of(distributorLine(16L, 1, 5L))));
+		assertEquals("库存释放失败", ex.getMessage());
+		verify(distributorItemsMapper, never()).update(any(), any());
+	}
+
+	@Test
+	void releaseUpdateMissDoesNotReportStockShortage() {
+		when(itemsMapper.selectOne(any())).thenReturn(item(16L, 8, 1));
+		when(itemsMapper.update(any(), any())).thenReturn(0);
+		ResourceException ex =
+				assertThrows(ResourceException.class, () -> port.releaseStock(1L, 100L, List.of(line(16L, 1))));
+		assertEquals("库存释放失败", ex.getMessage());
 	}
 
 	@Test

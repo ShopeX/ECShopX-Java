@@ -735,6 +735,9 @@ public class WxappH5CartListService {
 		}
 		presaleCartSellableSupport.stampPresaleOnCartLines(companyId, validLines, isCheckout);
 		checkoutCartDistributorStoreOverlayService.applyForLines(companyId, shopTypeForList, validLines, skuByItem);
+		if (isCheckout) {
+			cn.shopex.ecshopx.goods.service.items.CheckoutOwnOccupySupport.stampLines(inputData, validLines);
+		}
 		if (!isCheckout) {
 			itemLogisticsStoreEnricher.applyCartLinesDisplayStoreAfterOverlay(companyId, validLines, skuByItem);
 		}
@@ -914,6 +917,11 @@ public class WxappH5CartListService {
 					}
 				}
 				checkoutCartDistributorStoreOverlayService.applyForSkuMaps(companyId, shopId, giftMaps);
+				if (cn.shopex.ecshopx.goods.service.items.CheckoutOwnOccupySupport.matchesCurrentGoods(
+						inputData, cartLines)) {
+					cn.shopex.ecshopx.goods.service.items.CheckoutOwnOccupySupport.stampOccupyByItemId(
+							inputData, giftMaps);
+				}
 			}
 			List<Map<String, Object>> adjusted =
 					giftActivityStoreAdjustService.adjustGiftActivities(

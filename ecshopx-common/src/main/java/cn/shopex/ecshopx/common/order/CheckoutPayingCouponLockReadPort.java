@@ -14,17 +14,14 @@
  * limitations under the License.
  */
 
-package cn.shopex.ecshopx.orders.service.normal.shopadmin;
+package cn.shopex.ecshopx.common.order;
 
-public final class ShopadminDeferredOrderStatus {
+import java.util.List;
 
-	public static final String WAIT_PAY = "WAIT_PAY";
-	public static final String PAID_WAIT_ORDER = "PAID_WAIT_ORDER";
-	public static final String ORDERED = "ORDERED";
-	public static final String REFUNDED = "REFUNDED";
-	public static final String REFUND_FAILED = "REFUND_FAILED";
+/** 读取当前用户仍处于 PAYING 的结算快照预留单号，供卡券判断快照冻结。 */
+public interface CheckoutPayingCouponLockReadPort {
 
-	public static final int COMPENSATION_TTL_SECONDS = 24 * 60 * 60;
+	List<Long> listPayingReservedOrderIds(long companyId, long userId);
 
-	private ShopadminDeferredOrderStatus() {}
+	long findFrontPayingReservedOrderId(long companyId, long userId);
 }
