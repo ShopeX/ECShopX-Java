@@ -726,7 +726,7 @@ public class ItemsTagsController {
 							+ "tag_name：trim 后先按多语言分片 tag_name LIKE（country_code 语种）与主表 LIKE 合并命中 tag_id IN；无命中 → 主表 tag_name LIKE。"
 							+ "front_show：仅键存在时参与过滤；仅 0/1 有效（整数或字符串），否则 → 包装 422「前台显示类型错误」。"
 							+ "country_code 缺省 zh-CN；多语言分片非空值覆盖行内 tag_name/description。"
-							+ "行 = toTagRowMap 11 键 + distributor_name/is_platform 富化（total>0 时：distributor_id>0 且查到店铺名 → 店铺名/false；否则 \"平台\"/true）；created 倒序。"
+							+ "行 = toTagRowMap 11 键 + distributor_name/is_platform/goods_count 富化（total>0 时：distributor_id>0 且查到店铺名 → 店铺名/false；否则 \"平台\"/true；goods_count 为 items_rel_tags 已关联商品数，无关联 0）；created 倒序。"
 							+ "**业务失败统一经 GoodsAdminV1ExceptionAdvice（HIGHEST_PRECEDENCE）包装为 HTTP 200 {data:{message,status_code:422}}，无真实 400/422**；"
 							+ "@Activated(goods.tag.list) 失败 → 包装 500 + 业务码"
 							+ "（400002 激活/店铺越权/权限信息 / 42014 未绑定角色 / 400500 菜单权限，需 common.check-superadmin-permission=true）。"
@@ -768,7 +768,7 @@ public class ItemsTagsController {
 															+ "\"company_id\":1,\"distributor_id\":0,\"tag_name\":\"热销\",\"tag_color\":\"#ff1939\","
 															+ "\"font_color\":\"#ffffff\",\"description\":null,\"tag_icon\":null,\"front_show\":1,"
 															+ "\"created\":1700000000,\"updated\":1700000000,\"distributor_name\":\"平台\","
-															+ "\"is_platform\":true}]}}"),
+															+ "\"is_platform\":true,\"goods_count\":12}]}}"),
 									@ExampleObject(
 											name = "success-empty",
 											summary = "无命中",

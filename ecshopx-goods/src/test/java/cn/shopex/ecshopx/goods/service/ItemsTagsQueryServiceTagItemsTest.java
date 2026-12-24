@@ -12,11 +12,13 @@ import cn.shopex.ecshopx.goods.domain.ItemsRelTags;
 import cn.shopex.ecshopx.goods.domain.ItemsTags;
 import cn.shopex.ecshopx.goods.mapper.ItemsMapper;
 import cn.shopex.ecshopx.goods.repository.ItemsRelTagsRepository;
+import cn.shopex.ecshopx.goods.repository.ItemsTagsListFilter;
 import cn.shopex.ecshopx.goods.repository.ItemsTagsRepository;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -132,5 +134,25 @@ class ItemsTagsQueryServiceTagItemsTest {
 
 		assertThat(out.get("total_count")).isEqualTo(0L);
 		assertThat(out.get("list")).isEqualTo(List.of());
+	}
+
+	@Test
+	@SuppressWarnings("unchecked")
+	void tagsList_returnsGoodsCountPerTag() {
+		Page<ItemsTags> pageRes = new Page<>(1, 10, 2L);
+		pageRes.setRecords(List.of(tag(1L, 11L, "New"), tag(2L, 11L, "Best")));
+		when(itemsTagsRepository.selectPageByFilter(any(Page.class), any(ItemsTagsListFilter.class))).thenReturn(pageRes);
+		when(itemsRelTagsRepository.countGoodsByCompanyIdAndTagIds(11L, Set.of(1L, 2L)))
+				.thenReturn(Map.of(1L, 12L));
+
+		Map<String, Object> out = service.getTagsList(11L, 0L, 1, 10, null, false, null, "zh-CN", "all", false, null);
+
+		assertThat(out.get("total_count")).isEqualTo(2L);
+		List<Map<String, Object>> list = (List<Map<String, Object>>) out.get("list");
+		assertThat(list).hasSize(2);
+		assertThat(list.get(0).get("tag_id")).isEqualTo(1L);
+		assertThat(list.get(0).get("goods_count")).isEqualTo(12L);
+		assertThat(list.get(1).get("tag_id")).isEqualTo(2L);
+		assertThat(list.get(1).get("goods_count")).isEqualTo(0L);
 	}
 }

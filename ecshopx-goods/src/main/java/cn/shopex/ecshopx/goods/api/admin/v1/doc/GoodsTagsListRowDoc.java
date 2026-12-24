@@ -23,10 +23,10 @@ import io.swagger.v3.oas.annotations.media.Schema;
  * 证据：{@code ItemsTagsRowMaps.toTagRowMap}（items_tags 11 键；distributor_id null→0、front_show null→0、created/updated null→0）
  * + {@code ItemsTagsQueryService.getTagsList}：{@code ItemsTagsMultiLangApplier.applyListLangForTags}
  * 按 country_code（缺省 zh-CN）多语言分片覆盖 tag_name/description（仅非空值）；
- * total>0 时逐行附 distributor_name（distributor_id>0 且查到店铺名 → 店铺名 + is_platform=false；否则 "平台" + is_platform=true）。
+ * total>0 时逐行附 distributor_name（distributor_id>0 且查到店铺名 → 店铺名 + is_platform=false；否则 "平台" + is_platform=true）与 goods_count（items_rel_tags 已关联商品数，无关联为 0）。
  * 排序 created DESC（{@code ItemsTagsRepository.selectPageByFilter}）。
  */
-@Schema(name = "GoodsTagsListRow", description = "商品标签行（toTagRowMap 11 键 + 多语言覆盖 + distributor_name/is_platform 富化）")
+@Schema(name = "GoodsTagsListRow", description = "商品标签行（toTagRowMap 11 键 + 多语言覆盖 + distributor_name/is_platform/goods_count 富化）")
 public class GoodsTagsListRowDoc {
 
 	@Schema(description = "标签 ID", example = "1")
@@ -67,4 +67,7 @@ public class GoodsTagsListRowDoc {
 
 	@Schema(description = "是否平台标签（富化键：查到店铺名 false；否则 true）", example = "true")
 	public Boolean is_platform;
+
+	@Schema(description = "已关联商品数量（items_rel_tags 按 company_id+tag_id 统计，无关联为 0；点击查看时调 GET /api/v1/goods/tag/{tag_id}/items）", example = "12")
+	public Long goods_count;
 }

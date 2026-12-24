@@ -19,13 +19,16 @@ package cn.shopex.ecshopx.goods.repository;
 import cn.shopex.ecshopx.goods.domain.ItemsRelTags;
 import cn.shopex.ecshopx.goods.mapper.ItemsRelTagsMapper;
 import cn.shopex.ecshopx.goods.repository.dto.RelItemTagNameRow;
+import cn.shopex.ecshopx.goods.repository.dto.RelTagGoodsCountRow;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import org.springframework.stereotype.Repository;
 
@@ -47,6 +50,24 @@ public class ItemsRelTagsRepository {
 				.orderByAsc(ItemsRelTags::getId)
 				.select(ItemsRelTags::getId, ItemsRelTags::getItemId);
 		return mapper.selectPage(pageReq, w);
+	}
+
+	/** 批量按标签统计已关联商品数（与 {@link #pageByCompanyIdAndTagId} total 口径一致）。 */
+	public Map<Long, Long> countGoodsByCompanyIdAndTagIds(long companyId, Collection<Long> tagIds) {
+		if (tagIds == null || tagIds.isEmpty()) {
+			return Map.of();
+		}
+		List<RelTagGoodsCountRow> rows = mapper.selectGoodsCountsByCompanyIdAndTagIds(companyId, tagIds);
+		if (rows == null || rows.isEmpty()) {
+			return Map.of();
+		}
+		Map<Long, Long> out = new LinkedHashMap<>();
+		for (RelTagGoodsCountRow row : rows) {
+			if (row != null && row.getTagId() != null) {
+				out.put(row.getTagId(), row.getGoodsCount() != null ? row.getGoodsCount() : 0L);
+			}
+		}
+		return out;
 	}
 
 	public long countByCompanyIdAndTagId(long companyId, long tagId) {

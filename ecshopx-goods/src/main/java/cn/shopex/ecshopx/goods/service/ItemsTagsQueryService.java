@@ -233,7 +233,17 @@ public class ItemsTagsQueryService {
 
 		if (total > 0) {
 			Set<Long> distIds = new LinkedHashSet<>();
+			Set<Long> tagIds = new LinkedHashSet<>();
 			for (Map<String, Object> row : rowMaps) {
+				Object tidObj = row.get("tag_id");
+				if (tidObj instanceof Number tn) {
+					tagIds.add(tn.longValue());
+				} else if (tidObj != null) {
+					try {
+						tagIds.add(Long.parseLong(tidObj.toString()));
+					} catch (NumberFormatException ignored) {
+					}
+				}
 				Object d = row.get("distributor_id");
 				long did = 0L;
 				if (d instanceof Number n) {
@@ -249,6 +259,9 @@ public class ItemsTagsQueryService {
 					distIds.add(did);
 				}
 			}
+			Map<Long, Long> tagGoodsCounts = tagIds.isEmpty()
+					? Map.of()
+					: itemsRelTagsRepository.countGoodsByCompanyIdAndTagIds(companyId, tagIds);
 			Map<Long, String> idToName = new LinkedHashMap<>();
 			if (!distIds.isEmpty()) {
 				LambdaQueryWrapper<Distributor> dw = new LambdaQueryWrapper<>();
@@ -262,6 +275,17 @@ public class ItemsTagsQueryService {
 				}
 			}
 			for (Map<String, Object> row : rowMaps) {
+				Object tidObj = row.get("tag_id");
+				Long tid = null;
+				if (tidObj instanceof Number tn) {
+					tid = tn.longValue();
+				} else if (tidObj != null) {
+					try {
+						tid = Long.parseLong(tidObj.toString());
+					} catch (NumberFormatException ignored) {
+					}
+				}
+				row.put("goods_count", tid != null ? tagGoodsCounts.getOrDefault(tid, 0L) : 0L);
 				Object d = row.get("distributor_id");
 				long did = 0L;
 				if (d instanceof Number n) {

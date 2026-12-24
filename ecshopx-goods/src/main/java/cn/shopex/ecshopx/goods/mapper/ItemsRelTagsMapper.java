@@ -18,6 +18,7 @@ package cn.shopex.ecshopx.goods.mapper;
 
 import cn.shopex.ecshopx.goods.domain.ItemsRelTags;
 import cn.shopex.ecshopx.goods.repository.dto.RelItemTagNameRow;
+import cn.shopex.ecshopx.goods.repository.dto.RelTagGoodsCountRow;
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import java.util.Collection;
 import java.util.List;
@@ -40,4 +41,17 @@ public interface ItemsRelTagsMapper extends BaseMapper<ItemsRelTags> {
 			""")
 	List<RelItemTagNameRow> selectRelItemIdTagNames(@Param("companyId") long companyId,
 			@Param("relItemIds") Collection<Long> relItemIds);
+
+	@Select("""
+			<script>
+			SELECT tag_id AS tagId, COUNT(1) AS goodsCount
+			FROM items_rel_tags
+			WHERE company_id = #{companyId}
+			AND tag_id IN
+			<foreach collection="tagIds" item="id" open="(" separator="," close=")">#{id}</foreach>
+			GROUP BY tag_id
+			</script>
+			""")
+	List<RelTagGoodsCountRow> selectGoodsCountsByCompanyIdAndTagIds(@Param("companyId") long companyId,
+			@Param("tagIds") Collection<Long> tagIds);
 }
