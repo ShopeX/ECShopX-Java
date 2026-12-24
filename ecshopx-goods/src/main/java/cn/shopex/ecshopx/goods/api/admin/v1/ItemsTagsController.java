@@ -47,6 +47,8 @@ import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsTagsDetailSuccessEnvelopeDo
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsTagsListActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsTagsListBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsTagsListPlainFailEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsTagsItemsBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsTagsItemsSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsTagsListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsTagsRelItemActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsTagsRelItemBizFailEnvelopeDoc;
@@ -1051,6 +1053,145 @@ public class ItemsTagsController {
 			tagId = 0L;
 		}
 		Object data = itemsTagsQueryService.getTagInfoByTagId(companyId, tagId);
+		return ResponseEntity.ok(ApiResult.ok(data));
+	}
+
+	@Operation(
+			summary = "标签关联商品列表",
+			description =
+					"标签列表页「关联商品 N 件 → 查看」：按标签分页查看关联商品。鉴权面 admin（AdminAuth + Operator JWT；未登录 → 401）；"
+							+ "权限别名复用 goods.tag.get（能看标签详情即可查看关联商品，无需新增菜单权限）。"
+							+ "company_id 由 JWT 注入（缺失/非数字 → 包装 422「company_id 缺失或无效」）；tag_id 非数字/≤0 或标签不存在/他公司 → 包装 422「标签不存在」。"
+							+ "page/pageSize 必填：缺失 → 包装 422「page 必填」/「pageSize 必填」；非整数/page<1 →「分页参数错误」；pageSize 越界 →「每页最多查询1000条数据」。"
+							+ "口径：items_rel_tags 按 company_id+tag_id 分页（关联 id 升序），total_count 与列表页关联件数一致；"
+							+ "行回商品展示字段（item_id/goods_id/item_name/item_bn/goods_bn/pics/price/market_price/store/approve_status/distributor_id/created），商品已删除/他司时仅保留 item_id 占位（其余 null、pics=[]）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data:{tag_id,tag_name,total_count,list}}**。只读。",
+			operationId = "goods.tag.items",
+			parameters = {
+				@Parameter(name = "tag_id", in = ParameterIn.PATH, description = "标签 ID（path 必填；非数字/≤0/不存在/他公司 → 包装 422「标签不存在」）", required = true, example = "1"),
+				@Parameter(name = "page", in = ParameterIn.QUERY, description = "页码（必填；≥1 整数）", required = true, example = "1"),
+				@Parameter(name = "pageSize", in = ParameterIn.QUERY, description = "每页条数（必填；仅 camelCase 键；1–1000）", required = true, example = "10")
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200 三形态：成功 → 标准 ApiResult data={tag_id,tag_name,total_count,list}（见 GoodsTagsItemsSuccessEnvelope）；"
+								+ "业务/参数失败（GoodsAdminV1ExceptionAdvice）→ {data:{message,status_code:422}}；"
+								+ "@Activated 失败 → {data:{message,status_code:500,code}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													GoodsTagsItemsSuccessEnvelopeDoc.class,
+													GoodsTagsItemsBizFailEnvelopeDoc.class,
+													GoodsTagsDetailActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "有命中",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"tag_id\":1,\"tag_name\":\"New\",\"total_count\":12,"
+															+ "\"list\":[{\"item_id\":101,\"goods_id\":55,\"item_name\":\"示例商品\",\"item_bn\":\"BN101\","
+															+ "\"goods_bn\":\"GB55\",\"pics\":[\"https://example.com/1.jpg\"],\"price\":19900,"
+															+ "\"market_price\":29900,\"store\":10,\"approve_status\":\"onsale\",\"distributor_id\":0,"
+															+ "\"created\":1700000000}]}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "标签无关联商品",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"tag_id\":1,\"tag_name\":\"New\",\"total_count\":0,\"list\":[]}}"),
+									@ExampleObject(
+											name = "biz-tag-not-found",
+											summary = "标签不存在/他公司/tag_id 无效（包装 422）",
+											value = "{\"data\":{\"message\":\"标签不存在\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "biz-page-missing",
+											summary = "page 缺失（包装 422）",
+											value = "{\"data\":{\"message\":\"page 必填\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description = "真实 HTTP 401：过滤器/拦截器失败 → Dingo 信封；方法内 JWT 缺失 → 标准 ApiResult {code:401,msg:\"未登录\"}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													GoodsTagsDetailPlainFailEnvelopeDoc.class
+												}),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-plain",
+												value = "{\"code\":401,\"msg\":\"未登录\"}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description = "真实 HTTP 403（checkUserAuth 失败）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Activated(routeAlias = "goods.tag.get")
+	@GetMapping(value = "/tag/{tag_id}/items", name = "标签关联商品列表")
+	public ResponseEntity<ApiResult<Map<String, Object>>> getTagItems(
+			@Parameter(hidden = true) HttpServletRequest request,
+			@PathVariable("tag_id") String tagIdStr,
+			@RequestParam(name = "page", required = false) String pageStr) {
+		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
+		if (!(raw instanceof Map<?, ?> ud)) {
+			throw new UnauthorizedException("未登录");
+		}
+		long companyId = readRequiredLong(ud, "company_id");
+		long tagId;
+		try {
+			tagId = tagIdStr == null ? 0L : Long.parseLong(tagIdStr.trim());
+		} catch (NumberFormatException e) {
+			tagId = 0L;
+		}
+		if (tagId <= 0) {
+			throw new ResourceException("标签不存在");
+		}
+		if (!StringUtils.hasText(pageStr)) {
+			throw new BadRequestException("page 必填");
+		}
+		int page;
+		try {
+			page = Integer.parseInt(pageStr.trim());
+		} catch (NumberFormatException e) {
+			throw new BadRequestException("分页参数错误");
+		}
+		String pageSizeRaw = request.getParameter("pageSize");
+		if (!StringUtils.hasText(pageSizeRaw)) {
+			throw new BadRequestException("pageSize 必填");
+		}
+		int pageSize;
+		try {
+			pageSize = Integer.parseInt(pageSizeRaw.trim());
+		} catch (NumberFormatException e) {
+			throw new BadRequestException("分页参数错误");
+		}
+		Map<String, Object> data = itemsTagsQueryService.getTagItems(companyId, tagId, page, pageSize);
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 

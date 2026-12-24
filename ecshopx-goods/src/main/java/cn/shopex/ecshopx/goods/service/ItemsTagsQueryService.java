@@ -17,12 +17,17 @@
 package cn.shopex.ecshopx.goods.service;
 
 import cn.shopex.ecshopx.common.exception.BadRequestException;
+import cn.shopex.ecshopx.common.exception.ResourceException;
 import cn.shopex.ecshopx.distribution.domain.Distributor;
 import cn.shopex.ecshopx.distribution.mapper.DistributorMapper;
+import cn.shopex.ecshopx.goods.domain.Items;
+import cn.shopex.ecshopx.goods.domain.ItemsRelTags;
 import cn.shopex.ecshopx.goods.domain.ItemsTags;
+import cn.shopex.ecshopx.goods.mapper.ItemsMapper;
 import cn.shopex.ecshopx.goods.repository.ItemsRelTagsRepository;
 import cn.shopex.ecshopx.goods.repository.ItemsTagsListFilter;
 import cn.shopex.ecshopx.goods.repository.ItemsTagsRepository;
+import cn.shopex.ecshopx.goods.service.items.GoodsItemsListRowMapper;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
@@ -43,13 +48,15 @@ public class ItemsTagsQueryService {
 	private final ItemsRelTagsRepository itemsRelTagsRepository;
 	private final ItemsTagsMultiLangApplier itemsTagsMultiLangApplier;
 	private final DistributorMapper distributorMapper;
+	private final ItemsMapper itemsMapper;
 
 	public ItemsTagsQueryService(ItemsTagsRepository itemsTagsRepository, ItemsRelTagsRepository itemsRelTagsRepository,
-			ItemsTagsMultiLangApplier itemsTagsMultiLangApplier, DistributorMapper distributorMapper) {
+			ItemsTagsMultiLangApplier itemsTagsMultiLangApplier, DistributorMapper distributorMapper, ItemsMapper itemsMapper) {
 		this.itemsTagsRepository = itemsTagsRepository;
 		this.itemsRelTagsRepository = itemsRelTagsRepository;
 		this.itemsTagsMultiLangApplier = itemsTagsMultiLangApplier;
 		this.distributorMapper = distributorMapper;
+		this.itemsMapper = itemsMapper;
 	}
 
 	public List<String> getItemIdsByTagIds(long companyId, List<Long> tagIds) {
@@ -67,6 +74,77 @@ public class ItemsTagsQueryService {
 			return Collections.emptyList();
 		}
 		return ItemsTagsRowMaps.toTagRowMap(entity);
+	}
+
+	/**
+	 * 标签关联商品分页（标签列表页「关联商品 N 件 → 查看」）。
+	 * 口径与计数一致：items_rel_tags 按 company_id+tag_id 分页（关联 id 升序），total_count 即关联商品数；
+	 * 行按关联顺序回商品展示字段，商品已删除/他司时保留 item_id 占位（名称等为 null、pics=[]）。
+	 */
+	public Map<String, Object> getTagItems(long companyId, long tagId, int page, int pageSize) {
+		validatePaging(page, pageSize);
+		ItemsTags tag = itemsTagsRepository.selectById(tagId);
+		if (tag == null || tag.getCompanyId() == null || !tag.getCompanyId().equals(companyId)) {
+			throw new ResourceException("标签不存在");
+		}
+		IPage<ItemsRelTags> relPage = itemsRelTagsRepository.pageByCompanyIdAndTagId(companyId, tagId, page, pageSize);
+		List<Long> itemIds = new ArrayList<>();
+		for (ItemsRelTags rel : relPage.getRecords()) {
+			if (rel.getItemId() != null) {
+				itemIds.add(rel.getItemId());
+			}
+		}
+		Map<Long, Items> itemById = new LinkedHashMap<>();
+		if (!itemIds.isEmpty()) {
+			LambdaQueryWrapper<Items> w = new LambdaQueryWrapper<>();
+			w.eq(Items::getCompanyId, companyId).in(Items::getItemId, itemIds);
+			for (Items item : itemsMapper.selectList(w)) {
+				if (item.getItemId() != null) {
+					itemById.put(item.getItemId(), item);
+				}
+			}
+		}
+		List<Map<String, Object>> list = new ArrayList<>();
+		for (Long itemId : itemIds) {
+			list.add(toTagItemRow(itemId, itemById.get(itemId)));
+		}
+		Map<String, Object> out = new LinkedHashMap<>();
+		out.put("tag_id", tag.getTagId());
+		out.put("tag_name", tag.getTagName());
+		out.put("total_count", relPage.getTotal());
+		out.put("list", list);
+		return out;
+	}
+
+	private static Map<String, Object> toTagItemRow(long itemId, Items item) {
+		Map<String, Object> m = new LinkedHashMap<>();
+		m.put("item_id", itemId);
+		if (item == null) {
+			m.put("goods_id", null);
+			m.put("item_name", null);
+			m.put("item_bn", null);
+			m.put("goods_bn", null);
+			m.put("pics", List.of());
+			m.put("price", null);
+			m.put("market_price", null);
+			m.put("store", null);
+			m.put("approve_status", null);
+			m.put("distributor_id", null);
+			m.put("created", null);
+			return m;
+		}
+		m.put("goods_id", item.getGoodsId());
+		m.put("item_name", item.getItemName());
+		m.put("item_bn", item.getItemBn());
+		m.put("goods_bn", item.getGoodsBn());
+		m.put("pics", GoodsItemsListRowMapper.resolvePicsForListRow(item.getPics()));
+		m.put("price", item.getPrice());
+		m.put("market_price", item.getMarketPrice());
+		m.put("store", item.getStore());
+		m.put("approve_status", item.getApproveStatus());
+		m.put("distributor_id", item.getDistributorId());
+		m.put("created", item.getCreated());
+		return m;
 	}
 
 	public Map<String, Object> getTagsList(long companyId, long jwtDistributorId, int page, int pageSize, String tagName,

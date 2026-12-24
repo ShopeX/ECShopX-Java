@@ -21,6 +21,7 @@ import static org.mockito.Mockito.when;
 
 import cn.shopex.ecshopx.distribution.mapper.DistributorMapper;
 import cn.shopex.ecshopx.goods.domain.ItemsTags;
+import cn.shopex.ecshopx.goods.mapper.ItemsMapper;
 import cn.shopex.ecshopx.goods.repository.ItemsRelTagsRepository;
 import cn.shopex.ecshopx.goods.repository.ItemsTagsRepository;
 import java.util.List;
@@ -47,13 +48,16 @@ class ItemsTagsQueryServiceCompanyScopeTest {
 	@Mock
 	private DistributorMapper distributorMapper;
 
+	@Mock
+	private ItemsMapper itemsMapper;
+
 	private ItemsTagsQueryService service;
 
 	@BeforeEach
 	void setUp() {
 		service =
 				new ItemsTagsQueryService(
-						itemsTagsRepository, itemsRelTagsRepository, itemsTagsMultiLangApplier, distributorMapper);
+						itemsTagsRepository, itemsRelTagsRepository, itemsTagsMultiLangApplier, distributorMapper, itemsMapper);
 	}
 
 	private static ItemsTags tag(long tagId, Long companyId, String tagName) {

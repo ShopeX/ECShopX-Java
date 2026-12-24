@@ -20,6 +20,8 @@ import cn.shopex.ecshopx.goods.domain.ItemsRelTags;
 import cn.shopex.ecshopx.goods.mapper.ItemsRelTagsMapper;
 import cn.shopex.ecshopx.goods.repository.dto.RelItemTagNameRow;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.metadata.IPage;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashSet;
@@ -34,6 +36,17 @@ public class ItemsRelTagsRepository {
 
 	public ItemsRelTagsRepository(ItemsRelTagsMapper mapper) {
 		this.mapper = mapper;
+	}
+
+	/** 标签关联商品分页：按关联记录 id 升序（与关联写入顺序一致），total 即列表页「关联商品 N 件」。 */
+	public IPage<ItemsRelTags> pageByCompanyIdAndTagId(long companyId, long tagId, int page, int pageSize) {
+		Page<ItemsRelTags> pageReq = new Page<>(page, pageSize);
+		LambdaQueryWrapper<ItemsRelTags> w = new LambdaQueryWrapper<>();
+		w.eq(ItemsRelTags::getCompanyId, companyId)
+				.eq(ItemsRelTags::getTagId, tagId)
+				.orderByAsc(ItemsRelTags::getId)
+				.select(ItemsRelTags::getId, ItemsRelTags::getItemId);
+		return mapper.selectPage(pageReq, w);
 	}
 
 	public long countByCompanyIdAndTagId(long companyId, long tagId) {
