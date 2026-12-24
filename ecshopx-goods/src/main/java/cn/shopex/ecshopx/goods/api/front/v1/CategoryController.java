@@ -75,7 +75,8 @@ public class CategoryController {
 			description =
 					"鉴权面公开：类级 @FrontNoAuth（security=[]）。company 取拦截器属性（缺失/≤0 → 真实 401 Dingo 401001）；JWT distributor_id 参与店铺规则解析。"
 					+ "is_main_category（1/true/yes 主类目；缺省/0/false 非主；按产品模型/店铺解析可覆写）；distributor_id 原生 Long（非数字 → Spring 转换失败）；only_top 真值（1/true/yes/非零数字）→ 单层顶级；country_code 缺省 zh-CN 多语言覆盖。"
-					+ "恒过滤 is_show_front=1；非主类目无树且满足回退条件 → 主类目重查；顶层无效 customize_page_id 归 0；is_main_category 全树覆写 Boolean。"
+					+ "恒过滤 is_show_front=1；非主类目无树且满足回退条件 → 主类目重查；若最终为销售分类且开启「分类可售过滤开关」（goods:category:saleable_filter:{companyId}=1），"
+					+ "按 distributor_id=0 主站在售商品或 distributor_id>0 门店可售商品剪枝（剪空不回退主类目）；顶层无效 customize_page_id 归 0；is_main_category 全树覆写 Boolean。"
 					+ "**data 为树数组**（白名单节点：category_id/category_name/category_level/parent_id/is_main_category/level/children 恒在 + 条件 image_url/customize_page_id/has_children〔仅单层〕/profit 3 键〔主类目三级有配置〕）。sort DESC, created ASC。只读。",
 			operationId = "h5app.wxapp.goods.category.list",
 			parameters = {
@@ -277,7 +278,8 @@ public class CategoryController {
 			description =
 					"鉴权面公开：类级 @FrontNoAuth（security=[]）。company 取拦截器属性（缺失/≤0 → 真实 401 Dingo 401001）；JWT distributor_id 参与店铺规则。"
 					+ "**category_level 被接收但忽略**（签名 unused）；is_main_category 1/true/yes 主类目缺省非主；distributor_id 宽松 Long >0 才过滤；country_code 缺省 zh-CN。"
-					+ "链路：推广 goodsMode=select → 仅 rebate=1 商品；有效店铺+平台在售商品 → 关联分类 → 顶级类目 id 集 → 平面列表。"
+					+ "链路：distributor_id>0 且销售分类且开启分类可售过滤开关 → 仅取该店可售商品关联的顶级销售分类（空则直接返回 0）；"
+					+ "否则推广 goodsMode=select → 仅 rebate=1 商品；有效店铺+平台在售商品 → 关联分类 → 顶级类目 id 集 → 平面列表。"
 					+ "data 2 固定键 total_count/list（行 fromListEntity 25 平铺键，is_main_category 字符串 1/0；created DESC 全量不分页）。只读。",
 			operationId = "h5app.wxapp.goods.categorylevel",
 			parameters = {

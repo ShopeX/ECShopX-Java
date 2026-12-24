@@ -61,6 +61,7 @@ public class ItemsCategoryQueryService {
 	private final ItemsRelCatsRepository itemsRelCatsRepository;
 	private final WxappItemsListSalesmanDistributorResolveService wxappItemsListSalesmanDistributorResolveService;
 	private final PromoterGoodsListForShopQueryService promoterGoodsListForShopQueryService;
+	private final ItemsCategorySaleableFilterService itemsCategorySaleableFilterService;
 
 	public ItemsCategoryQueryService(ItemsCategoryRepository itemsCategoryRepository,
 			ItemsCategoryTreeService itemsCategoryTreeService,
@@ -74,6 +75,39 @@ public class ItemsCategoryQueryService {
 			ItemsRelCatsRepository itemsRelCatsRepository,
 			WxappItemsListSalesmanDistributorResolveService wxappItemsListSalesmanDistributorResolveService,
 			PromoterGoodsListForShopQueryService promoterGoodsListForShopQueryService) {
+		this(
+				itemsCategoryRepository,
+				itemsCategoryTreeService,
+				itemsCategoryMultiLangApplier,
+				itemsCategoryProfitRepository,
+				weappCustomizePageRepository,
+				distributorIdResolver,
+				frontDisplayResolver,
+				objectMapper,
+				companyPopularizeConfigReadService,
+				distributorListQueryService,
+				itemsRepository,
+				itemsRelCatsRepository,
+				wxappItemsListSalesmanDistributorResolveService,
+				promoterGoodsListForShopQueryService,
+				null);
+	}
+
+	@org.springframework.beans.factory.annotation.Autowired
+	public ItemsCategoryQueryService(ItemsCategoryRepository itemsCategoryRepository,
+			ItemsCategoryTreeService itemsCategoryTreeService,
+			ItemsCategoryMultiLangApplier itemsCategoryMultiLangApplier,
+			ItemsCategoryProfitRepository itemsCategoryProfitRepository,
+			WeappCustomizePageRepository weappCustomizePageRepository,
+			ItemsCategoryDistributorIdResolver distributorIdResolver,
+			ItemsCategoryFrontDisplayResolver frontDisplayResolver, ObjectMapper objectMapper,
+			CompanyPopularizeConfigReadService companyPopularizeConfigReadService,
+			DistributorListQueryService distributorListQueryService, ItemsRepository itemsRepository,
+			ItemsRelCatsRepository itemsRelCatsRepository,
+			WxappItemsListSalesmanDistributorResolveService wxappItemsListSalesmanDistributorResolveService,
+			PromoterGoodsListForShopQueryService promoterGoodsListForShopQueryService,
+			@org.springframework.beans.factory.annotation.Autowired(required = false)
+					ItemsCategorySaleableFilterService itemsCategorySaleableFilterService) {
 		this.itemsCategoryRepository = itemsCategoryRepository;
 		this.itemsCategoryTreeService = itemsCategoryTreeService;
 		this.itemsCategoryMultiLangApplier = itemsCategoryMultiLangApplier;
@@ -88,6 +122,7 @@ public class ItemsCategoryQueryService {
 		this.itemsRelCatsRepository = itemsRelCatsRepository;
 		this.wxappItemsListSalesmanDistributorResolveService = wxappItemsListSalesmanDistributorResolveService;
 		this.promoterGoodsListForShopQueryService = promoterGoodsListForShopQueryService;
+		this.itemsCategorySaleableFilterService = itemsCategorySaleableFilterService;
 	}
 
 	public List<Map<String, Object>> getCategory(long companyId, String isMainCategoryStr, String categoryLevel,
@@ -148,11 +183,17 @@ public class ItemsCategoryQueryService {
 					false);
 		}
 
-		boolean profitApplied = isMainCategoryOne(filter.get("is_main_category")) && !tree.isEmpty();
+		boolean finalIsMain = isMainCategoryOne(filter.get("is_main_category"));
+		if (!tree.isEmpty() && !finalIsMain && isSaleableFilterEnabled(companyId)) {
+			Set<Long> saleableIds =
+					itemsRelCatsRepository.listSaleableCategoryIdsWithAncestors(companyId, requestDistributorId);
+			tree = pruneCategoryTreeBySaleableIds(tree, saleableIds);
+		}
+
+		boolean profitApplied = finalIsMain && !tree.isEmpty();
 		sanitizeTopLevelCustomizePageIds(companyId, tree);
 		if (!tree.isEmpty()) {
-			frontDisplayResolver.injectFrontCategoryListIsMainCategoryFlag(tree,
-					isMainCategoryOne(filter.get("is_main_category")));
+			frontDisplayResolver.injectFrontCategoryListIsMainCategoryFlag(tree, finalIsMain);
 		}
 		return applyWxappCategoryWhitelist(tree, profitApplied);
 	}
@@ -348,17 +389,46 @@ public class ItemsCategoryQueryService {
 			String countryCode, long jwtDistributorId) {
 		LinkedHashMap<String, Object> categoryFilter = new LinkedHashMap<>();
 		categoryFilter.put("company_id", companyId);
+		long requestDistributorId = 0L;
 		if (distributorIdRaw != null && StringUtils.hasText(distributorIdRaw.trim())) {
 			try {
 				long d = Long.parseLong(distributorIdRaw.trim());
 				if (d > 0L) {
-					categoryFilter.put("distributor_id", d);
+					requestDistributorId = d;
 				}
 			} catch (NumberFormatException ignored) {
 				// 不可解析为 long 时不写入 distributor_id
 			}
 		}
-		categoryFilter.put("is_main_category", parseQueryIsMainCategoryToInt(isMainCategoryRaw));
+		String productModel = distributorIdResolver.resolveProductModel(companyId);
+		if (!"standard".equals(productModel) && requestDistributorId > 0L) {
+			categoryFilter.put("distributor_id", requestDistributorId);
+		}
+		int isMainInt = parseQueryIsMainCategoryToInt(isMainCategoryRaw);
+		categoryFilter.put("is_main_category", isMainInt);
+
+		if (requestDistributorId > 0L && isMainInt == 0 && isSaleableFilterEnabled(companyId)) {
+			List<Long> saleableTopIds =
+					itemsRelCatsRepository.listStoreSaleableTopCategoryIds(companyId, requestDistributorId);
+			if (saleableTopIds.isEmpty()) {
+				Map<String, Object> emptyOut = new LinkedHashMap<>();
+				emptyOut.put("total_count", 0L);
+				emptyOut.put("list", List.of());
+				return emptyOut;
+			}
+			categoryFilter.put("category_id_in", saleableTopIds);
+			Map<String, Object> raw = itemsCategoryRepository.listsWxappLevelCategoryWithTotalCount(categoryFilter,
+					companyId, jwtDistributorId, 1, -1);
+			@SuppressWarnings("unchecked")
+			List<Map<String, Object>> list = (List<Map<String, Object>>) raw.get("list");
+			if (list != null && !list.isEmpty()) {
+				itemsCategoryMultiLangApplier.apply(companyId, countryCode, list);
+			}
+			Map<String, Object> out = new LinkedHashMap<>();
+			out.put("total_count", raw.get("total_count"));
+			out.put("list", list != null ? list : List.of());
+			return out;
+		}
 
 		String goodsMode = companyPopularizeConfigReadService.getGoodsMode(companyId);
 		boolean requireRebateOne = "select".equals(goodsMode);
@@ -1018,6 +1088,40 @@ public class ItemsCategoryQueryService {
 			Map<String, Object> next = new LinkedHashMap<>(cate);
 			next.put("children", removeNoneCategory(chList, level));
 			out.add(next);
+		}
+		return out;
+	}
+
+	private boolean isSaleableFilterEnabled(long companyId) {
+		return itemsCategorySaleableFilterService != null && itemsCategorySaleableFilterService.isEnabled(companyId);
+	}
+
+	private static List<Map<String, Object>> pruneCategoryTreeBySaleableIds(
+			List<Map<String, Object>> categories, Set<Long> saleableCategoryIds) {
+		if (categories == null || categories.isEmpty() || saleableCategoryIds == null || saleableCategoryIds.isEmpty()) {
+			return List.of();
+		}
+		List<Map<String, Object>> out = new ArrayList<>();
+		for (Map<String, Object> node : categories) {
+			if (node == null) {
+				continue;
+			}
+			Map<String, Object> copy = new LinkedHashMap<>(node);
+			List<Map<String, Object>> rawChildren = getChildrenMaps(copy.get("children"));
+			List<Map<String, Object>> keptChildren = rawChildren.isEmpty()
+					? List.of()
+					: pruneCategoryTreeBySaleableIds(rawChildren, saleableCategoryIds);
+			if (copy.containsKey("children")) {
+				copy.put("children", keptChildren);
+			}
+			long catId = ItemsCategoryTreeService.toLongKey(copy.get("category_id"));
+			boolean selfSaleable = catId > 0L && saleableCategoryIds.contains(catId);
+			if (!keptChildren.isEmpty() || selfSaleable) {
+				if (copy.containsKey("has_children") && !rawChildren.isEmpty()) {
+					copy.put("has_children", !keptChildren.isEmpty());
+				}
+				out.add(copy);
+			}
 		}
 		return out;
 	}
