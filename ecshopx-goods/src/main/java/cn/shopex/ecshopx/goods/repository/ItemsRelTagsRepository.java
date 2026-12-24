@@ -21,6 +21,7 @@ import cn.shopex.ecshopx.goods.mapper.ItemsRelTagsMapper;
 import cn.shopex.ecshopx.goods.repository.dto.RelItemTagNameRow;
 import cn.shopex.ecshopx.goods.repository.dto.RelTagGoodsCountRow;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import java.util.ArrayList;
@@ -50,6 +51,69 @@ public class ItemsRelTagsRepository {
 				.orderByAsc(ItemsRelTags::getId)
 				.select(ItemsRelTags::getId, ItemsRelTags::getItemId);
 		return mapper.selectPage(pageReq, w);
+	}
+
+	/** 按商户与商品列表（OR：命中任一 item_id）查关联的去重 tag_id。 */
+	public List<Long> listTagIdsByCompanyIdAndItemIds(long companyId, Collection<Long> itemIds) {
+		if (itemIds == null || itemIds.isEmpty()) {
+			return List.of();
+		}
+		LambdaQueryWrapper<ItemsRelTags> w = new LambdaQueryWrapper<>();
+		w.eq(ItemsRelTags::getCompanyId, companyId);
+		if (itemIds.size() == 1) {
+			w.eq(ItemsRelTags::getItemId, itemIds.iterator().next());
+		} else {
+			w.in(ItemsRelTags::getItemId, itemIds);
+		}
+		w.select(ItemsRelTags::getTagId);
+		List<ItemsRelTags> rows = mapper.selectList(w);
+		if (rows == null || rows.isEmpty()) {
+			return List.of();
+		}
+		Set<Long> seen = new LinkedHashSet<>();
+		for (ItemsRelTags row : rows) {
+			if (row != null && row.getTagId() != null) {
+				seen.add(row.getTagId());
+			}
+		}
+		return new ArrayList<>(seen);
+	}
+
+	/**
+	 * 商品编辑切换 default_item_id 时，将旧默认 SKU 上的标签关联迁移到新默认 SKU；
+	 * 若新默认 SKU 已存在同 tag_id，先删冲突旧行再更新剩余行，避免唯一键 (tag_id, company_id, item_id) 冲突。
+	 */
+	public void migrateItemId(long companyId, long oldItemId, long newItemId) {
+		if (oldItemId <= 0L || newItemId <= 0L || oldItemId == newItemId) {
+			return;
+		}
+		List<ItemsRelTags> oldRows = listRowsByCompanyIdAndItemIdIn(companyId, List.of(oldItemId));
+		if (oldRows == null || oldRows.isEmpty()) {
+			return;
+		}
+		List<ItemsRelTags> newRows = listRowsByCompanyIdAndItemIdIn(companyId, List.of(newItemId));
+		Set<Long> existingNewTagIds = new LinkedHashSet<>();
+		if (newRows != null) {
+			for (ItemsRelTags r : newRows) {
+				if (r != null && r.getTagId() != null) {
+					existingNewTagIds.add(r.getTagId());
+				}
+			}
+		}
+		List<Long> duplicateRowIds = new ArrayList<>();
+		for (ItemsRelTags r : oldRows) {
+			if (r != null && r.getId() != null && r.getTagId() != null && existingNewTagIds.contains(r.getTagId())) {
+				duplicateRowIds.add(r.getId());
+			}
+		}
+		if (!duplicateRowIds.isEmpty()) {
+			mapper.deleteByIds(duplicateRowIds);
+		}
+		LambdaUpdateWrapper<ItemsRelTags> uw = new LambdaUpdateWrapper<>();
+		uw.eq(ItemsRelTags::getCompanyId, companyId)
+				.eq(ItemsRelTags::getItemId, oldItemId)
+				.set(ItemsRelTags::getItemId, newItemId);
+		mapper.update(null, uw);
 	}
 
 	/** 批量按标签统计已关联商品数（与 {@link #pageByCompanyIdAndTagId} total 口径一致）。 */

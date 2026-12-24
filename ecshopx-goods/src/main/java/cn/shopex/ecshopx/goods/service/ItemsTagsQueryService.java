@@ -150,6 +150,24 @@ public class ItemsTagsQueryService {
 	public Map<String, Object> getTagsList(long companyId, long jwtDistributorId, int page, int pageSize, String tagName,
 			boolean frontShowSpecified, Integer frontShowValue, String countryCode, String tagSource, Boolean isPlatform,
 			String distributorIdQueryStr) {
+		return getTagsList(
+				companyId,
+				jwtDistributorId,
+				page,
+				pageSize,
+				tagName,
+				frontShowSpecified,
+				frontShowValue,
+				countryCode,
+				tagSource,
+				isPlatform,
+				distributorIdQueryStr,
+				null);
+	}
+
+	public Map<String, Object> getTagsList(long companyId, long jwtDistributorId, int page, int pageSize, String tagName,
+			boolean frontShowSpecified, Integer frontShowValue, String countryCode, String tagSource, Boolean isPlatform,
+			String distributorIdQueryStr, List<Long> goodsIds) {
 		validatePaging(page, pageSize);
 
 		String countryCodeResolved = StringUtils.hasText(countryCode) ? countryCode.trim() : "zh-CN";
@@ -163,10 +181,29 @@ public class ItemsTagsQueryService {
 			filter.setFrontShowSpecified(false);
 		}
 
+		if (goodsIds != null && !goodsIds.isEmpty()) {
+			List<Long> defaultItemIds = resolveDefaultItemIdsByGoodsIds(companyId, goodsIds);
+			if (defaultItemIds.isEmpty()) {
+				return emptyTagsListResult();
+			}
+			List<Long> goodsMatchedTagIds = itemsRelTagsRepository.listTagIdsByCompanyIdAndItemIds(companyId, defaultItemIds);
+			if (goodsMatchedTagIds.isEmpty()) {
+				return emptyTagsListResult();
+			}
+			filter.setTagIdsIn(goodsMatchedTagIds);
+		}
+
 		if (StringUtils.hasText(tagName) && StringUtils.hasText(tagName.trim())) {
 			String keyword = tagName.trim();
 			List<Long> merged = itemsTagsRepository.selectTagIdsByKeywordForCompany(companyId, keyword, countryCodeResolved);
-			if (!merged.isEmpty()) {
+			if (filter.getTagIdsIn() != null) {
+				Set<Long> keywordSet = new LinkedHashSet<>(merged);
+				List<Long> intersected = filter.getTagIdsIn().stream().filter(keywordSet::contains).toList();
+				if (intersected.isEmpty()) {
+					return emptyTagsListResult();
+				}
+				filter.setTagIdsIn(intersected);
+			} else if (!merged.isEmpty()) {
 				filter.setTagIdsIn(merged);
 			} else {
 				filter.setTagNameContains(keyword);
@@ -310,6 +347,38 @@ public class ItemsTagsQueryService {
 		}
 
 		out.put("list", rowMaps);
+		return out;
+	}
+
+	private List<Long> resolveDefaultItemIdsByGoodsIds(long companyId, List<Long> goodsIds) {
+		LambdaQueryWrapper<Items> w = new LambdaQueryWrapper<>();
+		w.eq(Items::getCompanyId, companyId)
+				.in(Items::getGoodsId, goodsIds)
+				.eq(Items::getIsDefault, true)
+				.select(Items::getDefaultItemId, Items::getItemId);
+		List<Items> rows = itemsMapper.selectList(w);
+		if (rows == null || rows.isEmpty()) {
+			return List.of();
+		}
+		Set<Long> out = new LinkedHashSet<>();
+		for (Items row : rows) {
+			if (row == null) {
+				continue;
+			}
+			Long defId = row.getDefaultItemId() != null && row.getDefaultItemId() > 0L
+					? row.getDefaultItemId()
+					: row.getItemId();
+			if (defId != null && defId > 0L) {
+				out.add(defId);
+			}
+		}
+		return new ArrayList<>(out);
+	}
+
+	private static Map<String, Object> emptyTagsListResult() {
+		Map<String, Object> out = new LinkedHashMap<>();
+		out.put("total_count", 0L);
+		out.put("list", List.of());
 		return out;
 	}
 

@@ -28,6 +28,7 @@ import cn.shopex.ecshopx.goods.repository.GoodsExtConfigRepository.ExtPatch;
 import cn.shopex.ecshopx.goods.repository.ItemRelAttributesRepository;
 import cn.shopex.ecshopx.goods.repository.ItemsBarcodeRepository;
 import cn.shopex.ecshopx.goods.repository.ItemsRelPointAccessRepository;
+import cn.shopex.ecshopx.goods.repository.ItemsRelTagsRepository;
 import cn.shopex.ecshopx.goods.repository.ItemsRepository;
 import cn.shopex.ecshopx.goods.search.sync.GoodsSearchIndexDirtyFanout;
 import cn.shopex.ecshopx.espier.service.upload.IntroHtmlDataImageUploadService;
@@ -74,6 +75,7 @@ public class PlatformItemsAddService {
 	private final ObjectMapper objectMapper;
 	private final GoodsSearchIndexDirtyFanout goodsSearchIndexDirtyFanout;
 	private final GoodsExtConfigService goodsExtConfigService;
+	private final ItemsRelTagsRepository itemsRelTagsRepository;
 
 	public PlatformItemsAddService(
 			IntroHtmlDataImageUploadService introHtmlDataImageUploadService,
@@ -119,6 +121,56 @@ public class PlatformItemsAddService {
 				itemsMultiLangWriteService,
 				objectMapper,
 				goodsSearchIndexDirtyFanout,
+				null,
+				null);
+	}
+
+	public PlatformItemsAddService(
+			IntroHtmlDataImageUploadService introHtmlDataImageUploadService,
+			PointMemberRuleReadService pointMemberRuleReadService,
+			MerchantQueryService merchantQueryService,
+			DistributorListQueryService distributorListQueryService,
+			ItemsMedicineService itemsMedicineService,
+			ItemProcessUpdateItemService itemProcessUpdateItemService,
+			ItemSpecParamsResolver itemSpecParamsResolver,
+			NormalItemTypeHandler normalItemTypeHandler,
+			ServicesItemTypeHandler servicesItemTypeHandler,
+			ItemsRepository itemsRepository,
+			ItemsBarcodeRepository itemsBarcodeRepository,
+			ItemStoreService itemStoreService,
+			ItemRelAttributesRepository itemRelAttributesRepository,
+			ItemsRelPointAccessRepository itemsRelPointAccessRepository,
+			ItemCreatePromotionGuardService itemCreatePromotionGuardService,
+			ItemsRelCatsWriteService itemsRelCatsWriteService,
+			ItemAddEventDispatchPublisher itemAddEventDispatchPublisher,
+			ItemCreateEventDispatchPublisher itemCreateEventDispatchPublisher,
+			ItemsMultiLangWriteService itemsMultiLangWriteService,
+			ObjectMapper objectMapper,
+			GoodsSearchIndexDirtyFanout goodsSearchIndexDirtyFanout,
+			GoodsExtConfigService goodsExtConfigService) {
+		this(
+				introHtmlDataImageUploadService,
+				pointMemberRuleReadService,
+				merchantQueryService,
+				distributorListQueryService,
+				itemsMedicineService,
+				itemProcessUpdateItemService,
+				itemSpecParamsResolver,
+				normalItemTypeHandler,
+				servicesItemTypeHandler,
+				itemsRepository,
+				itemsBarcodeRepository,
+				itemStoreService,
+				itemRelAttributesRepository,
+				itemsRelPointAccessRepository,
+				itemCreatePromotionGuardService,
+				itemsRelCatsWriteService,
+				itemAddEventDispatchPublisher,
+				itemCreateEventDispatchPublisher,
+				itemsMultiLangWriteService,
+				objectMapper,
+				goodsSearchIndexDirtyFanout,
+				goodsExtConfigService,
 				null);
 	}
 
@@ -145,7 +197,8 @@ public class PlatformItemsAddService {
 			ItemsMultiLangWriteService itemsMultiLangWriteService,
 			ObjectMapper objectMapper,
 			GoodsSearchIndexDirtyFanout goodsSearchIndexDirtyFanout,
-			@Autowired(required = false) GoodsExtConfigService goodsExtConfigService) {
+			@Autowired(required = false) GoodsExtConfigService goodsExtConfigService,
+			@Autowired(required = false) ItemsRelTagsRepository itemsRelTagsRepository) {
 		this.introHtmlDataImageUploadService = introHtmlDataImageUploadService;
 		this.pointMemberRuleReadService = pointMemberRuleReadService;
 		this.merchantQueryService = merchantQueryService;
@@ -168,6 +221,7 @@ public class PlatformItemsAddService {
 		this.objectMapper = objectMapper;
 		this.goodsSearchIndexDirtyFanout = goodsSearchIndexDirtyFanout;
 		this.goodsExtConfigService = goodsExtConfigService;
+		this.itemsRelTagsRepository = itemsRelTagsRepository;
 	}
 
 	@Transactional(rollbackFor = Exception.class)
@@ -203,10 +257,29 @@ public class PlatformItemsAddService {
 			goodsExtConfigService.assertUrlKeyUniqueBeforeSave(companyId, extPatch, preKnownGoodsId);
 		}
 
+		long oldDefaultItemId = 0L;
+		if (params.get("item_id") != null) {
+			long editItemId = toLong(params.get("item_id"));
+			if (editItemId > 0L) {
+				Items existingForDefault = itemsRepository.getByItemIdAndCompany(editItemId, companyId);
+				if (existingForDefault != null) {
+					oldDefaultItemId = existingForDefault.getDefaultItemId() != null && existingForDefault.getDefaultItemId() > 0L
+							? existingForDefault.getDefaultItemId()
+							: editItemId;
+				}
+			}
+		}
+
 		long goodsId = params.get("goods_id") != null ? toLong(params.get("goods_id")) : 0L;
 		if (goodsId == 0 && params.get("item_id") != null) {
 			GoodsItemsUpdateTiming.mark("tx_processUpdate");
-			itemProcessUpdateItemService.run(params, itemType);
+			ProcessUpdateItemResult updRes = itemProcessUpdateItemService.run(params, itemType);
+			if (oldDefaultItemId <= 0L && updRes != null && updRes.getUpdateItemInfo() != null) {
+				Items ui = updRes.getUpdateItemInfo();
+				oldDefaultItemId = ui.getDefaultItemId() != null && ui.getDefaultItemId() > 0L
+						? ui.getDefaultItemId()
+						: (ui.getItemId() != null ? ui.getItemId() : 0L);
+			}
 			Items cur = itemsRepository.getByItemIdAndCompany(toLong(params.get("item_id")), companyId);
 			if (cur != null) {
 				goodsId = cur.getGoodsId() != null ? cur.getGoodsId() : 0L;
@@ -285,6 +358,9 @@ public class PlatformItemsAddService {
 		if (defaultItemId != null) {
 			itemsRepository.clearDefaultFlagExcept(companyId, defaultItemId, defaultItemId);
 			itemsRepository.setDefaultItem(companyId, defaultItemId, true);
+			if (itemsRelTagsRepository != null && oldDefaultItemId > 0L && oldDefaultItemId != defaultItemId) {
+				itemsRelTagsRepository.migrateItemId(companyId, oldDefaultItemId, defaultItemId);
+			}
 		}
 		if (goodsExtConfigService != null && extPatch != null && goodsId > 0L) {
 			goodsExtConfigService.applyPreparedPatch(companyId, goodsId, extPatch);

@@ -724,6 +724,8 @@ public class ItemsTagsController {
 							+ "isPlatform=true/1 → distributor_id IN(0,q)，否则 EQ q；JWT distributor_id=0 且 query 有值且非 IN 模式 → 强制 EQ query 值；"
 							+ "pageSize=500 → EQ 非零扩为 IN(0,eq)、IN 列表补 0（平台+店铺全集场景）。"
 							+ "tag_name：trim 后先按多语言分片 tag_name LIKE（country_code 语种）与主表 LIKE 合并命中 tag_id IN；无命中 → 主表 tag_name LIKE。"
+							+ "goods_ids：可选，按关联商品（SPU goods_id）多选筛选，逗号分隔或重复参数（如 goods_ids=55,56），OR 语义；"
+							+ "非数字/≤0 → 包装 422「商品ID参数错误」；后端按 goods_id 查默认 SKU default_item_id 再匹配 items_rel_tags（不传或空串不筛选；与 tag_name 同传取交集；无命中直接返回空列表）。"
 							+ "front_show：仅键存在时参与过滤；仅 0/1 有效（整数或字符串），否则 → 包装 422「前台显示类型错误」。"
 							+ "country_code 缺省 zh-CN；多语言分片非空值覆盖行内 tag_name/description。"
 							+ "行 = toTagRowMap 11 键 + distributor_name/is_platform/goods_count 富化（total>0 时：distributor_id>0 且查到店铺名 → 店铺名/false；否则 \"平台\"/true；goods_count 为 items_rel_tags 已关联商品数，无关联 0）；created 倒序。"
@@ -740,7 +742,8 @@ public class ItemsTagsController {
 				@Parameter(name = "tag_source", in = ParameterIn.QUERY, description = "标签来源（可选；distributor → 仅店铺标签 distributor_id>0；platform → 仅平台标签 distributor_id=0；忽略大小写；其他值走默认店铺范围）", example = "platform"),
 				@Parameter(name = "isPlatform", in = ParameterIn.QUERY, description = "含平台标签（可选；true/1 → distributor_id IN(0,q)；否则 EQ q；tag_source=distributor/platform 时不生效）", example = "true"),
 				@Parameter(name = "distributor_id", in = ParameterIn.QUERY, description = "店铺 ID（可选；long；非数字 → 包装 422「distributor_id 无效」；缺省回落 JWT distributor_id；JWT distributor_id=0 且本键有值且非 IN 模式 → 强制 EQ 本键值）", example = "0"),
-				@Parameter(name = "front_show", in = ParameterIn.QUERY, description = "前台显示（可选；仅键存在时参与过滤；仅 0/1 有效，否则 → 包装 422「前台显示类型错误」）", example = "1")
+				@Parameter(name = "front_show", in = ParameterIn.QUERY, description = "前台显示（可选；仅键存在时参与过滤；仅 0/1 有效，否则 → 包装 422「前台显示类型错误」）", example = "1"),
+				@Parameter(name = "goods_ids", in = ParameterIn.QUERY, description = "关联商品 SPU ID 多选筛选（可选；逗号分隔如 55,56 或重复参数；OR 语义：查 items.default_item_id 后匹配 items_rel_tags；非数字/≤0 → 包装 422「商品ID参数错误」）", example = "55,56")
 			})
 	@ApiResponses({
 		@ApiResponse(
@@ -857,7 +860,8 @@ public class ItemsTagsController {
 			@RequestParam(name = "country_code", required = false) String countryCode,
 			@RequestParam(name = "tag_source", required = false) String tagSource,
 			@RequestParam(name = "isPlatform", required = false) String isPlatformStr,
-			@RequestParam(name = "distributor_id", required = false) String distributorIdQueryStr) {
+			@RequestParam(name = "distributor_id", required = false) String distributorIdQueryStr,
+			@RequestParam(name = "goods_ids", required = false) List<String> goodsIdsParams) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> ud)) {
 			throw new UnauthorizedException("未登录");
@@ -895,10 +899,39 @@ public class ItemsTagsController {
 		}
 
 		Boolean isPlatform = parseIsPlatformFlag(isPlatformStr);
+		List<Long> goodsIds = parseOptionalGoodsIds(goodsIdsParams);
 
 		Map<String, Object> data = itemsTagsQueryService.getTagsList(companyId, jwtDistributorId, page, pageSize, tagName, frontShowParameterPresent,
-				frontShowValue, countryCode, tagSource, isPlatform, distributorIdQueryStr);
+				frontShowValue, countryCode, tagSource, isPlatform, distributorIdQueryStr, goodsIds);
 		return ResponseEntity.ok(ApiResult.ok(data));
+	}
+
+	private static List<Long> parseOptionalGoodsIds(List<String> goodsIdsParams) {
+		if (goodsIdsParams == null || goodsIdsParams.isEmpty()) {
+			return List.of();
+		}
+		java.util.LinkedHashSet<Long> seen = new java.util.LinkedHashSet<>();
+		for (String rawToken : goodsIdsParams) {
+			if (!StringUtils.hasText(rawToken)) {
+				continue;
+			}
+			for (String part : rawToken.split(",")) {
+				if (!StringUtils.hasText(part)) {
+					continue;
+				}
+				long v;
+				try {
+					v = Long.parseLong(part.trim());
+				} catch (NumberFormatException e) {
+					throw new BadRequestException("商品ID参数错误");
+				}
+				if (v <= 0L) {
+					throw new BadRequestException("商品ID参数错误");
+				}
+				seen.add(v);
+			}
+		}
+		return new ArrayList<>(seen);
 	}
 
 	private static Integer frontShowToInt(Object v) {

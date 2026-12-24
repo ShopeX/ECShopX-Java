@@ -42,7 +42,7 @@ public class GoodsTagsListBizFailEnvelopeDoc {
 		@Schema(
 				description =
 						"错误文案：page 必填 / pageSize 必填 / 分页参数错误 / 每页最多查询1000条数据 /"
-								+ " company_id 缺失或无效 / distributor_id 无效 / 前台显示类型错误",
+								+ " company_id 缺失或无效 / distributor_id 无效 / 前台显示类型错误 / 商品ID参数错误",
 				example = "page 必填")
 		public String message;
 

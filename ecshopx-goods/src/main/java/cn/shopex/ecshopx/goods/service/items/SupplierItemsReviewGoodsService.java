@@ -27,6 +27,7 @@ import cn.shopex.ecshopx.goods.domain.ItemsRelCats;
 import cn.shopex.ecshopx.goods.repository.ItemRelAttributesRepository;
 import cn.shopex.ecshopx.goods.repository.ItemsBarcodeRepository;
 import cn.shopex.ecshopx.goods.repository.ItemsRelCatsRepository;
+import cn.shopex.ecshopx.goods.repository.ItemsRelTagsRepository;
 import cn.shopex.ecshopx.goods.repository.ItemsRepository;
 import cn.shopex.ecshopx.goods.search.sync.SearchIndexSyncScheduler;
 import cn.shopex.ecshopx.goods.service.ItemsCategoryDistributorIdResolver;
@@ -48,6 +49,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
@@ -67,6 +69,7 @@ public class SupplierItemsReviewGoodsService
 	private final ItemsCategoryDistributorIdResolver itemsCategoryDistributorIdResolver;
 	private final SearchIndexSyncScheduler searchIndexSyncScheduler;
 	private final GoodsPresaleSupplierPlatformSyncService goodsPresaleSupplierPlatformSyncService;
+	private final ItemsRelTagsRepository itemsRelTagsRepository;
 
 	public SupplierItemsReviewGoodsService(
 			SupplierItemsRepository supplierItemsRepository,
@@ -80,6 +83,35 @@ public class SupplierItemsReviewGoodsService
 			ItemsCategoryDistributorIdResolver itemsCategoryDistributorIdResolver,
 			SearchIndexSyncScheduler searchIndexSyncScheduler,
 			GoodsPresaleSupplierPlatformSyncService goodsPresaleSupplierPlatformSyncService) {
+		this(
+				supplierItemsRepository,
+				itemsRepository,
+				itemStoreService,
+				itemRelAttributesRepository,
+				itemsRelCatsRepository,
+				itemsBarcodeRepository,
+				supplierItemsAttrPersistenceService,
+				objectMapper,
+				itemsCategoryDistributorIdResolver,
+				searchIndexSyncScheduler,
+				goodsPresaleSupplierPlatformSyncService,
+				null);
+	}
+
+	@Autowired
+	public SupplierItemsReviewGoodsService(
+			SupplierItemsRepository supplierItemsRepository,
+			ItemsRepository itemsRepository,
+			ItemStoreService itemStoreService,
+			ItemRelAttributesRepository itemRelAttributesRepository,
+			ItemsRelCatsRepository itemsRelCatsRepository,
+			ItemsBarcodeRepository itemsBarcodeRepository,
+			SupplierItemsAttrPersistenceService supplierItemsAttrPersistenceService,
+			ObjectMapper objectMapper,
+			ItemsCategoryDistributorIdResolver itemsCategoryDistributorIdResolver,
+			SearchIndexSyncScheduler searchIndexSyncScheduler,
+			GoodsPresaleSupplierPlatformSyncService goodsPresaleSupplierPlatformSyncService,
+			@Autowired(required = false) ItemsRelTagsRepository itemsRelTagsRepository) {
 		this.supplierItemsRepository = supplierItemsRepository;
 		this.itemsRepository = itemsRepository;
 		this.itemStoreService = itemStoreService;
@@ -91,6 +123,7 @@ public class SupplierItemsReviewGoodsService
 		this.itemsCategoryDistributorIdResolver = itemsCategoryDistributorIdResolver;
 		this.searchIndexSyncScheduler = searchIndexSyncScheduler;
 		this.goodsPresaleSupplierPlatformSyncService = goodsPresaleSupplierPlatformSyncService;
+		this.itemsRelTagsRepository = itemsRelTagsRepository;
 	}
 
 	@Transactional(rollbackFor = Exception.class)
@@ -193,9 +226,20 @@ public class SupplierItemsReviewGoodsService
 		long itemsGoodsId = poolAnchor != null && poolAnchor.getGoodsId() != null && poolAnchor.getGoodsId() > 0
 				? poolAnchor.getGoodsId()
 				: 0L;
+		long oldPoolDefaultItemId = poolAnchor != null && poolAnchor.getDefaultItemId() != null && poolAnchor.getDefaultItemId() > 0
+				? poolAnchor.getDefaultItemId()
+				: 0L;
 		List<Long> oldItemIds = new ArrayList<>();
 		if (itemsGoodsId > 0) {
-			oldItemIds = itemsRepository.listByGoodsIds(List.of(itemsGoodsId)).stream().map(Items::getItemId).filter(Objects::nonNull).toList();
+			List<Items> oldPoolRows = itemsRepository.listByGoodsIds(List.of(itemsGoodsId));
+			oldItemIds = oldPoolRows.stream().map(Items::getItemId).filter(Objects::nonNull).toList();
+			if (oldPoolDefaultItemId <= 0L) {
+				oldPoolDefaultItemId = oldPoolRows.stream()
+						.map(Items::getDefaultItemId)
+						.filter(id -> id != null && id > 0L)
+						.findFirst()
+						.orElse(0L);
+			}
 		}
 
 		List<Long> newPoolItemIds = new ArrayList<>();
@@ -234,7 +278,7 @@ public class SupplierItemsReviewGoodsService
 				itemsRepository.insert(row);
 				rsItem = row;
 				syncItemSpec(rsItem.getItemId(), supplierSkuId, companyId);
-				persistPoolItemStore(companyId, rsItem.getItemId());
+				persistPoolItemStore(rsItem.getItemId());
 				if (Boolean.TRUE.equals(v.getIsDefault())) {
 					defaultItemId = rsItem.getItemId();
 				}
@@ -251,6 +295,9 @@ public class SupplierItemsReviewGoodsService
 		}
 		if (defaultItemId > 0L && !newPoolItemIds.isEmpty()) {
 			itemsRepository.updateByItemIds(companyId, newPoolItemIds, defaultItemId, unifiedGoodsId);
+			if (itemsRelTagsRepository != null && oldPoolDefaultItemId > 0L && oldPoolDefaultItemId != defaultItemId) {
+				itemsRelTagsRepository.migrateItemId(companyId, oldPoolDefaultItemId, defaultItemId);
+			}
 		}
 		saveSyncedBarcodes(companyId, 0L, defaultItemId, barcodeByItemId);
 
@@ -314,13 +361,25 @@ public class SupplierItemsReviewGoodsService
 		long itemsGoodsId = shopAnchor != null && shopAnchor.getGoodsId() != null && shopAnchor.getGoodsId() > 0
 				? shopAnchor.getGoodsId()
 				: 0L;
+		long oldShopDefaultItemId = shopAnchor != null && shopAnchor.getDefaultItemId() != null && shopAnchor.getDefaultItemId() > 0
+				? shopAnchor.getDefaultItemId()
+				: 0L;
 		List<Long> oldItemIds = new ArrayList<>();
 		if (itemsGoodsId > 0) {
-			oldItemIds = itemsRepository.listByGoodsIds(List.of(itemsGoodsId)).stream()
+			List<Items> oldShopRows = itemsRepository.listByGoodsIds(List.of(itemsGoodsId)).stream()
 					.filter(it -> it.getDistributorId() != null && it.getDistributorId() == (int) distributorId)
+					.toList();
+			oldItemIds = oldShopRows.stream()
 					.map(Items::getItemId)
 					.filter(Objects::nonNull)
 					.toList();
+			if (oldShopDefaultItemId <= 0L) {
+				oldShopDefaultItemId = oldShopRows.stream()
+						.map(Items::getDefaultItemId)
+						.filter(id -> id != null && id > 0L)
+						.findFirst()
+						.orElse(0L);
+			}
 		}
 
 		List<Long> newShopItemIds = new ArrayList<>();
@@ -350,7 +409,7 @@ public class SupplierItemsReviewGoodsService
 				itemsRepository.insert(row);
 				rsItem = row;
 				syncItemSpec(rsItem.getItemId(), supplierSkuId, companyId);
-				persistShopItemStore(companyId, rsItem.getItemId(), distributorId);
+				persistShopItemStore(rsItem.getItemId(), distributorId);
 				if (Boolean.TRUE.equals(v.getIsDefault())) {
 					defaultItemId = rsItem.getItemId();
 				}
@@ -367,6 +426,9 @@ public class SupplierItemsReviewGoodsService
 		}
 		if (defaultItemId > 0L && !newShopItemIds.isEmpty()) {
 			itemsRepository.updateByItemIds(companyId, newShopItemIds, defaultItemId, unifiedGoodsId);
+			if (itemsRelTagsRepository != null && oldShopDefaultItemId > 0L && oldShopDefaultItemId != defaultItemId) {
+				itemsRelTagsRepository.migrateItemId(companyId, oldShopDefaultItemId, defaultItemId);
+			}
 		}
 		saveSyncedBarcodes(companyId, distributorId, defaultItemId, barcodeByItemId);
 
@@ -512,18 +574,18 @@ public class SupplierItemsReviewGoodsService
 	}
 
 	/** ECX-11778: 首次同步初始库存为 0（供应商库存不带入），再次同步不覆盖已有库存。 */
-	private void persistPoolItemStore(long companyId, long poolItemId) {
+	private void persistPoolItemStore(long poolItemId) {
 		if (poolItemId <= 0L) {
 			return;
 		}
-		itemStoreService.adjustBookStock(companyId, poolItemId, 0, 0L);
+		itemStoreService.overwriteItemStore(poolItemId, 0, 0L);
 	}
 
-	private void persistShopItemStore(long companyId, long shopItemId, long distributorId) {
+	private void persistShopItemStore(long shopItemId, long distributorId) {
 		if (shopItemId <= 0L || distributorId <= 0L) {
 			return;
 		}
-		itemStoreService.adjustBookStock(companyId, shopItemId, 0, distributorId);
+		itemStoreService.overwriteItemStore(shopItemId, 0, distributorId);
 	}
 
 	private Items mapSupplierToNewPoolItem(SupplierItems v, long supplierSkuId, long companyId) {
