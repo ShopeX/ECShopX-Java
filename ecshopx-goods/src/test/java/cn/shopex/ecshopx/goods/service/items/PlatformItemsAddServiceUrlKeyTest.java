@@ -27,6 +27,7 @@ import cn.shopex.ecshopx.goods.repository.GoodsExtConfigRepository.ExtPatch;
 import cn.shopex.ecshopx.goods.repository.ItemRelAttributesRepository;
 import cn.shopex.ecshopx.goods.repository.ItemsBarcodeRepository;
 import cn.shopex.ecshopx.goods.repository.ItemsRelPointAccessRepository;
+import cn.shopex.ecshopx.goods.repository.ItemsRelTagsRepository;
 import cn.shopex.ecshopx.goods.repository.ItemsRepository;
 import cn.shopex.ecshopx.goods.search.sync.GoodsSearchIndexDirtyFanout;
 import cn.shopex.ecshopx.merchant.service.MerchantQueryService;
@@ -70,6 +71,7 @@ class PlatformItemsAddServiceUrlKeyTest {
 	@Mock private ItemsMultiLangWriteService itemsMultiLangWriteService;
 	@Mock private GoodsSearchIndexDirtyFanout goodsSearchIndexDirtyFanout;
 	@Mock private GoodsExtConfigRepository goodsExtConfigRepository;
+	@Mock private ItemsRelTagsRepository itemsRelTagsRepository;
 
 	private PlatformItemsAddService sut;
 
@@ -101,7 +103,8 @@ class PlatformItemsAddServiceUrlKeyTest {
 						itemsMultiLangWriteService,
 						om,
 						goodsSearchIndexDirtyFanout,
-						goodsExtConfigService);
+						goodsExtConfigService,
+						itemsRelTagsRepository);
 
 		lenient().when(itemsMultiLangWriteService.resolveLang(any())).thenReturn("zh-CN");
 		lenient().when(pointMemberRuleReadService.getPointRule(anyLong())).thenReturn(Map.of("access", "order"));
@@ -239,6 +242,7 @@ class PlatformItemsAddServiceUrlKeyTest {
 
 		assertEquals(102L, newDefaultId);
 		verify(goodsExtConfigRepository, never()).upsertPatch(anyLong(), anyLong(), any());
+		verify(itemsRelTagsRepository).migrateItemId(COMPANY_ID, 101L, 102L);
 	}
 
 	private static Map<String, Object> baseMultiSpecParams() {

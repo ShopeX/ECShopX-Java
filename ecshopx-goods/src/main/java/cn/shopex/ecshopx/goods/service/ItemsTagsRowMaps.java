@@ -36,6 +36,7 @@ public final class ItemsTagsRowMaps {
 		m.put("description", t.getDescription());
 		m.put("tag_icon", t.getTagIcon());
 		m.put("front_show", t.getFrontShow() != null ? t.getFrontShow() : 0);
+		m.put("sort", t.getSort() != null ? t.getSort() : 0);
 		m.put("created", t.getCreated() != null ? t.getCreated() : 0);
 		m.put("updated", t.getUpdated() != null ? t.getUpdated() : 0);
 		return m;

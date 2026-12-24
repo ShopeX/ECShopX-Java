@@ -19,12 +19,12 @@ package cn.shopex.ecshopx.goods.api.admin.v1.doc;
 import io.swagger.v3.oas.annotations.media.Schema;
 
 /**
- * 仅 OpenAPI 文档；商品标签详情行（{@code ItemsTagsRowMaps.toTagRowMap(entity)} 11 键，主表原值）。
+ * 仅 OpenAPI 文档；商品标签详情行（{@code ItemsTagsRowMaps.toTagRowMap(entity)} 12 键，主表原值）。
  * 证据：{@code ItemsTagsQueryService.getTagInfoByTagId}——selectById 命中且 company_id 一致时返回主表行；
  * **无多语言覆盖，也无列表端点的 distributor_name/is_platform 富化**。
  * distributor_id null→0、front_show null→0、created/updated null→0（toTagRowMap 回落）。
  */
-@Schema(name = "GoodsTagsDetailRow", description = "标签详情行（toTagRowMap 11 键，主表原值；无富化/多语言覆盖）")
+@Schema(name = "GoodsTagsDetailRow", description = "标签详情行（toTagRowMap 12 键，主表原值；无富化/多语言覆盖）")
 public class GoodsTagsDetailRowDoc {
 
 	@Schema(description = "标签 ID", example = "1")
@@ -53,6 +53,9 @@ public class GoodsTagsDetailRowDoc {
 
 	@Schema(description = "前台显示（null → 0；0 否/1 是）", example = "1")
 	public Integer front_show;
+
+	@Schema(description = "排序（null → 0；越大越靠前，列表按 sort DESC, created DESC）", example = "0")
+	public Integer sort;
 
 	@Schema(description = "创建时间（Unix 秒，null → 0）", example = "1700000000")
 	public Integer created;

@@ -47,6 +47,9 @@ import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsTagsDetailSuccessEnvelopeDo
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsTagsListActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsTagsListBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsTagsListPlainFailEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsTagsSortBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsTagsSortBodyDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsTagsSortSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsTagsItemsBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsTagsItemsSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsTagsListSuccessEnvelopeDoc;
@@ -140,7 +143,7 @@ public class ItemsTagsController {
 							+ "**业务失败统一经 GoodsAdminV1ExceptionAdvice（HIGHEST_PRECEDENCE）包装为 HTTP 200 {data:{message,status_code:422}}，无真实 400/422**；"
 							+ "@Activated(goods.tag.add) 失败 → 包装 500 + 业务码"
 							+ "（400002 激活/店铺越权/权限信息 / 42014 未绑定角色 / 400500 菜单权限，需 common.check-superadmin-permission=true）。"
-							+ "**成功为标准 ApiResult {code:200,msg:success,data:新建标签行}**（toTagRowMap 11 键；tag_id 自增、created/updated 当前秒、tag_icon null；"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data:新建标签行}**（toTagRowMap 12 键；tag_id 自增、created/updated 当前秒、tag_icon null；"
 							+ "无列表端点的 distributor_name/is_platform 富化与多语言覆盖）。"
 							+ "副作用（事务）：items_tags insert + 多语言分片 upsert tag_name/description（afterTagInsert）；类级 @ShopLog 于非 GET 完成后写操作员日志。",
 			operationId = "goods.tag.add",
@@ -555,7 +558,7 @@ public class ItemsTagsController {
 							+ "**业务失败统一经 GoodsAdminV1ExceptionAdvice（HIGHEST_PRECEDENCE）包装为 HTTP 200 {data:{message,status_code:422}}，无真实 400/422**；"
 							+ "@Activated(goods.tag.update) 失败 → 包装 500 + 业务码"
 							+ "（400002 激活/店铺越权/权限信息 / 42014 未绑定角色 / 400500 菜单权限，需 common.check-superadmin-permission=true）。"
-							+ "**成功为标准 ApiResult {code:200,msg:success,data:更新后标签行}**（toTagRowMap 11 键；updated 当前秒；"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data:更新后标签行}**（toTagRowMap 12 键；updated 当前秒；"
 							+ "无列表端点的 distributor_name/is_platform 富化与多语言覆盖）。"
 							+ "副作用（事务）：items_tags update + 多语言分片 upsert（仅 tag_name/description 键存在时，afterTagUpdate 按键分别 upsert）；"
 							+ "类级 @ShopLog 于非 GET 完成后写操作员日志。",
@@ -711,6 +714,143 @@ public class ItemsTagsController {
 	}
 
 	@Operation(
+			summary = "修改商品标签排序",
+			description =
+					"标签列表行内改排序（sort 越大越靠前，列表按 sort DESC、created DESC 展示）。鉴权面 admin（AdminAuth + Operator JWT；未登录 → 401）；"
+							+ "权限别名复用 goods.tag.update（能编辑标签即可改排序，无需新增菜单权限）。"
+							+ "company_id 由 JWT 注入（缺失/非数字 → 包装 422「company_id 缺失或无效」）；tag_id 非数字/≤0/标签不存在 → 包装 422「标签不存在」，他公司 →「未查询到更新数据」，店铺操作员改他店标签 →「没有权限编辑该标签」。"
+							+ "Body：sort（数字/数字串；缺失/null 回落 0；非数字 → 包装 422「排序参数无效」）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data:{tag_id,sort}}**；业务失败经 GoodsAdminV1ExceptionAdvice 包装为 HTTP 200 {data:{message,status_code:422}}。",
+			operationId = "goods.tag.sort",
+			parameters = {
+				@Parameter(name = "tag_id", in = ParameterIn.PATH, description = "标签 ID（path 必填；非数字/≤0 → 包装 422「标签不存在」）", required = true, example = "1")
+			},
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "改排序入参（@FlexibleBody；sort 越大越靠前）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = GoodsTagsSortBodyDoc.class),
+											examples = {
+												@ExampleObject(
+														name = "sort",
+														summary = "设置排序为 10",
+														value = "{\"sort\":10}")
+											})))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200 三形态：成功 → 标准 ApiResult data={tag_id,sort}（见 GoodsTagsSortSuccessEnvelope）；"
+								+ "业务/参数失败（GoodsAdminV1ExceptionAdvice）→ {data:{message,status_code:422}}；"
+								+ "@Activated 失败 → {data:{message,status_code:500,code}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													GoodsTagsSortSuccessEnvelopeDoc.class,
+													GoodsTagsSortBizFailEnvelopeDoc.class,
+													GoodsTagsUpdateActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "改排序成功",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"tag_id\":1,\"sort\":10}}"),
+									@ExampleObject(
+											name = "biz-tag-not-found",
+											summary = "标签不存在/tag_id 无效（包装 422）",
+											value = "{\"data\":{\"message\":\"标签不存在\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "biz-sort-invalid",
+											summary = "sort 非数字（包装 422）",
+											value = "{\"data\":{\"message\":\"排序参数无效\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description = "真实 HTTP 401：过滤器/拦截器失败 → Dingo 信封；方法内 JWT 缺失 → 标准 ApiResult {code:401,msg:\"未登录\"}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													GoodsTagsUpdatePlainFailEnvelopeDoc.class
+												}),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-plain",
+												value = "{\"code\":401,\"msg\":\"未登录\"}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description = "真实 HTTP 403（checkUserAuth 失败）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Activated(routeAlias = "goods.tag.update")
+	@PutMapping(value = "/tag/{tag_id}/sort", name = "修改商品标签排序")
+	public ResponseEntity<ApiResult<Map<String, Object>>> updateTagSort(
+			@Parameter(hidden = true) HttpServletRequest request,
+			@PathVariable("tag_id") String tagIdStr,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
+		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
+		if (!(raw instanceof Map<?, ?> ud)) {
+			throw new UnauthorizedException("未登录");
+		}
+		long companyId = readRequiredLong(ud, "company_id");
+		long distributorId = readDistributorId(ud);
+		long tagId;
+		try {
+			tagId = tagIdStr == null ? 0L : Long.parseLong(tagIdStr.trim());
+		} catch (NumberFormatException e) {
+			tagId = 0L;
+		}
+		if (tagId <= 0) {
+			throw new ResourceException("标签不存在");
+		}
+		Map<String, Object> merged = mergeInputLikeFlexibleResolver(request, body);
+		Integer sort = parseSortParam(merged.get("sort"));
+		Map<String, Object> data = itemsTagsUpdateService.updateSort(companyId, distributorId, tagId, sort);
+		return ResponseEntity.ok(ApiResult.ok(data));
+	}
+
+	private static Integer parseSortParam(Object v) {
+		if (v == null) {
+			return 0;
+		}
+		if (v instanceof Number n) {
+			return n.intValue();
+		}
+		try {
+			return Integer.parseInt(v.toString().trim());
+		} catch (NumberFormatException e) {
+			throw new BadRequestException("排序参数无效");
+		}
+	}
+
+	@Operation(
 			summary = "商品标签列表",
 			description =
 					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法/过期/黑名单 → 真实 401 Dingo 信封 {data:{message,status_code:401}}；"
@@ -728,7 +868,7 @@ public class ItemsTagsController {
 							+ "非数字/≤0 → 包装 422「商品ID参数错误」；后端按 goods_id 查默认 SKU default_item_id 再匹配 items_rel_tags（不传或空串不筛选；与 tag_name 同传取交集；无命中直接返回空列表）。"
 							+ "front_show：仅键存在时参与过滤；仅 0/1 有效（整数或字符串），否则 → 包装 422「前台显示类型错误」。"
 							+ "country_code 缺省 zh-CN；多语言分片非空值覆盖行内 tag_name/description。"
-							+ "行 = toTagRowMap 11 键 + distributor_name/is_platform/goods_count 富化（total>0 时：distributor_id>0 且查到店铺名 → 店铺名/false；否则 \"平台\"/true；goods_count 为 items_rel_tags 已关联商品数，无关联 0）；created 倒序。"
+							+ "行 = toTagRowMap 12 键 + distributor_name/is_platform/goods_count 富化（total>0 时：distributor_id>0 且查到店铺名 → 店铺名/false；否则 \"平台\"/true；goods_count 为 items_rel_tags 已关联商品数，无关联 0）；sort DESC、created DESC（sort 越大越靠前，行内改排序调 PUT /tag/{tag_id}/sort）。"
 							+ "**业务失败统一经 GoodsAdminV1ExceptionAdvice（HIGHEST_PRECEDENCE）包装为 HTTP 200 {data:{message,status_code:422}}，无真实 400/422**；"
 							+ "@Activated(goods.tag.list) 失败 → 包装 500 + 业务码"
 							+ "（400002 激活/店铺越权/权限信息 / 42014 未绑定角色 / 400500 菜单权限，需 common.check-superadmin-permission=true）。"
@@ -769,7 +909,7 @@ public class ItemsTagsController {
 											value =
 													"{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":1,\"list\":[{\"tag_id\":1,"
 															+ "\"company_id\":1,\"distributor_id\":0,\"tag_name\":\"热销\",\"tag_color\":\"#ff1939\","
-															+ "\"font_color\":\"#ffffff\",\"description\":null,\"tag_icon\":null,\"front_show\":1,"
+															+ "\"font_color\":\"#ffffff\",\"description\":null,\"tag_icon\":null,\"front_show\":1,\"sort\":10,"
 															+ "\"created\":1700000000,\"updated\":1700000000,\"distributor_name\":\"平台\","
 															+ "\"is_platform\":true,\"goods_count\":12}]}}"),
 									@ExampleObject(
@@ -957,7 +1097,7 @@ public class ItemsTagsController {
 							+ "本 Controller 无 @DingoResponse → 真实 401 plain {code:401,msg:\"未登录\"}。仅 path 入参（无 body/query 读取）。"
 							+ "company_id 由 JWT readRequiredLong 注入（缺失/非数字 → 包装 422「company_id 缺失或无效」）。"
 							+ "tag_id 宽松解析：trim 后 Long.parseLong；非数字/≤0 回落 0（不报错）。"
-							+ "**data 双形态**（ApiResult<Object>）：selectById 命中且 company_id 一致 → 标签行（toTagRowMap 11 键，主表原值；"
+							+ "**data 双形态**（ApiResult<Object>）：selectById 命中且 company_id 一致 → 标签行（toTagRowMap 12 键，主表原值；"
 							+ "无多语言覆盖与 distributor_name/is_platform 富化）；行不存在/他公司/公司为空/tag_id 回落 0 → **空形态 data=[]**（ECX-10948，仍 HTTP 200 成功）。"
 							+ "**业务失败统一经 GoodsAdminV1ExceptionAdvice（HIGHEST_PRECEDENCE）包装为 HTTP 200 {data:{message,status_code:422}}，无真实 400/422**；"
 							+ "@Activated(goods.tag.get) 失败 → 包装 500 + 业务码"

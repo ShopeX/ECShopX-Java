@@ -93,7 +93,7 @@ public class ItemsTagsRepository {
 		if (filter.isFrontShowSpecified() && filter.getFrontShowValue() != null) {
 			w.eq(ItemsTags::getFrontShow, filter.getFrontShowValue());
 		}
-		w.orderByDesc(ItemsTags::getCreated);
+		w.orderByDesc(ItemsTags::getSort).orderByDesc(ItemsTags::getCreated);
 		return mapper.selectPage(page, w);
 	}
 

@@ -66,6 +66,10 @@ public class ItemsTags {
 	@MpField(value = "front_show", columnType = "smallint", nullable = true, comment = "前台是否显示 0 否 1 是", defaultValue = "0")
 	private Integer frontShow = 0;
 
+	/** 排序（越大越靠前） */
+	@MpField(value = "sort", columnType = "integer", nullable = true, comment = "排序（越大越靠前）", defaultValue = "0")
+	private Integer sort = 0;
+
 	@MpField(value = "created", columnType = "integer", columnDefinition = "bigint NOT NULL")
 	private Integer created;
 

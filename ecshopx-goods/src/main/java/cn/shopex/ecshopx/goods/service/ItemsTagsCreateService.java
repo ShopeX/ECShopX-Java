@@ -69,6 +69,7 @@ public class ItemsTagsCreateService {
 		entity.setDescription(description);
 		entity.setDistributorId(distributorId);
 		entity.setFrontShow(frontShow);
+		entity.setSort(parseSort(input.get("sort")));
 		entity.setCreated(now);
 		entity.setUpdated(now);
 
@@ -80,5 +81,20 @@ public class ItemsTagsCreateService {
 
 		itemsTagsMultiLangApplier.afterTagInsert(companyId, tagId, tagName, description, countryCode);
 		return ItemsTagsRowMaps.toTagRowMap(entity);
+	}
+
+	/** 排序可选：数字/数字串取整数值，缺失/非法回落 0。 */
+	static int parseSort(Object v) {
+		if (v instanceof Number n) {
+			return n.intValue();
+		}
+		if (v != null) {
+			try {
+				return Integer.parseInt(v.toString().trim());
+			} catch (NumberFormatException ignored) {
+				return 0;
+			}
+		}
+		return 0;
 	}
 }

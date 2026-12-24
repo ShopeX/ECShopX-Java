@@ -289,6 +289,7 @@ public class PlatformItemsAddService {
 		List<Long> itemIds = new ArrayList<>();
 		Map<Long, Long> itemPrices = new LinkedHashMap<>();
 		Long defaultItemId = params.get("default_item_id") != null ? toLong(params.get("default_item_id")) : null;
+		boolean explicitDefaultItemId = defaultItemId != null && defaultItemId > 0L;
 		Map<String, Object> lastResult = new LinkedHashMap<>();
 		String requestLang = itemsMultiLangWriteService.resolveLang(params);
 
@@ -301,6 +302,7 @@ public class PlatformItemsAddService {
 			}
 			boolean forceCreate = params.get("item_id") == null;
 			long minPrice = 0;
+			boolean minPriceSet = false;
 			for (Map<String, Object> row : specItems) {
 				Map<String, Object> sku = mergeSku(data, row);
 				Map<String, Object> res = persistOneSku(sku, row, ctx, handler, forceCreate, specImages, requestLang);
@@ -308,12 +310,10 @@ public class PlatformItemsAddService {
 				itemIds.add(iid);
 				long priceFen = toLong(res.get("price"));
 				itemPrices.put(iid, priceFen);
-				if (defaultItemId == null) {
-					if (minPrice == 0) {
+				if (!explicitDefaultItemId) {
+					if (!minPriceSet || priceFen < minPrice) {
 						minPrice = priceFen;
-						defaultItemId = iid;
-					} else if (priceFen < minPrice) {
-						minPrice = priceFen;
+						minPriceSet = true;
 						defaultItemId = iid;
 					}
 				}
@@ -345,7 +345,7 @@ public class PlatformItemsAddService {
 		}
 
 		if (goodsId == 0) {
-			goodsId = defaultItemId != null ? defaultItemId : 0L;
+			goodsId = !itemIds.isEmpty() ? itemIds.get(0) : (defaultItemId != null ? defaultItemId : 0L);
 		}
 		boolean giftFlag = truthyGift(data.get("is_gift"));
 		if (giftFlag) {

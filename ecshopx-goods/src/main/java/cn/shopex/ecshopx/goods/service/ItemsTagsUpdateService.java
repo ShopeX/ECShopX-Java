@@ -19,6 +19,7 @@ package cn.shopex.ecshopx.goods.service;
 import cn.shopex.ecshopx.common.exception.ResourceException;
 import cn.shopex.ecshopx.goods.domain.ItemsTags;
 import cn.shopex.ecshopx.goods.repository.ItemsTagsRepository;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -86,6 +87,9 @@ public class ItemsTagsUpdateService {
 			existing.setDescription(description);
 		}
 		existing.setFrontShow(frontShow);
+		if (input.containsKey("sort")) {
+			existing.setSort(ItemsTagsCreateService.parseSort(input.get("sort")));
+		}
 		existing.setUpdated((int) (System.currentTimeMillis() / 1000L));
 
 		repository.update(existing);
@@ -95,6 +99,29 @@ public class ItemsTagsUpdateService {
 		}
 
 		return ItemsTagsRowMaps.toTagRowMap(existing);
+	}
+
+	/** 标签列表行内改排序（sort 越大越靠前）；校验口径与 updateTag 一致。 */
+	@Transactional(rollbackFor = Exception.class)
+	public Map<String, Object> updateSort(long companyId, long jwtDistributorId, long tagId, Integer sort) {
+		ItemsTags existing = repository.selectById(tagId);
+		if (existing == null) {
+			throw new ResourceException("标签不存在");
+		}
+		if (existing.getCompanyId() == null || !existing.getCompanyId().equals(companyId)) {
+			throw new ResourceException("未查询到更新数据");
+		}
+		long existingDist = existing.getDistributorId() != null ? existing.getDistributorId() : 0L;
+		if (jwtDistributorId != 0L && existingDist != jwtDistributorId) {
+			throw new ResourceException("没有权限编辑该标签");
+		}
+		existing.setSort(sort == null ? 0 : sort);
+		existing.setUpdated((int) (System.currentTimeMillis() / 1000L));
+		repository.update(existing);
+		Map<String, Object> out = new LinkedHashMap<>();
+		out.put("tag_id", existing.getTagId());
+		out.put("sort", existing.getSort());
+		return out;
 	}
 
 	private static long parseRequiredTagId(Map<String, Object> input) {

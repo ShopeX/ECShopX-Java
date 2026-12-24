@@ -20,13 +20,13 @@ import io.swagger.v3.oas.annotations.media.Schema;
 
 /**
  * 仅 OpenAPI 文档；商品标签列表行。
- * 证据：{@code ItemsTagsRowMaps.toTagRowMap}（items_tags 11 键；distributor_id null→0、front_show null→0、created/updated null→0）
+ * 证据：{@code ItemsTagsRowMaps.toTagRowMap}（items_tags 12 键；distributor_id null→0、front_show null→0、created/updated null→0）
  * + {@code ItemsTagsQueryService.getTagsList}：{@code ItemsTagsMultiLangApplier.applyListLangForTags}
  * 按 country_code（缺省 zh-CN）多语言分片覆盖 tag_name/description（仅非空值）；
  * total>0 时逐行附 distributor_name（distributor_id>0 且查到店铺名 → 店铺名 + is_platform=false；否则 "平台" + is_platform=true）与 goods_count（items_rel_tags 已关联商品数，无关联为 0）。
- * 排序 created DESC（{@code ItemsTagsRepository.selectPageByFilter}）。
+ * 排序 sort DESC、created DESC（{@code ItemsTagsRepository.selectPageByFilter}）。
  */
-@Schema(name = "GoodsTagsListRow", description = "商品标签行（toTagRowMap 11 键 + 多语言覆盖 + distributor_name/is_platform/goods_count 富化）")
+@Schema(name = "GoodsTagsListRow", description = "商品标签行（toTagRowMap 12 键 + 多语言覆盖 + distributor_name/is_platform/goods_count 富化）")
 public class GoodsTagsListRowDoc {
 
 	@Schema(description = "标签 ID", example = "1")
@@ -56,7 +56,10 @@ public class GoodsTagsListRowDoc {
 	@Schema(description = "前台显示（null → 0；0 否/1 是）", example = "1")
 	public Integer front_show;
 
-	@Schema(description = "创建时间（Unix 秒，null → 0；列表按此倒序）", example = "1700000000")
+	@Schema(description = "排序（null → 0；越大越靠前，列表按 sort DESC, created DESC）", example = "0")
+	public Integer sort;
+
+	@Schema(description = "创建时间（Unix 秒，null → 0）", example = "1700000000")
 	public Integer created;
 
 	@Schema(description = "更新时间（Unix 秒，null → 0）", example = "1700000000")

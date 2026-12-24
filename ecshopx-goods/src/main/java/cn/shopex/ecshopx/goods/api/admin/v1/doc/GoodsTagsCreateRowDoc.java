@@ -19,12 +19,12 @@ package cn.shopex.ecshopx.goods.api.admin.v1.doc;
 import io.swagger.v3.oas.annotations.media.Schema;
 
 /**
- * 仅 OpenAPI 文档；添加商品标签成功行（{@code ItemsTagsRowMaps.toTagRowMap(entity)} 11 键）。
+ * 仅 OpenAPI 文档；添加商品标签成功行（{@code ItemsTagsRowMaps.toTagRowMap(entity)} 12 键）。
  * 证据：{@code ItemsTagsCreateService.createTag}——tag_id 为 insert 自增 ID；created/updated=当前 Unix 秒；
  * distributor_id=JWT 值（null→0）；front_show 0/1；tag_icon 本端点不写入（null）；description 可 null。
  * **无列表端点的 distributor_name/is_platform 富化，也无多语言覆盖**（多语言值写分片，主表行原样返回）。
  */
-@Schema(name = "GoodsTagsCreateRow", description = "新建标签行（toTagRowMap 11 键；无列表富化键）")
+@Schema(name = "GoodsTagsCreateRow", description = "新建标签行（toTagRowMap 12 键；无列表富化键）")
 public class GoodsTagsCreateRowDoc {
 
 	@Schema(description = "标签 ID（insert 自增）", example = "1")
@@ -53,6 +53,9 @@ public class GoodsTagsCreateRowDoc {
 
 	@Schema(description = "前台显示（0 否/1 是）", example = "1")
 	public Integer front_show;
+
+	@Schema(description = "排序（null → 0；越大越靠前，列表按 sort DESC, created DESC）", example = "0")
+	public Integer sort;
 
 	@Schema(description = "创建时间（Unix 秒，服务端当前时间）", example = "1700000000")
 	public Integer created;
