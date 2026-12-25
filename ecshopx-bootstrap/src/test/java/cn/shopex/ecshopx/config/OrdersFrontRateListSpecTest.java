@@ -7,6 +7,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import cn.shopex.ecshopx.bootstrap.config.OpenApiConfig;
+import cn.shopex.ecshopx.mcp.McpModuleConfiguration;
 import cn.shopex.ecshopx.orders.api.front.v1.WxappTradeRateController;
 import cn.shopex.ecshopx.orders.service.front.wxapp.WxappTradeRateAddRateService;
 import cn.shopex.ecshopx.orders.service.front.wxapp.WxappTradeRateDetailService;
@@ -54,7 +55,8 @@ class OrdersFrontRateListSpecTest {
 				DataSourceTransactionManagerAutoConfiguration.class,
 				HibernateJpaAutoConfiguration.class,
 				SecurityAutoConfiguration.class,
-				UserDetailsServiceAutoConfiguration.class
+				UserDetailsServiceAutoConfiguration.class,
+				McpModuleConfiguration.class
 			})
 	@Import(OpenApiConfig.class)
 	static class MiniConfig {
@@ -96,7 +98,7 @@ class OrdersFrontRateListSpecTest {
 		assertTrue(security.isArray() && security.isEmpty(), "公开面 security=[]");
 
 		JsonNode params = op.path("parameters");
-		assertEquals(8, params.size(), "item_id/page/pageSize/order_type + 匿名链 4");
+		assertEquals(11, params.size(), "item_id/page/pageSize/order_type/sort/has_pic/lexicon_id + 匿名链 4");
 		assertEquals("item_id", params.get(0).path("name").asText());
 		assertEquals("query", params.get(0).path("in").asText());
 		assertTrue(params.get(0).path("required").asBoolean());
@@ -106,7 +108,8 @@ class OrdersFrontRateListSpecTest {
 
 		JsonNode schemas = root.path("components").path("schemas");
 		assertEquals(2, schemas.path("OrdersFrontRateListData").path("properties").size(), "data 恒 total_count/list");
-		assertEquals(23, schemas.path("OrdersFrontRateListRow").path("properties").size(), "行 23 键");
+		assertEquals(24, schemas.path("OrdersFrontRateListRow").path("properties").size(), "行 24 键");
+		assertTrue(schemas.path("OrdersFrontRateListRow").path("properties").has("is_top"));
 		assertEquals(1, schemas.path("OrdersFrontRateListReply").path("properties").size(), "reply 恒 total_count");
 		assertEquals("array", schemas.path("OrdersFrontRateListEmptyArray").path("type").asText(), "空数组形态");
 		assertEquals(2, schemas.path("OrdersFrontRateListParam400Data").path("properties").size());
@@ -133,5 +136,10 @@ class OrdersFrontRateListSpecTest {
 		assertTrue(op.path("responses").path("422").isMissingNode(), "无业务失败信封");
 
 		assertFalse(op.toString().contains("additionalProp"), "operation 不得含占位键");
+
+		JsonNode summary = root.path("paths").path("/api/v1/h5app/wxapp/order/rate/summary").path("get");
+		assertFalse(summary.isMissingNode(), "GET /rate/summary 应存在");
+		assertEquals("h5app.wxapp.order.rate.summary", summary.path("operationId").asText());
+		assertTrue(summary.path("security").isArray() && summary.path("security").isEmpty());
 	}
 }

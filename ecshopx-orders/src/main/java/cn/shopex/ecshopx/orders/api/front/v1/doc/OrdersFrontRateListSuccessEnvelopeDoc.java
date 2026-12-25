@@ -24,8 +24,8 @@ import java.util.List;
  * 仅 OpenAPI 文档；H5 评价列表成功信封（标准 ApiResult，front WxappTradeRateController.getRateList）。
  * 证据：WxappTradeRateListService.getRateList:58-172 ——
  * data 恒 2 键 {total_count,list}：item_id → 商品行解析 goods_id（order_type=pointsmall 查积分商城表），
- * 按 goods_id+company_id+disabled=false 查询，ORDER BY created DESC, star DESC, rate_pic_num DESC, content_len DESC；
- * total_count=过滤后全量计数；list 元素恒 **23 键**（评价行 19 键〔布尔归一〕+ avatar/username/praise_num/reply）。
+ * 按 goods_id+company_id+disabled=false+PUBLISHED 查询；sort 默认推荐顺序且均先置顶；
+ * total_count=过滤后全量计数；list 元素恒 **24 键**（评价行 20 键〔布尔归一，含 is_top〕+ avatar/username/praise_num/reply）。
  * username：user_id≤0 或会员 username 空白 → 匿名用户；否则 DataMasking.maskTruename（1 码点原样，n>1 → (n-1) 个 * + 末字符）。
  * reply 恒 1 键 {total_count}（回复计数）。
  * **空形态**：商品行查无/goods_id 缺失或非数字 → data=**[] 空数组**（见 OrdersFrontRateListEmptyEnvelope）。
@@ -51,11 +51,11 @@ public class OrdersFrontRateListSuccessEnvelopeDoc {
 
 		@ArraySchema(
 				schema = @Schema(implementation = OrdersFrontRateListRowDoc.class),
-				arraySchema = @Schema(description = "评价行（每行恒 23 键；created/star/rate_pic_num/content_len 四键 DESC）"))
+				arraySchema = @Schema(description = "评价行（每行恒 24 键，含 is_top）"))
 		public List<OrdersFrontRateListRowDoc> list;
 	}
 
-	/** 评价列表行 23 键。证据：getRateList:98-165。 */
+	/** 评价列表行 24 键。证据：getRateList。 */
 	@Schema(name = "OrdersFrontRateListRow")
 	public static class OrdersFrontRateListRowDoc {
 
@@ -115,6 +115,9 @@ public class OrdersFrontRateListSuccessEnvelopeDoc {
 
 		@Schema(description = "订单类型（normal/pointsmall）", example = "normal")
 		public String order_type;
+
+		@Schema(description = "是否置顶", example = "false")
+		public Boolean is_top;
 
 		@Schema(description = "评价者头像（会员 avatar；缺失 → 空串）", example = "https://cdn.example.com/h.jpg")
 		public String avatar;

@@ -1132,8 +1132,10 @@ public class WxappTradeRateController {
 							+ "固定租户配置 → query company_id → Origin 域名），全缺/≤0 → 真实 401 Dingo 401001 固定文案；禁用 JWT → 401002。"
 							+ "item_id 必填（缺失/空白/非 Long/<1 → **嵌入 400** 商品ID异常）；page 默认 1、pageSize 默认 20（≤0/非数字回退默认，无上限）；"
 							+ "order_type 可选（=pointsmall 查积分商城商品表，其余走普通表）。"
-							+ "item_id → goods_id 后按 goods_id+company_id+disabled=false 查询，ORDER BY created/star/rate_pic_num/content_len DESC。"
-							+ "data 恒 {total_count,list}（行 23 键：布尔归一 + avatar/username〔脱敏 (n-1)*+末字符，缺失→匿名用户〕/praise_num/reply{total_count}）；"
+							+ "item_id → goods_id 后按 goods_id+company_id+disabled=false+PUBLISHED 查询。"
+							+ "sort=recommend（默认，非法回退）/latest/star_desc/star_asc，均先 is_top DESC, top_time DESC。"
+							+ "has_pic=1/true/yes 只看 rate_pic_num>0；lexicon_id 正整数按 trade_rate_tag_rel 过滤，非法当没传。"
+							+ "data 恒 {total_count,list}（行 24 键：原 23 键 + is_top；布尔归一 + avatar/username〔脱敏 (n-1)*+末字符，缺失→匿名用户〕/praise_num/reply{total_count}）；"
 							+ "**商品查无/goods_id 异常 → data=[]**。副作用：无（只读）。",
 			operationId = "h5app.wxapp.order.rate.list",
 			parameters = {
@@ -1167,6 +1169,27 @@ public class WxappTradeRateController {
 						example = "normal"),
 				@Parameter(
 						in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+						name = "sort",
+						required = false,
+						description = "排序（可选；recommend/latest/star_desc/star_asc；不传或非法回退 recommend）",
+						schema = @Schema(type = "string", defaultValue = "recommend"),
+						example = "recommend"),
+				@Parameter(
+						in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+						name = "has_pic",
+						required = false,
+						description = "只看有图（可选；1/true/yes 过滤 rate_pic_num>0；其它当未勾选）",
+						schema = @Schema(type = "string"),
+						example = "1"),
+				@Parameter(
+						in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+						name = "lexicon_id",
+						required = false,
+						description = "标签词 ID（可选；正整数按已打标关联过滤；非法当没传）",
+						schema = @Schema(type = "string"),
+						example = "9"),
+				@Parameter(
+						in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
 						name = "appid",
 						required = false,
 						description = "匿名公司 appid（可选；优先于 header authorizer-appid；查无 → 真实 401）",
@@ -1198,7 +1221,7 @@ public class WxappTradeRateController {
 		@ApiResponse(
 				responseCode = "200",
 				description =
-						"HTTP 200。data 恒 {total_count,list}（行 23 键）；商品查无/goods_id 异常 data=[]。失败同 200：**嵌入 400** 商品ID异常。",
+						"HTTP 200。data 恒 {total_count,list}（行 24 键，含 is_top）；商品查无/goods_id 异常 data=[]。失败同 200：**嵌入 400** 商品ID异常。",
 				content =
 						@Content(
 								mediaType = "application/json",
@@ -1210,14 +1233,14 @@ public class WxappTradeRateController {
 								examples = {
 									@ExampleObject(
 											name = "success",
-											summary = "评价分页（行 23 键，节选）",
+											summary = "评价分页（行 24 键，节选）",
 											value =
 													"{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":12,\"list\":[{\"rate_id\":1,\"company_id\":38,"
 															+ "\"item_id\":1001,\"goods_id\":501,\"order_id\":\"202612070001\",\"user_id\":101,"
 															+ "\"rate_pic\":\"https://example.com/rate/1.jpg\",\"rate_pic_num\":1,\"content\":\"质量很好，物流快\","
 															+ "\"content_len\":27,\"is_reply\":false,\"disabled\":false,\"anonymous\":false,\"star\":5,"
 															+ "\"created\":1765123200,\"updated\":1765123200,\"unionid\":\"oX1234567890\",\"item_spec_desc\":\"红色\","
-															+ "\"order_type\":\"normal\",\"avatar\":\"https://cdn.example.com/h.jpg\",\"username\":\"**三\","
+															+ "\"order_type\":\"normal\",\"is_top\":false,\"avatar\":\"https://cdn.example.com/h.jpg\",\"username\":\"**三\","
 															+ "\"praise_num\":3,\"reply\":{\"total_count\":1}}]}}"),
 									@ExampleObject(
 											name = "success-empty",
@@ -1264,7 +1287,10 @@ public class WxappTradeRateController {
 			@Parameter(hidden = true) @RequestParam(value = "item_id", required = false) String itemIdRaw,
 			@Parameter(hidden = true) @RequestParam(value = "page", required = false, defaultValue = "1") String pageRaw,
 			@Parameter(hidden = true) @RequestParam(value = "pageSize", required = false, defaultValue = "20") String pageSizeRaw,
-			@Parameter(hidden = true) @RequestParam(value = "order_type", required = false) String orderType) {
+			@Parameter(hidden = true) @RequestParam(value = "order_type", required = false) String orderType,
+			@Parameter(hidden = true) @RequestParam(value = "sort", required = false) String sort,
+			@Parameter(hidden = true) @RequestParam(value = "has_pic", required = false) String hasPic,
+			@Parameter(hidden = true) @RequestParam(value = "lexicon_id", required = false) String lexiconId) {
 		if (itemIdRaw == null || !StringUtils.hasText(itemIdRaw.trim())) {
 			throw new BadRequestException("商品ID异常");
 		}
@@ -1293,7 +1319,66 @@ public class WxappTradeRateController {
 			throw new UnauthorizedException("无权访问该API,非法访问！");
 		}
 
-		Object data = wxappTradeRateListService.getRateList(companyId, itemId, page, pageSize, orderType);
+		Object data =
+				wxappTradeRateListService.getRateList(
+						companyId, itemId, page, pageSize, orderType, sort, hasPic, lexiconId);
+		return ResponseEntity.ok(ApiResult.ok(data));
+	}
+
+	@Operation(
+			summary = "评价汇总",
+			description =
+					"鉴权面**公开**：方法级 @FrontNoAuth。item_id 必填（缺失/空白/非 Long/<1 → **嵌入 400** 商品ID异常）；"
+							+ "order_type 可选（=pointsmall 查积分商城商品表）。"
+							+ "按 SPU 已发布评价返回 avg_star、total_count、stars（5～1 档 count/percent）、tags（当前绑定 TAG 词及数量）。"
+							+ "商品查无/goods_id 异常 → 零值对象。副作用：无（只读）。",
+			operationId = "h5app.wxapp.order.rate.summary",
+			parameters = {
+				@Parameter(
+						in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+						name = "item_id",
+						required = true,
+						description = "商品 item ID（必填；缺失/空白/非 Long/<1 → 嵌入 400 商品ID异常）",
+						schema = @Schema(type = "string"),
+						example = "1001"),
+				@Parameter(
+						in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+						name = "order_type",
+						required = false,
+						description = "订单类型（可选；=pointsmall 查积分商城商品表）",
+						schema = @Schema(type = "string"),
+						example = "normal")
+			})
+	@io.swagger.v3.oas.annotations.security.SecurityRequirements
+	@FrontNoAuth
+	@GetMapping(value = "/rate/summary", name = "评价汇总", produces = MediaType.APPLICATION_JSON_VALUE)
+	public ResponseEntity<ApiResult<Object>> getRateSummary(
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "item_id", required = false) String itemIdRaw,
+			@Parameter(hidden = true) @RequestParam(value = "order_type", required = false) String orderType) {
+		if (itemIdRaw == null || !StringUtils.hasText(itemIdRaw.trim())) {
+			throw new BadRequestException("商品ID异常");
+		}
+		long itemId;
+		try {
+			itemId = Long.parseLong(itemIdRaw.trim());
+		} catch (NumberFormatException e) {
+			throw new BadRequestException("商品ID异常");
+		}
+		if (itemId < 1L) {
+			throw new BadRequestException("商品ID异常");
+		}
+
+		Map<String, Object> auth = resolveFrontNoAuthClaims(request);
+		long companyId = longVal(auth.get("company_id"));
+		if (companyId <= 0L) {
+			companyId = longVal(request.getAttribute(H5FrontAuthAttributes.H5_COMPANY_ID));
+		}
+		if (companyId <= 0L) {
+			throw new UnauthorizedException("无权访问该API,非法访问！");
+		}
+
+		Object data = wxappTradeRateListService.getRateSummary(companyId, itemId, orderType);
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
