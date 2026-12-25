@@ -63,6 +63,11 @@ public class CommonLangModWriteService {
 
 	public void saveLang(
 			int companyId, Map<String, String> langMap, String table, int id, String module, String langue) {
+		saveLang((long) companyId, langMap, table, (long) id, module, langue);
+	}
+
+	public void saveLang(
+			long companyId, Map<String, String> langMap, String table, long id, String module, String langue) {
 		if (langMap == null || langMap.isEmpty()) {
 			return;
 		}
@@ -87,6 +92,16 @@ public class CommonLangModWriteService {
 			int dataId,
 			String module,
 			String langue) {
+		updateLangData((long) companyId, langMap, table, (long) dataId, module, langue);
+	}
+
+	public void updateLangData(
+			long companyId,
+			Map<String, String> langMap,
+			String table,
+			long dataId,
+			String module,
+			String langue) {
 		if (langMap == null || langMap.isEmpty()) {
 			return;
 		}
@@ -106,7 +121,7 @@ public class CommonLangModWriteService {
 	}
 
 	private void deleteField(
-			String outsideTable, int companyId, String table, String module, int dataId, String field) {
+			String outsideTable, long companyId, String table, String module, long dataId, String field) {
 		String sql =
 				"DELETE FROM "
 						+ outsideTable
@@ -116,7 +131,7 @@ public class CommonLangModWriteService {
 		p.addValue("company_id", (long) companyId);
 		p.addValue("table_name", table);
 		p.addValue("module_name", module);
-		p.addValue("data_id", (long) dataId);
+		p.addValue("data_id", dataId);
 		p.addValue("field", field);
 		try {
 			namedParameterJdbcTemplate.update(sql, p);
@@ -126,10 +141,10 @@ public class CommonLangModWriteService {
 
 	private void insertRow(
 			String outsideTable,
-			int companyId,
+			long companyId,
 			String table,
 			String module,
-			int dataId,
+			long dataId,
 			String field,
 			String value,
 			int now) {
@@ -144,7 +159,7 @@ public class CommonLangModWriteService {
 		p.addValue("attribute_value", value);
 		p.addValue("table_name", table);
 		p.addValue("module_name", module);
-		p.addValue("data_id", (long) dataId);
+		p.addValue("data_id", dataId);
 		p.addValue("created", now);
 		p.addValue("updated", now);
 		namedParameterJdbcTemplate.update(sql, p);
