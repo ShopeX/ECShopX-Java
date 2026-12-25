@@ -57,6 +57,7 @@ import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontRatePraiseSuccessEnv
 import cn.shopex.ecshopx.orders.service.front.wxapp.WxappTradeRateAddRateService;
 import cn.shopex.ecshopx.orders.service.front.wxapp.WxappTradeRateDetailService;
 import cn.shopex.ecshopx.orders.service.front.wxapp.WxappTradeRateListService;
+import cn.shopex.ecshopx.orders.service.front.wxapp.WxappTradeRateMyListService;
 import cn.shopex.ecshopx.orders.service.front.wxapp.WxappTradeRatePraiseCheckService;
 import cn.shopex.ecshopx.orders.service.front.wxapp.WxappTradeRatePraiseNumService;
 import cn.shopex.ecshopx.orders.service.front.wxapp.WxappTradeRatePraiseService;
@@ -110,6 +111,7 @@ public class WxappTradeRateController {
 	private final WxappTradeRateReplyRateService wxappTradeRateReplyRateService;
 	private final WxappTradeRateReplyListService wxappTradeRateReplyListService;
 	private final WxappTradeRateResubmitService wxappTradeRateResubmitService;
+	private final WxappTradeRateMyListService wxappTradeRateMyListService;
 	private final ObjectMapper objectMapper;
 
 	public WxappTradeRateController(
@@ -134,6 +136,34 @@ public class WxappTradeRateController {
 				wxappTradeRateReplyRateService,
 				wxappTradeRateReplyListService,
 				null,
+				null,
+				objectMapper);
+	}
+
+	public WxappTradeRateController(
+			WxappTradeRateAddRateService wxappTradeRateAddRateService,
+			WxappTradeRateDetailService wxappTradeRateDetailService,
+			WxappTradeRateListService wxappTradeRateListService,
+			WxappTradeRatePraiseService wxappTradeRatePraiseService,
+			WxappTradeRatePraiseCheckService wxappTradeRatePraiseCheckService,
+			WxappTradeRatePraiseNumService wxappTradeRatePraiseNumService,
+			WxappTradeRatePraiseStatusService wxappTradeRatePraiseStatusService,
+			WxappTradeRateReplyRateService wxappTradeRateReplyRateService,
+			WxappTradeRateReplyListService wxappTradeRateReplyListService,
+			WxappTradeRateResubmitService wxappTradeRateResubmitService,
+			ObjectMapper objectMapper) {
+		this(
+				wxappTradeRateAddRateService,
+				wxappTradeRateDetailService,
+				wxappTradeRateListService,
+				wxappTradeRatePraiseService,
+				wxappTradeRatePraiseCheckService,
+				wxappTradeRatePraiseNumService,
+				wxappTradeRatePraiseStatusService,
+				wxappTradeRateReplyRateService,
+				wxappTradeRateReplyListService,
+				wxappTradeRateResubmitService,
+				null,
 				objectMapper);
 	}
 
@@ -149,6 +179,7 @@ public class WxappTradeRateController {
 			WxappTradeRateReplyRateService wxappTradeRateReplyRateService,
 			WxappTradeRateReplyListService wxappTradeRateReplyListService,
 			WxappTradeRateResubmitService wxappTradeRateResubmitService,
+			WxappTradeRateMyListService wxappTradeRateMyListService,
 			ObjectMapper objectMapper) {
 		this.wxappTradeRateAddRateService = wxappTradeRateAddRateService;
 		this.wxappTradeRateDetailService = wxappTradeRateDetailService;
@@ -160,7 +191,34 @@ public class WxappTradeRateController {
 		this.wxappTradeRateReplyRateService = wxappTradeRateReplyRateService;
 		this.wxappTradeRateReplyListService = wxappTradeRateReplyListService;
 		this.wxappTradeRateResubmitService = wxappTradeRateResubmitService;
+		this.wxappTradeRateMyListService = wxappTradeRateMyListService;
 		this.objectMapper = objectMapper;
+	}
+
+	@Operation(
+			summary = "我的评价列表",
+			description = "鉴权面 front：@FrontAuth。按当前登录 user_id 分页返回本人未删除评价（含 PENDING/PUBLISHED/REJECTED/OFFLINE）；"
+					+ "卡片带审核状态、驳回理由、重提次数，以及最近一条商家回复 latest_seller_reply（无则为 null）。"
+					+ "完整回复线程仍走 GET /replyRate/list。",
+			operationId = "h5app.wxapp.order.rate.mine.list")
+	@FrontAuth
+	@GetMapping(value = "/rate/mine", name = "我的评价列表", produces = MediaType.APPLICATION_JSON_VALUE)
+	public ResponseEntity<ApiResult<Map<String, Object>>> listMyRates(
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "page", required = false, defaultValue = "1") String pageRaw,
+			@Parameter(hidden = true) @RequestParam(value = "pageSize", required = false, defaultValue = "20") String pageSizeRaw) {
+		Map<String, Object> auth = readFrontAuth(request);
+		long companyId = longVal(auth.get("company_id"));
+		long userId = longVal(auth.get("user_id"));
+		if (companyId <= 0L || userId <= 0L) {
+			throw new UnauthorizedException("未登录");
+		}
+		int page = parsePositiveIntWithDefault(pageRaw, 1);
+		int pageSize = parsePositiveIntWithDefault(pageSizeRaw, 20);
+		page = Math.max(1, page);
+		pageSize = Math.max(1, pageSize);
+		return ResponseEntity.ok(
+				ApiResult.ok(wxappTradeRateMyListService.listMyRates(companyId, userId, page, pageSize)));
 	}
 
 	@Operation(
