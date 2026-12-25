@@ -348,6 +348,7 @@ public class AdminOrderListFilterBuilder {
 			}
 			case "notship" -> {
 				f.put("order_status", "PAYED");
+				f.put("audit_status", "approved");
 				f.put("cancel_status|in", List.of("NO_APPLY_CANCEL", "FAILS"));
 				f.put("receipt_type", "logistics");
 			}
@@ -357,7 +358,14 @@ public class AdminOrderListFilterBuilder {
 			case "ziti" -> {
 				f.put("receipt_type", "ziti");
 				f.put("order_status", "PAYED");
+				f.put("audit_status", "approved");
 				f.put("ziti_status", "PENDING");
+			}
+			case "waitaudit" -> {
+				f.put("order_status", "PAYED");
+				f.put("audit_status", "processing");
+				f.put("delivery_status", "PENDING");
+				f.put("cancel_status|in", List.of("NO_APPLY_CANCEL", "FAILS"));
 			}
 			case "shipping" -> {
 				f.put("order_status", "WAIT_BUYER_CONFIRM");

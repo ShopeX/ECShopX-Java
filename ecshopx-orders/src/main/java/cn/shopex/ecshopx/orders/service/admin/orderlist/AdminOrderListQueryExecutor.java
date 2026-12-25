@@ -319,6 +319,7 @@ public class AdminOrderListQueryExecutor {
 				putEqIfPresent(w, filter, "order_status", NormalOrders::getOrderStatus);
 			}
 		}
+		putEqIfPresent(w, filter, "audit_status", NormalOrders::getAuditStatus);
 		putEqIfPresent(w, filter, "cancel_status", NormalOrders::getCancelStatus);
 		putEqIfPresent(w, filter, "receipt_type", NormalOrders::getReceiptType);
 		putEqIfPresent(w, filter, "ziti_status", NormalOrders::getZitiStatus);

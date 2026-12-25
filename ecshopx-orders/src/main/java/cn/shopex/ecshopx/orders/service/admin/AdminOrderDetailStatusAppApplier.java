@@ -126,6 +126,11 @@ public class AdminOrderDetailStatusAppApplier {
 					order.put("order_status_des", "PAYED_WAIT_PROCESS");
 					return maybeDadaOverride(order, dadaData, receiptType, detailFrom, "退款处理中");
 				}
+				boolean front = "front_detail".equals(detailFrom) || "front_list".equals(detailFrom);
+				if (!front && "processing".equalsIgnoreCase(str(order.get("audit_status")))) {
+					order.put("order_status_des", "PAYED_WAIT_AUDIT");
+					return "待审核";
+				}
 				if ("PENDING".equals(str(order.get("ziti_status")))) {
 					order.put("order_status_des", "PAYED_PENDING");
 					return "待自提";
