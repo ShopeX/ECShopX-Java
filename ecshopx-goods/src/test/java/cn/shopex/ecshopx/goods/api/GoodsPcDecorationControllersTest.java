@@ -78,6 +78,16 @@ class GoodsPcDecorationControllersTest {
 		assertThat(paramsRes.getBody()).isNotNull();
 		assertThat(paramsRes.getBody().getData()).containsEntry("total_count", 1L);
 		verify(adminService).getItemParamsPage(1L, 1001L, 5L, "材质", 2, 10, "zh-CN");
+
+		JsonNode compareBody =
+				objectMapper.readTree("{\"goods_ids\":[1002],\"attribute_ids\":[101],\"country_code\":\"zh-CN\"}");
+		when(adminService.compareItemParams(1L, compareBody))
+				.thenReturn(Map.of("products", List.of(), "rows", List.of()));
+		ResponseEntity<ApiResult<Map<String, Object>>> compareRes =
+				controller.compareItemParams(req, compareBody);
+		assertThat(compareRes.getBody()).isNotNull();
+		assertThat(compareRes.getBody().getData()).containsKeys("products", "rows");
+		verify(adminService).compareItemParams(1L, compareBody);
 	}
 
 	@Test

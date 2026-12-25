@@ -21,10 +21,15 @@ import cn.shopex.ecshopx.common.exception.ResourceException;
 import cn.shopex.ecshopx.espier.service.upload.IntroHtmlDataImageUploadService;
 import cn.shopex.ecshopx.goods.domain.ItemRelAttributes;
 import cn.shopex.ecshopx.goods.domain.Items;
+import cn.shopex.ecshopx.goods.domain.ItemsAttributeCategories;
+import cn.shopex.ecshopx.goods.domain.ItemsAttributes;
 import cn.shopex.ecshopx.goods.domain.pcdecoration.GoodsPcDecoration;
 import cn.shopex.ecshopx.goods.repository.GoodsPcDecorationRepository;
 import cn.shopex.ecshopx.goods.repository.ItemRelAttributesRepository;
+import cn.shopex.ecshopx.goods.repository.ItemsAttributeCategoriesRepository;
+import cn.shopex.ecshopx.goods.repository.ItemsAttributesRepository;
 import cn.shopex.ecshopx.goods.repository.ItemsRepository;
+import cn.shopex.ecshopx.goods.service.items.GoodsItemsListRowMapper;
 import cn.shopex.ecshopx.goods.service.items.ItemsRelAttrValuesQueryService;
 import cn.shopex.ecshopx.goods.service.items.ItemsRelAttrValuesQueryService.ItemDetailAttrData;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -32,10 +37,14 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -49,6 +58,9 @@ import org.springframework.util.StringUtils;
 public class GoodsPcDecorationAdminService {
 
 	public static final int MAX_CONFIG_BYTES = 2 * 1024 * 1024;
+	public static final int MAX_COMPARE_GOODS = 5;
+	public static final int MAX_COMPARE_ATTRIBUTES = 50;
+	private static final String UNSUPPORTED = "不支持";
 
 	private final GoodsPcDecorationRepository decorationRepository;
 	private final ItemsRepository itemsRepository;
@@ -57,6 +69,8 @@ public class GoodsPcDecorationAdminService {
 	private final ObjectMapper objectMapper;
 	private final ItemRelAttributesRepository itemRelAttributesRepository;
 	private final ItemsRelAttrValuesQueryService itemsRelAttrValuesQueryService;
+	private final ItemsAttributesRepository itemsAttributesRepository;
+	private final ItemsAttributeCategoriesRepository itemsAttributeCategoriesRepository;
 
 	public GoodsPcDecorationAdminService(
 			GoodsPcDecorationRepository decorationRepository,
@@ -71,6 +85,28 @@ public class GoodsPcDecorationAdminService {
 				introImageUploadService,
 				objectMapper,
 				null,
+				null,
+				null,
+				null);
+	}
+
+	public GoodsPcDecorationAdminService(
+			GoodsPcDecorationRepository decorationRepository,
+			ItemsRepository itemsRepository,
+			GoodsPcDecorationCacheService cacheService,
+			IntroHtmlDataImageUploadService introImageUploadService,
+			ObjectMapper objectMapper,
+			ItemRelAttributesRepository itemRelAttributesRepository,
+			ItemsRelAttrValuesQueryService itemsRelAttrValuesQueryService) {
+		this(
+				decorationRepository,
+				itemsRepository,
+				cacheService,
+				introImageUploadService,
+				objectMapper,
+				itemRelAttributesRepository,
+				itemsRelAttrValuesQueryService,
+				null,
 				null);
 	}
 
@@ -82,7 +118,9 @@ public class GoodsPcDecorationAdminService {
 			@Autowired(required = false) IntroHtmlDataImageUploadService introImageUploadService,
 			ObjectMapper objectMapper,
 			@Autowired(required = false) ItemRelAttributesRepository itemRelAttributesRepository,
-			@Autowired(required = false) ItemsRelAttrValuesQueryService itemsRelAttrValuesQueryService) {
+			@Autowired(required = false) ItemsRelAttrValuesQueryService itemsRelAttrValuesQueryService,
+			@Autowired(required = false) ItemsAttributesRepository itemsAttributesRepository,
+			@Autowired(required = false) ItemsAttributeCategoriesRepository itemsAttributeCategoriesRepository) {
 		this.decorationRepository = decorationRepository;
 		this.itemsRepository = itemsRepository;
 		this.cacheService = cacheService;
@@ -90,6 +128,8 @@ public class GoodsPcDecorationAdminService {
 		this.objectMapper = objectMapper;
 		this.itemRelAttributesRepository = itemRelAttributesRepository;
 		this.itemsRelAttrValuesQueryService = itemsRelAttrValuesQueryService;
+		this.itemsAttributesRepository = itemsAttributesRepository;
+		this.itemsAttributeCategoriesRepository = itemsAttributeCategoriesRepository;
 	}
 
 	/**
@@ -156,6 +196,151 @@ public class GoodsPcDecorationAdminService {
 		Map<String, Object> out = new LinkedHashMap<>();
 		out.put("total_count", totalCount);
 		out.put("list", pageList);
+		return out;
+	}
+
+	/**
+	 * 批量查询对比商品在指定参数上的值，供商品 PC 装修产品对比编辑器写入 config。
+	 * 只返回对比商品列；当前商品由前端自行渲染。
+	 */
+	public Map<String, Object> compareItemParams(long companyId, JsonNode body) {
+		if (body == null || body.isNull() || !body.isObject()) {
+			throw new BadRequestException("请求参数不能为空");
+		}
+		List<Long> goodsIds = parsePositiveIdList(body.get("goods_ids"), "goods_ids");
+		List<Long> attributeIds = parsePositiveIdList(body.get("attribute_ids"), "attribute_ids");
+		if (goodsIds.size() > MAX_COMPARE_GOODS) {
+			throw new BadRequestException("对比商品最多" + MAX_COMPARE_GOODS + "个");
+		}
+		if (attributeIds.size() > MAX_COMPARE_ATTRIBUTES) {
+			throw new BadRequestException("对比参数最多" + MAX_COMPARE_ATTRIBUTES + "个");
+		}
+		String countryCode = "zh-CN";
+		JsonNode countryNode = body.get("country_code");
+		if (countryNode != null && countryNode.isTextual() && StringUtils.hasText(countryNode.asText())) {
+			countryCode = countryNode.asText().trim();
+		}
+
+		List<Map<String, Object>> products = new ArrayList<>();
+		List<Long> defaultItemIds = new ArrayList<>();
+		for (Long goodsOrItemId : goodsIds) {
+			Items sku = resolveDefaultSkuOrNull(companyId, goodsOrItemId);
+			if (sku == null) {
+				products.add(missingProduct(goodsOrItemId));
+				defaultItemIds.add(null);
+			} else {
+				long defaultItemId =
+						sku.getDefaultItemId() != null && sku.getDefaultItemId() > 0L
+								? sku.getDefaultItemId()
+								: sku.getItemId();
+				defaultItemIds.add(defaultItemId);
+				products.add(toCompareProduct(sku, goodsOrItemId));
+			}
+		}
+
+		Map<Long, Map<Long, List<String>>> valuesByItemAndAttr = new HashMap<>();
+		Map<Long, Map<String, Object>> assembledMeta = new HashMap<>();
+		if (itemRelAttributesRepository != null
+				&& itemsRelAttrValuesQueryService != null
+				&& !defaultItemIds.stream().filter(id -> id != null && id > 0L).toList().isEmpty()) {
+			List<Long> itemIds =
+					defaultItemIds.stream().filter(id -> id != null && id > 0L).distinct().toList();
+			List<ItemRelAttributes> relRows =
+					itemRelAttributesRepository.listByCompanyItemIdsAndAttributeType(
+							companyId, itemIds, "item_params");
+			Map<Long, List<ItemRelAttributes>> relByItem = new LinkedHashMap<>();
+			if (relRows != null) {
+				for (ItemRelAttributes row : relRows) {
+					if (row.getItemId() == null) {
+						continue;
+					}
+					relByItem.computeIfAbsent(row.getItemId(), k -> new ArrayList<>()).add(row);
+				}
+			}
+			for (Long itemId : itemIds) {
+				List<ItemRelAttributes> itemRels = relByItem.getOrDefault(itemId, List.of());
+				ItemDetailAttrData ad =
+						itemsRelAttrValuesQueryService.assemble(companyId, itemRels, countryCode);
+				Map<Long, List<String>> attrValues = new LinkedHashMap<>();
+				for (Map<String, Object> param : ad.itemParams) {
+					Object aidObj = param.get("attribute_id");
+					if (!(aidObj instanceof Number n) || n.longValue() <= 0L) {
+						continue;
+					}
+					long aid = n.longValue();
+					assembledMeta.putIfAbsent(aid, param);
+					String val =
+							param.get("attribute_value_name") != null
+									? param.get("attribute_value_name").toString().trim()
+									: "";
+					if (!StringUtils.hasText(val)) {
+						continue;
+					}
+					attrValues.computeIfAbsent(aid, k -> new ArrayList<>()).add(val);
+				}
+				valuesByItemAndAttr.put(itemId, attrValues);
+			}
+		}
+
+		Map<Long, ItemsAttributes> attrById = loadAttributeDefs(companyId, attributeIds);
+		Map<Long, String> categoryNames = loadCategoryNames(companyId, attrById.values(), assembledMeta);
+
+		List<Map<String, Object>> rows = new ArrayList<>();
+		for (Long attributeId : attributeIds) {
+			Map<String, Object> row = new LinkedHashMap<>();
+			row.put("attribute_id", attributeId);
+			Map<String, Object> meta = assembledMeta.get(attributeId);
+			ItemsAttributes attrDef = attrById.get(attributeId);
+			String attrName = "";
+			Long catId = null;
+			if (meta != null) {
+				if (meta.get("attribute_name") != null) {
+					attrName = meta.get("attribute_name").toString();
+				}
+				Object catObj = meta.get("attribute_category_id");
+				if (catObj instanceof Number n && n.longValue() > 0L) {
+					catId = n.longValue();
+				}
+			}
+			if (!StringUtils.hasText(attrName) && attrDef != null && attrDef.getAttributeName() != null) {
+				attrName = attrDef.getAttributeName();
+			}
+			if (catId == null
+					&& attrDef != null
+					&& attrDef.getAttributeCategoryId() != null
+					&& attrDef.getAttributeCategoryId() > 0L) {
+				catId = attrDef.getAttributeCategoryId();
+			}
+			String catName = null;
+			if (meta != null && meta.get("attribute_category_name") != null) {
+				catName = meta.get("attribute_category_name").toString();
+			} else if (catId != null) {
+				catName = categoryNames.get(catId);
+			}
+			row.put("attribute_name", attrName);
+			row.put("attribute_category_id", catId);
+			row.put("attribute_category_name", catName);
+
+			List<String> values = new ArrayList<>();
+			for (int i = 0; i < goodsIds.size(); i++) {
+				Long itemId = defaultItemIds.get(i);
+				if (itemId == null) {
+					values.add(UNSUPPORTED);
+					continue;
+				}
+				List<String> cell =
+						valuesByItemAndAttr
+								.getOrDefault(itemId, Map.of())
+								.getOrDefault(attributeId, List.of());
+				values.add(cell.isEmpty() ? UNSUPPORTED : String.join(" / ", cell));
+			}
+			row.put("values", values);
+			rows.add(row);
+		}
+
+		Map<String, Object> out = new LinkedHashMap<>();
+		out.put("products", products);
+		out.put("rows", rows);
 		return out;
 	}
 
@@ -321,25 +506,170 @@ public class GoodsPcDecorationAdminService {
 	}
 
 	private long resolveDefaultItemIdOrThrow(long companyId, long goodsOrItemId) {
+		Items sku = resolveDefaultSkuOrNull(companyId, goodsOrItemId);
+		if (sku == null) {
+			throw new ResourceException("商品不存在");
+		}
+		return sku.getDefaultItemId() != null && sku.getDefaultItemId() > 0L
+				? sku.getDefaultItemId()
+				: sku.getItemId();
+	}
+
+	private Items resolveDefaultSkuOrNull(long companyId, long goodsOrItemId) {
 		List<Items> skus = itemsRepository.listByCompanyIdAndGoodsId(companyId, goodsOrItemId, false);
 		if (skus != null && !skus.isEmpty()) {
-			Items chosen = skus.get(0);
-			for (Items sku : skus) {
-				if (Boolean.TRUE.equals(sku.getIsDefault())) {
-					chosen = sku;
-					break;
-				}
-			}
-			return chosen.getDefaultItemId() != null && chosen.getDefaultItemId() > 0L
-					? chosen.getDefaultItemId()
-					: chosen.getItemId();
+			return pickDefaultSku(companyId, skus);
 		}
 		Items byItem = itemsRepository.getByItemIdAndCompany(goodsOrItemId, companyId);
-		if (byItem != null) {
-			return byItem.getDefaultItemId() != null && byItem.getDefaultItemId() > 0L
-					? byItem.getDefaultItemId()
-					: byItem.getItemId();
+		if (byItem == null) {
+			return null;
 		}
-		throw new ResourceException("商品不存在");
+		if (byItem.getGoodsId() != null && byItem.getGoodsId() > 0L) {
+			List<Items> siblings =
+					itemsRepository.listByCompanyIdAndGoodsId(companyId, byItem.getGoodsId(), false);
+			if (siblings != null && !siblings.isEmpty()) {
+				return pickDefaultSku(companyId, siblings);
+			}
+		}
+		return byItem;
+	}
+
+	private Items pickDefaultSku(long companyId, List<Items> skus) {
+		Items chosen = skus.get(0);
+		for (Items sku : skus) {
+			if (Boolean.TRUE.equals(sku.getIsDefault())) {
+				chosen = sku;
+				break;
+			}
+		}
+		if (chosen.getDefaultItemId() != null
+				&& chosen.getDefaultItemId() > 0L
+				&& (chosen.getItemId() == null || chosen.getDefaultItemId().longValue() != chosen.getItemId())) {
+			Items defaultSku = itemsRepository.getByItemIdAndCompany(chosen.getDefaultItemId(), companyId);
+			if (defaultSku != null) {
+				return defaultSku;
+			}
+		}
+		return chosen;
+	}
+
+	private static List<Long> parsePositiveIdList(JsonNode node, String field) {
+		if (node == null || node.isNull() || !node.isArray() || node.isEmpty()) {
+			throw new BadRequestException(field + " 不能为空");
+		}
+		LinkedHashSet<Long> ids = new LinkedHashSet<>();
+		for (JsonNode item : node) {
+			long id = parsePositiveLong(item);
+			if (id <= 0L) {
+				throw new BadRequestException(field + " 参数无效");
+			}
+			ids.add(id);
+		}
+		if (ids.isEmpty()) {
+			throw new BadRequestException(field + " 不能为空");
+		}
+		return new ArrayList<>(ids);
+	}
+
+	private static long parsePositiveLong(JsonNode node) {
+		if (node == null || node.isNull()) {
+			return 0L;
+		}
+		if (node.isNumber()) {
+			return node.longValue();
+		}
+		if (node.isTextual() && StringUtils.hasText(node.asText())) {
+			try {
+				return Long.parseLong(node.asText().trim());
+			} catch (NumberFormatException ignored) {
+				return 0L;
+			}
+		}
+		return 0L;
+	}
+
+	private static Map<String, Object> missingProduct(long goodsId) {
+		Map<String, Object> row = new LinkedHashMap<>();
+		row.put("goods_id", goodsId);
+		row.put("item_id", null);
+		row.put("item_name", "");
+		row.put("pic", "");
+		row.put("price", null);
+		return row;
+	}
+
+	private static Map<String, Object> toCompareProduct(Items sku, long requestedId) {
+		Map<String, Object> row = new LinkedHashMap<>();
+		long goodsId =
+				sku.getGoodsId() != null && sku.getGoodsId() > 0L ? sku.getGoodsId() : requestedId;
+		row.put("goods_id", goodsId);
+		row.put("item_id", sku.getItemId());
+		row.put("item_name", sku.getItemName() != null ? sku.getItemName() : "");
+		row.put("pic", firstPic(sku.getPics()));
+		row.put("price", sku.getPrice());
+		return row;
+	}
+
+	private static String firstPic(String picsJson) {
+		Object resolved = GoodsItemsListRowMapper.resolvePicsForListRow(picsJson);
+		if (resolved instanceof List<?> list) {
+			for (Object o : list) {
+				if (o != null && StringUtils.hasText(o.toString())) {
+					return o.toString();
+				}
+			}
+			return "";
+		}
+		if (resolved instanceof String s && StringUtils.hasText(s)) {
+			return s;
+		}
+		return "";
+	}
+
+	private Map<Long, ItemsAttributes> loadAttributeDefs(long companyId, List<Long> attributeIds) {
+		Map<Long, ItemsAttributes> out = new LinkedHashMap<>();
+		if (itemsAttributesRepository == null || attributeIds.isEmpty()) {
+			return out;
+		}
+		for (ItemsAttributes attr :
+				itemsAttributesRepository.listByCompanyAndAttributeIdsIn(companyId, attributeIds)) {
+			if (attr.getAttributeId() != null) {
+				out.put(attr.getAttributeId(), attr);
+			}
+		}
+		return out;
+	}
+
+	private Map<Long, String> loadCategoryNames(
+			long companyId, Collection<ItemsAttributes> attrs, Map<Long, Map<String, Object>> assembledMeta) {
+		Map<Long, String> out = new HashMap<>();
+		for (Map<String, Object> meta : assembledMeta.values()) {
+			Object catObj = meta.get("attribute_category_id");
+			if (catObj instanceof Number n
+					&& n.longValue() > 0L
+					&& meta.get("attribute_category_name") != null) {
+				out.put(n.longValue(), meta.get("attribute_category_name").toString());
+			}
+		}
+		if (itemsAttributeCategoriesRepository == null) {
+			return out;
+		}
+		Set<Long> missing = new LinkedHashSet<>();
+		for (ItemsAttributes attr : attrs) {
+			Long catId = attr.getAttributeCategoryId();
+			if (catId != null && catId > 0L && !out.containsKey(catId)) {
+				missing.add(catId);
+			}
+		}
+		if (missing.isEmpty()) {
+			return out;
+		}
+		for (ItemsAttributeCategories cat :
+				itemsAttributeCategoriesRepository.listByCompanyAndIds(companyId, missing)) {
+			if (cat.getAttributeCategoryId() != null) {
+				out.put(cat.getAttributeCategoryId(), cat.getCategoryName());
+			}
+		}
+		return out;
 	}
 }

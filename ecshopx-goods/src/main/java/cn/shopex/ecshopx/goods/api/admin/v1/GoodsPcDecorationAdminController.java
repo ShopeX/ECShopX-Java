@@ -34,6 +34,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.util.StringUtils;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestMethod;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -113,6 +114,17 @@ public class GoodsPcDecorationAdminController {
 								page,
 								pageSize,
 								countryCode)));
+	}
+
+	@Operation(
+			summary = "批量查询对比商品参数矩阵（供商品PC端装修产品对比）",
+			description = "只查询对比商品；当前商品列由前端根据已选参数自行渲染。缺失参数填「不支持」，同参数多值用「 / 」拼接。")
+	@PostMapping(value = "/compare-params", name = "批量查询对比商品参数矩阵")
+	public ResponseEntity<ApiResult<Map<String, Object>>> compareItemParams(
+			HttpServletRequest request, @FlexibleBody(required = false) JsonNode body) {
+		Map<?, ?> jwt = requireOperatorJwt(request);
+		long companyId = resolveCompanyId(jwt);
+		return ResponseEntity.ok(ApiResult.ok(adminService.compareItemParams(companyId, body)));
 	}
 
 	private static Map<?, ?> requireOperatorJwt(HttpServletRequest request) {

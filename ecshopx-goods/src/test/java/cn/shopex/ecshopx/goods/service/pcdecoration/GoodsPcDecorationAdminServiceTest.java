@@ -265,4 +265,183 @@ class GoodsPcDecorationAdminServiceTest {
 				.isInstanceOf(ResourceException.class)
 				.hasMessage("商品不存在");
 	}
+
+	@Test
+	void compareItemParams_alignsOrderJoinsMultiValuesAndMarksMissingUnsupported() throws Exception {
+		CompareFixture fx = newCompareFixture();
+
+		Items sku1002 = defaultSku(1002L, 5008L, "OpenRun", "[\"https://cdn.example.com/p2.jpg\"]", 89800);
+		Items sku1004 = defaultSku(1004L, 5010L, "OpenFit", "[\"https://cdn.example.com/p4.jpg\"]", 109800);
+		when(fx.itemsRepository.listByCompanyIdAndGoodsId(1L, 1002L, false)).thenReturn(List.of(sku1002));
+		when(fx.itemsRepository.listByCompanyIdAndGoodsId(1L, 1004L, false)).thenReturn(List.of(sku1004));
+		when(fx.itemsRepository.listByCompanyIdAndGoodsId(1L, 1999L, false)).thenReturn(List.of());
+		when(fx.itemsRepository.getByItemIdAndCompany(1999L, 1L)).thenReturn(null);
+
+		ItemRelAttributes a101a = rel(5008L, 101L, 201L, null);
+		ItemRelAttributes a101b = rel(5008L, 101L, null, "碳纤维");
+		ItemRelAttributes a102 = rel(5010L, 102L, null, "26g");
+		when(fx.relRepo.listByCompanyItemIdsAndAttributeType(
+						org.mockito.ArgumentMatchers.eq(1L),
+						org.mockito.ArgumentMatchers.anyCollection(),
+						org.mockito.ArgumentMatchers.eq("item_params")))
+				.thenReturn(List.of(a101a, a101b, a102));
+
+		stubParamMeta(fx);
+
+		JsonNode body =
+				objectMapper.readTree(
+						"{\"goods_ids\":[1002,1999,1004,1002],\"attribute_ids\":[102,101,102],\"country_code\":\"zh-CN\"}");
+		Map<String, Object> res = fx.svc.compareItemParams(1L, body);
+
+		@SuppressWarnings("unchecked")
+		List<Map<String, Object>> products = (List<Map<String, Object>>) res.get("products");
+		assertThat(products).hasSize(3);
+		assertThat(products.get(0))
+				.containsEntry("goods_id", 1002L)
+				.containsEntry("item_id", 5008L)
+				.containsEntry("item_name", "OpenRun")
+				.containsEntry("pic", "https://cdn.example.com/p2.jpg")
+				.containsEntry("price", 89800);
+		assertThat(products.get(1).get("goods_id")).isEqualTo(1999L);
+		assertThat(products.get(1).get("item_name")).isEqualTo("");
+		assertThat(products.get(2))
+				.containsEntry("goods_id", 1004L)
+				.containsEntry("item_id", 5010L)
+				.containsEntry("item_name", "OpenFit");
+
+		@SuppressWarnings("unchecked")
+		List<Map<String, Object>> rows = (List<Map<String, Object>>) res.get("rows");
+		assertThat(rows).hasSize(2);
+		assertThat(rows.get(0))
+				.containsEntry("attribute_id", 102L)
+				.containsEntry("attribute_name", "整机重量")
+				.containsEntry("attribute_category_id", 8L)
+				.containsEntry("attribute_category_name", "基础参数");
+		assertThat(rows.get(0).get("values")).isEqualTo(List.of("不支持", "不支持", "26g"));
+		assertThat(rows.get(1))
+				.containsEntry("attribute_id", 101L)
+				.containsEntry("attribute_name", "防水等级");
+		assertThat(rows.get(1).get("values")).isEqualTo(List.of("IP68 / 碳纤维", "不支持", "不支持"));
+	}
+
+	@Test
+	void compareItemParams_rejectsEmptyOrOverLimitIds() throws Exception {
+		CompareFixture fx = newCompareFixture();
+
+		assertThatThrownBy(() -> fx.svc.compareItemParams(1L, objectMapper.readTree("{}")))
+				.isInstanceOf(BadRequestException.class);
+		assertThatThrownBy(
+						() ->
+								fx.svc.compareItemParams(
+										1L, objectMapper.readTree("{\"goods_ids\":[],\"attribute_ids\":[101]}")))
+				.isInstanceOf(BadRequestException.class);
+		assertThatThrownBy(
+						() ->
+								fx.svc.compareItemParams(
+										1L,
+										objectMapper.readTree(
+												"{\"goods_ids\":[1,2,3,4,5,6],\"attribute_ids\":[101]}")))
+				.isInstanceOf(BadRequestException.class)
+				.hasMessageContaining("5");
+
+		StringBuilder attrs = new StringBuilder("{\"goods_ids\":[1002],\"attribute_ids\":[");
+		for (int i = 1; i <= 51; i++) {
+			if (i > 1) {
+				attrs.append(',');
+			}
+			attrs.append(i);
+		}
+		attrs.append("]}");
+		assertThatThrownBy(() -> fx.svc.compareItemParams(1L, objectMapper.readTree(attrs.toString())))
+				.isInstanceOf(BadRequestException.class)
+				.hasMessageContaining("50");
+	}
+
+	private CompareFixture newCompareFixture() {
+		CompareFixture fx = new CompareFixture();
+		fx.itemsRepository = itemsRepository;
+		fx.relRepo = mock(ItemRelAttributesRepository.class);
+		fx.attrRepo = mock(ItemsAttributesRepository.class);
+		fx.valRepo = mock(ItemsAttributeValuesRepository.class);
+		fx.catRepo = mock(ItemsAttributeCategoriesRepository.class);
+		ItemsRelAttrValuesQueryService relQueryService =
+				new ItemsRelAttrValuesQueryService(fx.attrRepo, fx.valRepo, fx.catRepo, null);
+		fx.svc =
+				new GoodsPcDecorationAdminService(
+						decorationRepository,
+						fx.itemsRepository,
+						cacheService,
+						uploadService,
+						objectMapper,
+						fx.relRepo,
+						relQueryService,
+						fx.attrRepo,
+						fx.catRepo);
+		return fx;
+	}
+
+	private static void stubParamMeta(CompareFixture fx) {
+		ItemsAttributes a101 = new ItemsAttributes();
+		a101.setAttributeId(101L);
+		a101.setAttributeType("item_params");
+		a101.setAttributeCategoryId(9L);
+		a101.setAttributeName("防水等级");
+		ItemsAttributes a102 = new ItemsAttributes();
+		a102.setAttributeId(102L);
+		a102.setAttributeType("item_params");
+		a102.setAttributeCategoryId(8L);
+		a102.setAttributeName("整机重量");
+		when(fx.attrRepo.listByCompanyAndAttributeIdsIn(
+						org.mockito.ArgumentMatchers.eq(1L), org.mockito.ArgumentMatchers.anyCollection()))
+				.thenReturn(List.of(a101, a102));
+
+		ItemsAttributeCategories c8 = new ItemsAttributeCategories();
+		c8.setAttributeCategoryId(8L);
+		c8.setCategoryName("基础参数");
+		ItemsAttributeCategories c9 = new ItemsAttributeCategories();
+		c9.setAttributeCategoryId(9L);
+		c9.setCategoryName("防护性能");
+		when(fx.catRepo.listByCompanyAndIds(
+						org.mockito.ArgumentMatchers.eq(1L), org.mockito.ArgumentMatchers.anyCollection()))
+				.thenReturn(List.of(c8, c9));
+
+		ItemsAttributeValues v201 = new ItemsAttributeValues();
+		v201.setAttributeValueId(201L);
+		v201.setAttributeId(101L);
+		v201.setAttributeValue("IP68");
+		when(fx.valRepo.listByCompanyAndAttributeValueIdsIn(
+						org.mockito.ArgumentMatchers.eq(1L), org.mockito.ArgumentMatchers.anyCollection()))
+				.thenReturn(List.of(v201));
+	}
+
+	private static Items defaultSku(long goodsId, long itemId, String name, String pics, int price) {
+		Items sku = new Items();
+		sku.setGoodsId(goodsId);
+		sku.setItemId(itemId);
+		sku.setDefaultItemId(itemId);
+		sku.setIsDefault(true);
+		sku.setItemName(name);
+		sku.setPics(pics);
+		sku.setPrice(price);
+		return sku;
+	}
+
+	private static ItemRelAttributes rel(long itemId, long attributeId, Long valueId, String custom) {
+		ItemRelAttributes row = new ItemRelAttributes();
+		row.setItemId(itemId);
+		row.setAttributeId(attributeId);
+		row.setAttributeType("item_params");
+		row.setAttributeValueId(valueId);
+		row.setCustomAttributeValue(custom);
+		return row;
+	}
+
+	private static final class CompareFixture {
+		ItemsRepository itemsRepository;
+		ItemRelAttributesRepository relRepo;
+		ItemsAttributesRepository attrRepo;
+		ItemsAttributeValuesRepository valRepo;
+		ItemsAttributeCategoriesRepository catRepo;
+		GoodsPcDecorationAdminService svc;
+	}
 }
