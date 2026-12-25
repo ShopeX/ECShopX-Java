@@ -31,6 +31,7 @@ import cn.shopex.ecshopx.orders.domain.OrderAssociations;
 import cn.shopex.ecshopx.orders.mapper.NormalOrdersItemsMapper;
 import cn.shopex.ecshopx.orders.mapper.NormalOrdersMapper;
 import cn.shopex.ecshopx.orders.mapper.OrderAssociationsMapper;
+import cn.shopex.ecshopx.orders.service.audit.OrderAuditPaySuccessWriter;
 import cn.shopex.ecshopx.orders.service.normal.create.OrderPresalePaymentStateService;
 import cn.shopex.ecshopx.orders.service.presale.OrderPresaleSnapshotSupport;
 import cn.shopex.ecshopx.orders.service.setting.OrderValiditySettingRedisReadService;
@@ -84,6 +85,7 @@ public class OrdersTradeFinishNormalOrderPaySuccessApplyService {
 	private OrderFulfillResourceService orderFulfillResourceService;
 	private TradeMapper tradeMapper;
 	private OrderCheckoutMaterializeService orderCheckoutMaterializeService;
+	private OrderAuditPaySuccessWriter orderAuditPaySuccessWriter;
 
 	public OrdersTradeFinishNormalOrderPaySuccessApplyService(
 			NormalOrdersMapper normalOrdersMapper,
@@ -142,6 +144,17 @@ public class OrdersTradeFinishNormalOrderPaySuccessApplyService {
 	public void setOrderCheckoutMaterializeService(
 			OrderCheckoutMaterializeService orderCheckoutMaterializeService) {
 		this.orderCheckoutMaterializeService = orderCheckoutMaterializeService;
+	}
+
+	@Autowired
+	public void setOrderAuditPaySuccessWriter(OrderAuditPaySuccessWriter orderAuditPaySuccessWriter) {
+		this.orderAuditPaySuccessWriter = orderAuditPaySuccessWriter;
+	}
+
+	private void applyAuditWhenFulfillable(long companyId, long orderId) {
+		if (orderAuditPaySuccessWriter != null) {
+			orderAuditPaySuccessWriter.applyWhenFulfillable(companyId, orderId);
+		}
 	}
 
 	/**
@@ -250,6 +263,7 @@ public class OrdersTradeFinishNormalOrderPaySuccessApplyService {
 		existing.setOrderStatus(targetOrderStatus);
 		existing.setPayStatus("PAYED");
 		maybeAutoCompleteShopadminOrShopscreenZiti(companyId, orderId, existing);
+		applyAuditWhenFulfillable(companyId, orderId);
 		scheduleSaasErpTradeUpdateAfterCommit(companyId, orderId, existing);
 		scheduleConfirmPaidOrderAssetsAfterCommit(
 				companyId, orderId, existing, tradeFinishPayload, false);
@@ -405,6 +419,7 @@ public class OrdersTradeFinishNormalOrderPaySuccessApplyService {
 		after.setOrderStatus(targetOrderStatus);
 		after.setPayStatus("PAYED");
 		maybeAutoCompleteShopadminOrShopscreenZiti(companyId, orderId, after);
+		applyAuditWhenFulfillable(companyId, orderId);
 		scheduleConfirmPaidOrderAssetsAfterCommit(
 				companyId, orderId, after, tradeFinishPayload, true);
 

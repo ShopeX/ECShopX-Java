@@ -30,6 +30,7 @@ import cn.shopex.ecshopx.orders.mapper.RightsMapper;
 import cn.shopex.ecshopx.orders.mapper.ServiceOrdersMapper;
 import cn.shopex.ecshopx.orders.mapper.SubOrdersMapper;
 import cn.shopex.ecshopx.orders.mapper.TradeMapper;
+import cn.shopex.ecshopx.orders.service.audit.OrderAuditPaySuccessWriter;
 import cn.shopex.ecshopx.orders.service.resource.OrderFulfillResourceService;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
@@ -64,10 +65,16 @@ public class GroupPromotionOrderPayedService {
 	private final OmeTradeUpdateDispatchPublisher omeTradeUpdateDispatchPublisher;
 	private final ThirdPartyTradeUpdateDispatchPublisher thirdPartyTradeUpdateDispatchPublisher;
 	private OrderFulfillResourceService orderFulfillResourceService;
+	private OrderAuditPaySuccessWriter orderAuditPaySuccessWriter;
 
 	@Autowired
 	public void setOrderFulfillResourceService(OrderFulfillResourceService orderFulfillResourceService) {
 		this.orderFulfillResourceService = orderFulfillResourceService;
+	}
+
+	@Autowired
+	public void setOrderAuditPaySuccessWriter(OrderAuditPaySuccessWriter orderAuditPaySuccessWriter) {
+		this.orderAuditPaySuccessWriter = orderAuditPaySuccessWriter;
 	}
 
 	@Transactional(rollbackFor = Exception.class)
@@ -122,6 +129,9 @@ public class GroupPromotionOrderPayedService {
 		omeSubset.put("order_class", "normal_groups");
 		omeSubset.put("user_id", memberId);
 		omeTradeUpdateDispatchPublisher.publish(Map.copyOf(omeSubset));
+		if (orderAuditPaySuccessWriter != null) {
+			orderAuditPaySuccessWriter.applyWhenFulfillable(companyId, orderId);
+		}
 	}
 
 	private boolean addNewRights(long companyId, long userId, long orderId) {

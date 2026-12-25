@@ -11,6 +11,7 @@ import cn.shopex.ecshopx.orders.service.resource.OrderPaidAssetConfirmService;
 import cn.shopex.ecshopx.orders.domain.OrderPresalePaymentNode;
 import cn.shopex.ecshopx.orders.mapper.NormalOrdersMapper;
 import cn.shopex.ecshopx.orders.mapper.OrderPresalePaymentNodeMapper;
+import cn.shopex.ecshopx.orders.service.audit.OrderAuditPaySuccessWriter;
 import cn.shopex.ecshopx.orders.service.presale.OrderPresalePayableNodeResolver;
 import cn.shopex.ecshopx.orders.service.presale.OrderPresaleSnapshotSupport;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
@@ -48,6 +49,8 @@ public class OrderPresalePaymentStateService {
 
 	private final OrderPaidAssetConfirmService orderPaidAssetConfirmService;
 
+	private OrderAuditPaySuccessWriter orderAuditPaySuccessWriter;
+
 	public OrderPresalePaymentStateService(
 			OrderPresalePaymentNodeMapper nodeMapper,
 			NormalOrdersMapper orderMapper,
@@ -77,6 +80,11 @@ public class OrderPresalePaymentStateService {
 		this.tailPayNoticeSchedulePort = tailPayNoticeSchedulePort;
 		this.limitReservationPort = limitReservationPort;
 		this.orderPaidAssetConfirmService = orderPaidAssetConfirmService;
+	}
+
+	@Autowired
+	public void setOrderAuditPaySuccessWriter(OrderAuditPaySuccessWriter orderAuditPaySuccessWriter) {
+		this.orderAuditPaySuccessWriter = orderAuditPaySuccessWriter;
 	}
 
 	/** 定金节点支付完成：PAYED + 订单流转（全额覆盖时联动完成尾款，C5 边界）。 */
@@ -426,6 +434,16 @@ public class OrderPresalePaymentStateService {
 		}
 		u.set(NormalOrders::getUpdateTime, (int) (Instant.now().getEpochSecond()));
 		orderMapper.update(null, u);
+		if ("PAYED".equals(payStatus) && orderAuditPaySuccessWriter != null) {
+			NormalOrders row =
+					orderMapper.selectOne(
+							new LambdaQueryWrapper<NormalOrders>()
+									.eq(NormalOrders::getOrderId, orderId)
+									.last("LIMIT 1"));
+			if (row != null && row.getCompanyId() != null) {
+				orderAuditPaySuccessWriter.applyWhenFulfillable(row.getCompanyId(), orderId);
+			}
+		}
 	}
 
 	private void consumeLimitReservationIfPresent(long companyId, long orderId) {
