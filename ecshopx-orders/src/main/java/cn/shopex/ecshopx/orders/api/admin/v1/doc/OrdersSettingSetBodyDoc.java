@@ -56,4 +56,13 @@ public class OrdersSettingSetBodyDoc {
 
 	@Schema(description = "后生成订单开关（0 先生成订单，1 支付成功后再生成；缺省 0）", example = "0")
 	public Object create_order_after_pay;
+
+	@Schema(description = "开启审单（0/1；缺省 0）", example = "0")
+	public Object order_audit_enabled;
+
+	@Schema(description = "订单自动审批通过（0/1；缺省 0；为 1 时必须至少有一个时间点）", example = "0")
+	public Object order_auto_audit_enabled;
+
+	@Schema(description = "每日自动审单时间点，元素为 HH:mm:ss", example = "[\"09:00:00\"]")
+	public Object order_auto_audit_times;
 }

@@ -18,6 +18,7 @@ package cn.shopex.ecshopx.orders.service.setting;
 
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 public final class OrderValiditySettingDefaults {
@@ -38,6 +39,9 @@ public final class OrderValiditySettingDefaults {
 		m.put("offline_aftersales", Boolean.FALSE);
 		m.put("is_refund_freight", 0);
 		m.put("create_order_after_pay", 0);
+		m.put("order_audit_enabled", 0);
+		m.put("order_auto_audit_enabled", 0);
+		m.put("order_auto_audit_times", List.of());
 		DEFAULTS = Collections.unmodifiableMap(m);
 	}
 

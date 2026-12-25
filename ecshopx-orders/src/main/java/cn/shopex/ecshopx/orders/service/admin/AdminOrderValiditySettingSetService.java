@@ -20,12 +20,14 @@ import cn.shopex.ecshopx.common.dispatch.RefundFreightAutoZyEventDispatchPublish
 import cn.shopex.ecshopx.common.exception.ResourceException;
 import cn.shopex.ecshopx.orders.domain.NormalOrders;
 import cn.shopex.ecshopx.orders.mapper.NormalOrdersMapper;
+import cn.shopex.ecshopx.orders.service.audit.OrderAuditSettingSupport;
 import cn.shopex.ecshopx.orders.service.setting.OrderValiditySettingDefaults;
 import cn.shopex.ecshopx.orders.service.setting.OrdersErpSettingRedisReadService;
 import cn.shopex.ecshopx.orders.service.setting.OrderValiditySettingRedisReadService;
 import cn.shopex.ecshopx.orders.service.setting.OrderValiditySettingRedisWriteService;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import org.springframework.stereotype.Service;
 
@@ -93,6 +95,17 @@ public class AdminOrderValiditySettingSetService {
 		if (looseEqualsOne(mergedInput.get("is_refund_freight"))) {
 			refundFreightAutoZyEventDispatchPublisher.publish(companyId, isRefundFreight);
 		}
+
+		int orderAuditEnabled = parseIntFromInput(mergedInput.get("order_audit_enabled"), 0) == 1 ? 1 : 0;
+		int orderAutoAuditEnabled =
+				parseIntFromInput(mergedInput.get("order_auto_audit_enabled"), 0) == 1 ? 1 : 0;
+		List<String> times = OrderAuditSettingSupport.normalizeTimes(mergedInput.get("order_auto_audit_times"));
+		if (orderAutoAuditEnabled == 1 && times.isEmpty()) {
+			throw new ResourceException("请至少设置一个自动审单时间点");
+		}
+		toStore.put("order_audit_enabled", orderAuditEnabled);
+		toStore.put("order_auto_audit_enabled", orderAutoAuditEnabled);
+		toStore.put("order_auto_audit_times", times);
 
 		orderValiditySettingRedisWriteService.writeCompanySettingJson(companyId, toStore);
 		return orderValiditySettingRedisReadService.readPlatformSetting(companyId);
