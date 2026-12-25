@@ -36,16 +36,23 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
 /**
- * 用户前台修改已驳回评价并重新提交：REJECTED → PENDING，最多重新提交 3 次；
+ * 用户前台修改已驳回评价并重新提交：按审核设置重跑规则，最多重新提交 3 次；
  * 第 3 次重新提交后再次被驳回为终态，不可再提交。
  */
 @Service
 public class WxappTradeRateResubmitService {
 
 	private final TradeRateMapper tradeRateMapper;
+	private final TradeRateReviewJudge reviewJudge;
+	private final TradeRateTagApplyService tagApplyService;
 
-	public WxappTradeRateResubmitService(TradeRateMapper tradeRateMapper) {
+	public WxappTradeRateResubmitService(
+			TradeRateMapper tradeRateMapper,
+			TradeRateReviewJudge reviewJudge,
+			TradeRateTagApplyService tagApplyService) {
 		this.tradeRateMapper = tradeRateMapper;
+		this.reviewJudge = reviewJudge;
+		this.tagApplyService = tagApplyService;
 	}
 
 	/** 本人评价详情（含审核状态/驳回理由，供重提页使用） */
@@ -99,6 +106,14 @@ public class WxappTradeRateResubmitService {
 			throw new ResourceException("已超过最大重新提交次数");
 		}
 
+		reviewJudge.assertSubmitAllowed(companyId, List.of(content));
+		int effectiveStar = star != null ? star : (rate.getStar() == null ? 0 : rate.getStar());
+		boolean hasImage =
+				pics != null
+						? TradeRateReviewJudge.hasValidImage(pics)
+						: TradeRateReviewJudge.hasValidImage(rate.getRatePic(), rate.getRatePicNum());
+		String reviewStatus = reviewJudge.decideStatus(companyId, content, effectiveStar, hasImage);
+
 		int now = (int) (System.currentTimeMillis() / 1000);
 		LambdaUpdateWrapper<TradeRate> uw =
 				new LambdaUpdateWrapper<TradeRate>()
@@ -107,7 +122,7 @@ public class WxappTradeRateResubmitService {
 						.eq(TradeRate::getReviewStatus, TradeRateReviewStatus.REJECTED);
 		uw.set(TradeRate::getContent, content)
 				.set(TradeRate::getContentLen, content.getBytes(StandardCharsets.UTF_8).length)
-				.set(TradeRate::getReviewStatus, TradeRateReviewStatus.PENDING)
+				.set(TradeRate::getReviewStatus, reviewStatus)
 				.set(TradeRate::getRejectReason, "")
 				.set(TradeRate::getResubmitCount, resubmitCount + 1)
 				.set(TradeRate::getUpdated, now);
@@ -127,10 +142,12 @@ public class WxappTradeRateResubmitService {
 
 		rate.setContent(content);
 		rate.setContentLen(content.getBytes(StandardCharsets.UTF_8).length);
-		rate.setReviewStatus(TradeRateReviewStatus.PENDING);
+		rate.setReviewStatus(reviewStatus);
 		rate.setRejectReason("");
 		rate.setResubmitCount(resubmitCount + 1);
 		rate.setUpdated(now);
+		long goodsId = rate.getGoodsId() == null ? 0L : rate.getGoodsId();
+		tagApplyService.apply(companyId, rateId, goodsId, content);
 		return TradeRateAdminReviewService.reviewRow(rate);
 	}
 
@@ -151,9 +168,14 @@ public class WxappTradeRateResubmitService {
 
 	private static int parseStar(Object raw) {
 		try {
-			return new BigDecimal(raw.toString().trim())
-					.setScale(0, RoundingMode.UNNECESSARY)
-					.intValueExact();
+			int star =
+					new BigDecimal(raw.toString().trim())
+							.setScale(0, RoundingMode.UNNECESSARY)
+							.intValueExact();
+			if (star < 1 || star > 5) {
+				throw new BadRequestException("star 无效");
+			}
+			return star;
 		} catch (ArithmeticException | NumberFormatException e) {
 			throw new BadRequestException("star 无效");
 		}

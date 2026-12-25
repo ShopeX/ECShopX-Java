@@ -166,6 +166,9 @@ public class WxappTradeRateAddRateService {
 		String content = String.valueOf(contentRaw).trim();
 
 		int star = parseStar(m.get("star"));
+		if (star < 1 || star > 5) {
+			throw new BadRequestException("star 无效");
+		}
 		List<String> pics = parsePics(m.get("pics"));
 
 		return new WxappTradeRateAddRateTxService.RateLine(itemId, content, star, pics);
@@ -189,12 +192,14 @@ public class WxappTradeRateAddRateService {
 			return Collections.emptyList();
 		}
 		if (raw instanceof String s) {
-			return List.of(s);
+			return StringUtils.hasText(s) ? List.of(s.trim()) : Collections.emptyList();
 		}
 		if (raw instanceof List<?> list) {
 			List<String> out = new ArrayList<>();
 			for (Object o : list) {
-				out.add(String.valueOf(o));
+				if (o != null && StringUtils.hasText(String.valueOf(o))) {
+					out.add(String.valueOf(o).trim());
+				}
 			}
 			return out;
 		}

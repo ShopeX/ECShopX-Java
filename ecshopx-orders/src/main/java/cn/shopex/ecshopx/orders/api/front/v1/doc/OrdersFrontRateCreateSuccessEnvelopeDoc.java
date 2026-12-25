@@ -25,8 +25,11 @@ import java.util.List;
  * 证据：WxappTradeRateAddRateTxService.addRateInternal ——
  * **两种 data 形态**：至少一行新建 → data=**新建评价行数组**（每行 19 键，tradeRateEntityToSnakeMap:203-232；
  * 同单同 item 已有评价的行静默跳过）；全部行被跳过 → data=**{status:0}**（见 OrdersFrontRateCreateIdleEnvelope）。
- * 副作用（@Transactional）：逐行 INSERT trade_rate（star=0 落 NULL、rate_pic 逗号拼接、order_type=normal/pointsmall、
- * unionid 取 claims）+ UPDATE normal_orders_items.is_rate=true（非 1 行 → 422 订单商品不存在）；
+ * 副作用（@Transactional）：先扫完全部 rates，任一条命中禁用词则整单不入库；
+ * 逐行 INSERT trade_rate（star 1–5、rate_pic 逗号拼接、空串不计图、
+ * review_status 按审核设置判定 PENDING 或 PUBLISHED、order_type=normal/pointsmall、
+ * unionid 取 claims）+ 按标签关键词写 trade_rate_tag_rel
+ * + UPDATE normal_orders_items.is_rate=true（非 1 行 → 422 订单商品不存在）；
  * 末尾 UPDATE normal_orders.is_rate=true（非 1 行 → 422 订单不存在）；无异步/第三方。
  */
 @Schema(name = "OrdersFrontRateCreateSuccessEnvelope")

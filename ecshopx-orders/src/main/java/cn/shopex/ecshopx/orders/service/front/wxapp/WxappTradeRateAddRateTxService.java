@@ -16,11 +16,11 @@
 
 package cn.shopex.ecshopx.orders.service.front.wxapp;
 
+import cn.shopex.ecshopx.common.exception.BadRequestException;
 import cn.shopex.ecshopx.common.exception.ResourceException;
 import cn.shopex.ecshopx.orders.domain.NormalOrders;
 import cn.shopex.ecshopx.orders.domain.NormalOrdersItems;
 import cn.shopex.ecshopx.orders.domain.TradeRate;
-import cn.shopex.ecshopx.orders.domain.TradeRateReviewStatus;
 import cn.shopex.ecshopx.orders.mapper.NormalOrdersItemsMapper;
 import cn.shopex.ecshopx.orders.mapper.NormalOrdersMapper;
 import cn.shopex.ecshopx.orders.mapper.TradeRateMapper;
@@ -44,13 +44,21 @@ public class WxappTradeRateAddRateTxService {
 
 	private final NormalOrdersMapper normalOrdersMapper;
 
+	private final TradeRateReviewJudge reviewJudge;
+
+	private final TradeRateTagApplyService tagApplyService;
+
 	public WxappTradeRateAddRateTxService(
 			TradeRateMapper tradeRateMapper,
 			NormalOrdersItemsMapper normalOrdersItemsMapper,
-			NormalOrdersMapper normalOrdersMapper) {
+			NormalOrdersMapper normalOrdersMapper,
+			TradeRateReviewJudge reviewJudge,
+			TradeRateTagApplyService tagApplyService) {
 		this.tradeRateMapper = tradeRateMapper;
 		this.normalOrdersItemsMapper = normalOrdersItemsMapper;
 		this.normalOrdersMapper = normalOrdersMapper;
+		this.reviewJudge = reviewJudge;
+		this.tagApplyService = tagApplyService;
 	}
 
 	@Transactional(rollbackFor = Exception.class)
@@ -64,7 +72,7 @@ public class WxappTradeRateAddRateTxService {
 			List<RateLine> rates) {
 		try {
 			return addRateInternal(order, orderIdNum, companyId, userId, unionid, anonymous, rates);
-		} catch (ResourceException e) {
+		} catch (BadRequestException | ResourceException e) {
 			throw e;
 		} catch (Exception e) {
 			String msg = e.getMessage();
@@ -85,6 +93,12 @@ public class WxappTradeRateAddRateTxService {
 		List<Map<String, Object>> result = new ArrayList<>();
 		int now = (int) (System.currentTimeMillis() / 1000);
 		String orderIdStr = String.valueOf(orderIdNum);
+
+		List<String> contents = new ArrayList<>();
+		for (RateLine line : rates) {
+			contents.add(line.getContent());
+		}
+		reviewJudge.assertSubmitAllowed(companyId, contents);
 
 		for (RateLine line : rates) {
 			LambdaQueryWrapper<TradeRate> existsQ =
@@ -132,20 +146,24 @@ public class WxappTradeRateAddRateTxService {
 					line.getContent() == null
 							? 0
 							: line.getContent().getBytes(StandardCharsets.UTF_8).length);
-			entity.setRatePic(line.getPics().isEmpty() ? "" : String.join(",", line.getPics()));
-			entity.setRatePicNum(line.getPics().size());
+			List<String> pics = validPics(line.getPics());
+			entity.setRatePic(pics.isEmpty() ? "" : String.join(",", pics));
+			entity.setRatePicNum(pics.size());
 			entity.setIsReply(false);
 			entity.setDisabled(false);
-			entity.setReviewStatus(TradeRateReviewStatus.PENDING);
+			boolean hasImage = TradeRateReviewJudge.hasValidImage(pics);
+			entity.setReviewStatus(
+					reviewJudge.decideStatus(companyId, line.getContent(), line.getStar(), hasImage));
 			entity.setResubmitCount(0);
 			entity.setIsTop(false);
-			if (line.getStar() != 0) {
-				entity.setStar(line.getStar());
-			}
+			entity.setStar(line.getStar());
 			entity.setCreated(now);
 			entity.setUpdated(now);
 
 			tradeRateMapper.insert(entity);
+			if (entity.getRateId() != null) {
+				tagApplyService.apply(companyId, entity.getRateId(), goodsId, line.getContent());
+			}
 
 			LambdaUpdateWrapper<NormalOrdersItems> u =
 					new LambdaUpdateWrapper<NormalOrdersItems>()
@@ -171,6 +189,19 @@ public class WxappTradeRateAddRateTxService {
 			throw new ResourceException("订单不存在");
 		}
 		return result;
+	}
+
+	private static List<String> validPics(List<String> pics) {
+		List<String> out = new ArrayList<>();
+		if (pics == null) {
+			return out;
+		}
+		for (String pic : pics) {
+			if (pic != null && !pic.trim().isEmpty()) {
+				out.add(pic.trim());
+			}
+		}
+		return out;
 	}
 
 	private static long extractGoodsId(Map<String, Object> itemRow) {

@@ -75,13 +75,12 @@ public class OrdersFrontRateCreateBodyDoc {
 
 		@Schema(
 				requiredMode = Schema.RequiredMode.REQUIRED,
-				description = "星级（**必填**；须为精确整数（BigDecimal setScale(0,UNNECESSARY)，小数/非数字 → 400 star 无效）；"
-						+ "无范围校验；0 → 落库 NULL（响应 star=null））",
+				description = "星级（**必填**；须为精确整数 1–5（BigDecimal setScale(0,UNNECESSARY)；小数/非数字/超出 1–5 → 400 star 无效））",
 				example = "5")
 		public Object star;
 
 		@Schema(
-				description = "评价图片（可选；字符串 → 单元素；数组 → 逐元素 String.valueOf；其他类型 → 400 pics 格式错误；"
+				description = "评价图片（可选；字符串 → 单元素；数组 → 逐元素；空白/空串丢弃、不计含图；其他类型 → 400 pics 格式错误；"
 						+ "落库逗号拼接 rate_pic + rate_pic_num）",
 				example = "[\"https://example.com/rate/1.jpg\"]")
 		public Object pics;

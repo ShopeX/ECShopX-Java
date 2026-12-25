@@ -10,10 +10,15 @@ import cn.shopex.ecshopx.common.exception.BadRequestException;
 import cn.shopex.ecshopx.common.exception.ResourceException;
 import cn.shopex.ecshopx.orders.domain.TradeRate;
 import cn.shopex.ecshopx.orders.domain.TradeRateReviewStatus;
+import cn.shopex.ecshopx.orders.mapper.TradeRateLexiconMapper;
 import cn.shopex.ecshopx.orders.mapper.TradeRateMapper;
+import cn.shopex.ecshopx.orders.mapper.TradeRateReviewSettingMapper;
+import cn.shopex.ecshopx.orders.service.front.wxapp.TradeRateReviewJudge;
+import cn.shopex.ecshopx.orders.service.front.wxapp.TradeRateTagApplyService;
 import cn.shopex.ecshopx.orders.service.front.wxapp.WxappTradeRateResubmitService;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
+import java.util.List;
 import java.util.Map;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.junit.jupiter.api.BeforeAll;
@@ -51,6 +56,17 @@ class TradeRateReviewFlowTest {
 		when(mapper.selectOne(any())).thenReturn(rate);
 		when(mapper.update(any(), any())).thenReturn(1);
 		return mapper;
+	}
+
+	private static WxappTradeRateResubmitService resubmitService(TradeRateMapper mapper) {
+		TradeRateReviewSettingMapper settingMapper = mock(TradeRateReviewSettingMapper.class);
+		when(settingMapper.selectById(COMPANY_ID)).thenReturn(null);
+		TradeRateLexiconMapper lexiconMapper = mock(TradeRateLexiconMapper.class);
+		when(lexiconMapper.selectList(any())).thenReturn(List.of());
+		return new WxappTradeRateResubmitService(
+				mapper,
+				new TradeRateReviewJudge(settingMapper, lexiconMapper),
+				mock(TradeRateTagApplyService.class));
 	}
 
 	@Test
@@ -134,7 +150,7 @@ class TradeRateReviewFlowTest {
 	@DisplayName("用户重提：REJECTED 第 3 次重提回到 PENDING 且次数到 3")
 	void resubmit_thirdTime_goesPending() {
 		WxappTradeRateResubmitService service =
-				new WxappTradeRateResubmitService(mapperReturning(rate(TradeRateReviewStatus.REJECTED, 2, 0)));
+				resubmitService(mapperReturning(rate(TradeRateReviewStatus.REJECTED, 2, 0)));
 
 		Map<String, Object> row =
 				service.resubmit(COMPANY_ID, USER_ID, Map.of("rate_id", RATE_ID, "content", "修改后的评价"));
@@ -147,7 +163,7 @@ class TradeRateReviewFlowTest {
 	@DisplayName("用户重提：次数用尽终态拦截；非驳回状态拦截")
 	void resubmit_exhaustedOrNotRejected_rejected() {
 		WxappTradeRateResubmitService exhaustedService =
-				new WxappTradeRateResubmitService(mapperReturning(rate(TradeRateReviewStatus.REJECTED, 3, 0)));
+				resubmitService(mapperReturning(rate(TradeRateReviewStatus.REJECTED, 3, 0)));
 		assertThatThrownBy(
 						() ->
 								exhaustedService.resubmit(
@@ -156,7 +172,7 @@ class TradeRateReviewFlowTest {
 				.hasMessageContaining("已超过最大重新提交次数");
 
 		WxappTradeRateResubmitService publishedService =
-				new WxappTradeRateResubmitService(mapperReturning(rate(TradeRateReviewStatus.PUBLISHED, 0, 0)));
+				resubmitService(mapperReturning(rate(TradeRateReviewStatus.PUBLISHED, 0, 0)));
 		assertThatThrownBy(
 						() ->
 								publishedService.resubmit(

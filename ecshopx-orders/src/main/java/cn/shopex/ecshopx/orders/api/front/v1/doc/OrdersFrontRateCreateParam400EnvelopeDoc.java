@@ -22,7 +22,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
  * 仅 OpenAPI 文档；H5 用户评价参数失败信封（**HTTP 仍 200**，orders front DINGO_400：
  * BadRequestException → {"data":{message,status_code:400}}，无 code/msg/errors 键）。
  * 可证文案（WxappTradeRateAddRateService）：order_id 必填 / order_id 格式错误 / rates 不能为空 / rates 格式错误 /
- * item_id 无效 / content 不能为空 / star 无效（非精确整数）/ pics 格式错误。
+ * item_id 无效 / content 不能为空 / star 无效（非精确整数或不在 1–5）/ pics 格式错误。
  */
 @Schema(
 		name = "OrdersFrontRateCreateParam400Envelope",
