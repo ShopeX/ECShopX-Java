@@ -17,22 +17,31 @@
 package cn.shopex.ecshopx.goods.service.items;
 
 import cn.shopex.ecshopx.common.exception.ResourceException;
+import cn.shopex.ecshopx.goods.domain.ItemsAttributeValues;
 import cn.shopex.ecshopx.goods.repository.ItemsAttributeValuesRepository;
 import cn.shopex.ecshopx.goods.repository.ItemsAttributesRepository;
 import cn.shopex.ecshopx.goods.repository.ItemsCategoryRepository;
 import cn.shopex.ecshopx.orders.repository.ShippingTemplatesQueryRepository;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import org.springframework.stereotype.Service;
+import org.springframework.util.StringUtils;
 
 @Service
 public class ItemSpecParamsResolver {
+
+	private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
 
 	private final ItemsCategoryRepository itemsCategoryRepository;
 	private final ItemsAttributesRepository itemsAttributesRepository;
@@ -111,7 +120,7 @@ public class ItemSpecParamsResolver {
 				throw new ResourceException("您选中的品牌不存在");
 			}
 		}
-		validateParamRows(ctx.getCompanyId(), skuParams.get("item_params"), false);
+		validateItemParams(ctx.getCompanyId(), skuParams.get("item_params"));
 		validateParamRows(ctx.getCompanyId(), skuParams.get("item_spec"), true);
 
 		Object tpl = skuParams.get("templates_id");
@@ -124,11 +133,64 @@ public class ItemSpecParamsResolver {
 		}
 	}
 
+	/**
+	 * 校验商品参数行（不限制必须绑定管理分类；支持下拉值 attribute_value_id 与纯文本自定义值 attribute_value_name）。
+	 */
+	public void validateItemParams(long companyId, Object raw) {
+		if (raw == null) {
+			return;
+		}
+		List<Map<String, Object>> rows = parseRowsOrThrow(raw, false);
+		if (rows.isEmpty()) {
+			return;
+		}
+		Set<Long> attrIds = new HashSet<>();
+		Set<Long> valIds = new HashSet<>();
+		List<long[]> attrValPairs = new ArrayList<>();
+		for (Map<String, Object> v : rows) {
+			long attrId = v.get("attribute_id") != null ? toLong(v.get("attribute_id")) : 0L;
+			long valId = v.get("attribute_value_id") != null ? toLong(v.get("attribute_value_id")) : 0L;
+			String customVal = firstHasText(v.get("attribute_value_name"), v.get("custom_attribute_value"));
+			if (valId <= 0 && !StringUtils.hasText(customVal)) {
+				continue;
+			}
+			if (attrId <= 0) {
+				throw new ResourceException("您选中的参数不存在");
+			}
+			attrIds.add(attrId);
+			if (valId > 0) {
+				valIds.add(valId);
+				attrValPairs.add(new long[] {attrId, valId});
+			}
+		}
+		if (!attrIds.isEmpty()) {
+			long n = itemsAttributesRepository.countByCompanyTypeAndAttributeIds(companyId, "item_params", attrIds);
+			if (n != attrIds.size()) {
+				throw new ResourceException("您选中的参数不存在");
+			}
+		}
+		if (!valIds.isEmpty()) {
+			Map<Long, ItemsAttributeValues> valById = new HashMap<>();
+			for (ItemsAttributeValues valEnt : itemsAttributeValuesRepository.listByCompanyAndAttributeValueIdsIn(companyId, valIds)) {
+				valById.put(valEnt.getAttributeValueId(), valEnt);
+			}
+			if (valById.size() != valIds.size()) {
+				throw new ResourceException("您选中的参数值不存在");
+			}
+			for (long[] pair : attrValPairs) {
+				ItemsAttributeValues valEnt = valById.get(pair[1]);
+				if (valEnt == null || !Objects.equals(valEnt.getAttributeId(), pair[0])) {
+					throw new ResourceException("您选中的参数值不存在");
+				}
+			}
+		}
+	}
+
 	private void validateParamRows(long companyId, Object raw, boolean spec) {
 		if (raw == null) {
 			return;
 		}
-		List<Map<String, Object>> rows = asMapList(raw);
+		List<Map<String, Object>> rows = parseRowsOrThrow(raw, spec);
 		if (rows.isEmpty()) {
 			return;
 		}
@@ -159,7 +221,30 @@ public class ItemSpecParamsResolver {
 		}
 	}
 
-	private static List<Map<String, Object>> asMapList(Object raw) {
+	private static List<Map<String, Object>> parseRowsOrThrow(Object raw, boolean spec) {
+		if (raw instanceof String s) {
+			if (!StringUtils.hasText(s)) {
+				return List.of();
+			}
+			try {
+				JsonNode node = OBJECT_MAPPER.readTree(s.trim());
+				if (!node.isArray()) {
+					throw new ResourceException(spec ? "请填写正确的规格数据" : "商品参数格式错误");
+				}
+				List<Map<String, Object>> out = new ArrayList<>();
+				for (JsonNode el : node) {
+					if (!el.isObject()) {
+						throw new ResourceException(spec ? "请填写正确的规格数据" : "商品参数格式错误");
+					}
+					@SuppressWarnings("unchecked")
+					Map<String, Object> row = OBJECT_MAPPER.convertValue(el, LinkedHashMap.class);
+					out.add(row);
+				}
+				return out;
+			} catch (JsonProcessingException e) {
+				throw new ResourceException(spec ? "请填写正确的规格数据" : "商品参数格式错误");
+			}
+		}
 		if (raw instanceof List<?> list) {
 			List<Map<String, Object>> out = new ArrayList<>();
 			for (Object o : list) {
@@ -169,11 +254,23 @@ public class ItemSpecParamsResolver {
 						row.put(String.valueOf(e.getKey()), e.getValue());
 					}
 					out.add(row);
+				} else if (o != null) {
+					throw new ResourceException(spec ? "请填写正确的规格数据" : "商品参数格式错误");
 				}
 			}
 			return out;
 		}
-		return List.of();
+		throw new ResourceException(spec ? "请填写正确的规格数据" : "商品参数格式错误");
+	}
+
+	private static String firstHasText(Object first, Object fallback) {
+		if (first != null && StringUtils.hasText(first.toString())) {
+			return first.toString().trim();
+		}
+		if (fallback != null && StringUtils.hasText(fallback.toString())) {
+			return fallback.toString().trim();
+		}
+		return "";
 	}
 
 	private static List<Long> parseLongIds(Object v) {

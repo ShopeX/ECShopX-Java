@@ -10,11 +10,21 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import cn.shopex.ecshopx.common.exception.BadRequestException;
+import cn.shopex.ecshopx.common.exception.ResourceException;
 import cn.shopex.ecshopx.espier.service.upload.IntroHtmlDataImageUploadService;
+import cn.shopex.ecshopx.goods.domain.ItemRelAttributes;
 import cn.shopex.ecshopx.goods.domain.Items;
+import cn.shopex.ecshopx.goods.domain.ItemsAttributeCategories;
+import cn.shopex.ecshopx.goods.domain.ItemsAttributeValues;
+import cn.shopex.ecshopx.goods.domain.ItemsAttributes;
 import cn.shopex.ecshopx.goods.domain.pcdecoration.GoodsPcDecoration;
 import cn.shopex.ecshopx.goods.repository.GoodsPcDecorationRepository;
+import cn.shopex.ecshopx.goods.repository.ItemRelAttributesRepository;
+import cn.shopex.ecshopx.goods.repository.ItemsAttributeCategoriesRepository;
+import cn.shopex.ecshopx.goods.repository.ItemsAttributeValuesRepository;
+import cn.shopex.ecshopx.goods.repository.ItemsAttributesRepository;
 import cn.shopex.ecshopx.goods.repository.ItemsRepository;
+import cn.shopex.ecshopx.goods.service.items.ItemsRelAttrValuesQueryService;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.LinkedHashMap;
@@ -144,5 +154,115 @@ class GoodsPcDecorationAdminServiceTest {
 		assertThat(status.get("configured")).isEqualTo(true);
 		assertThat(status.get("widget_count")).isEqualTo(3);
 		verify(decorationRepository, never()).findByKey(anyLong(), anyLong(), anyLong());
+	}
+
+	@Test
+	void getItemParamsPage_resolvesDefaultSkuFiltersByCategoryAndNameAndPaginates() {
+		ItemRelAttributesRepository relRepo = mock(ItemRelAttributesRepository.class);
+		ItemsAttributesRepository attrRepo = mock(ItemsAttributesRepository.class);
+		ItemsAttributeValuesRepository valRepo = mock(ItemsAttributeValuesRepository.class);
+		ItemsAttributeCategoriesRepository catRepo = mock(ItemsAttributeCategoriesRepository.class);
+
+		ItemsRelAttrValuesQueryService relQueryService =
+				new ItemsRelAttrValuesQueryService(attrRepo, valRepo, catRepo, null);
+		GoodsPcDecorationAdminService svc =
+				new GoodsPcDecorationAdminService(
+						decorationRepository,
+						itemsRepository,
+						cacheService,
+						uploadService,
+						objectMapper,
+						relRepo,
+						relQueryService);
+
+		Items sku1 = new Items();
+		sku1.setItemId(5001L);
+		sku1.setGoodsId(1001L);
+		sku1.setDefaultItemId(5002L);
+		sku1.setIsDefault(false);
+		Items sku2 = new Items();
+		sku2.setItemId(5002L);
+		sku2.setGoodsId(1001L);
+		sku2.setDefaultItemId(5002L);
+		sku2.setIsDefault(true);
+		when(itemsRepository.listByCompanyIdAndGoodsId(1L, 1001L, false))
+				.thenReturn(List.of(sku1, sku2));
+
+		ItemRelAttributes r1 = new ItemRelAttributes();
+		r1.setItemId(5002L);
+		r1.setAttributeId(10L);
+		r1.setAttributeType("item_params");
+		r1.setAttributeValueId(100L);
+		ItemRelAttributes r2 = new ItemRelAttributes();
+		r2.setItemId(5002L);
+		r2.setAttributeId(11L);
+		r2.setAttributeType("item_params");
+		r2.setCustomAttributeValue("30.3g");
+		ItemRelAttributes r3 = new ItemRelAttributes();
+		r3.setItemId(5002L);
+		r3.setAttributeId(12L);
+		r3.setAttributeType("item_params");
+		r3.setCustomAttributeValue("钛合金机身");
+		when(relRepo.listByCompanyItemIdsAndAttributeType(1L, List.of(5002L), "item_params"))
+				.thenReturn(List.of(r1, r2, r3));
+
+		ItemsAttributes a10 = new ItemsAttributes();
+		a10.setAttributeId(10L);
+		a10.setAttributeType("item_params");
+		a10.setAttributeCategoryId(5L);
+		a10.setAttributeName("防水等级");
+		ItemsAttributes a11 = new ItemsAttributes();
+		a11.setAttributeId(11L);
+		a11.setAttributeType("item_params");
+		a11.setAttributeCategoryId(6L);
+		a11.setAttributeName("机身重量");
+		ItemsAttributes a12 = new ItemsAttributes();
+		a12.setAttributeId(12L);
+		a12.setAttributeType("item_params");
+		a12.setAttributeCategoryId(6L);
+		a12.setAttributeName("机身材质");
+		when(attrRepo.listByCompanyAndAttributeIdsIn(
+						org.mockito.ArgumentMatchers.eq(1L), org.mockito.ArgumentMatchers.anyCollection()))
+				.thenReturn(List.of(a10, a11, a12));
+
+		ItemsAttributeCategories c5 = new ItemsAttributeCategories();
+		c5.setAttributeCategoryId(5L);
+		c5.setCategoryName("防护性能");
+		ItemsAttributeCategories c6 = new ItemsAttributeCategories();
+		c6.setAttributeCategoryId(6L);
+		c6.setCategoryName("外观规格");
+		when(catRepo.listByCompanyAndIds(
+						org.mockito.ArgumentMatchers.eq(1L), org.mockito.ArgumentMatchers.anyCollection()))
+				.thenReturn(List.of(c5, c6));
+
+		ItemsAttributeValues v100 = new ItemsAttributeValues();
+		v100.setAttributeValueId(100L);
+		v100.setAttributeId(10L);
+		v100.setAttributeValue("IP68");
+		when(valRepo.listByCompanyAndAttributeValueIdsIn(
+						org.mockito.ArgumentMatchers.eq(1L), org.mockito.ArgumentMatchers.anyCollection()))
+				.thenReturn(List.of(v100));
+
+		// Page 2 with pageSize 2 across all 3 configured params
+		Map<String, Object> page2 = svc.getItemParamsPage(1L, 1001L, null, null, 2, 2, "zh-CN");
+		assertThat(page2.get("total_count")).isEqualTo(3L);
+		@SuppressWarnings("unchecked")
+		List<Map<String, Object>> page2List = (List<Map<String, Object>>) page2.get("list");
+		assertThat(page2List).hasSize(1);
+		assertThat(page2List.get(0))
+				.containsEntry("attribute_id", 12L)
+				.containsEntry("attribute_name", "机身材质")
+				.containsEntry("attribute_category_id", 6L)
+				.containsEntry("attribute_category_name", "外观规格")
+				.containsEntry("attribute_value_name", "钛合金机身");
+
+		// Filter by attribute_category_id=6 and attribute_name="重量"
+		Map<String, Object> filtered = svc.getItemParamsPage(1L, 1001L, 6L, "重量", 1, 10, "zh-CN");
+		assertThat(filtered.get("total_count")).isEqualTo(1L);
+
+		// Missing goods throws ResourceException("商品不存在")
+		assertThatThrownBy(() -> svc.getItemParamsPage(1L, 9999L, null, null, 1, 10, "zh-CN"))
+				.isInstanceOf(ResourceException.class)
+				.hasMessage("商品不存在");
 	}
 }

@@ -293,7 +293,12 @@ public class PlatformItemsAddService {
 		Map<String, Object> lastResult = new LinkedHashMap<>();
 		String requestLang = itemsMultiLangWriteService.resolveLang(params);
 
-		if (isMultiSpec(params.get("nospec"))) {
+		boolean multiSpec = isMultiSpec(params.get("nospec"));
+		if (params.get("item_params") != null) {
+			itemSpecParamsResolver.validateItemParams(companyId, params.get("item_params"));
+		}
+
+		if (multiSpec) {
 			Map<Long, String> specImages = parseSpecImages(params.get("spec_images"));
 			data.put("spec_images", specImages);
 			List<Map<String, Object>> specItems = parseSpecItems(params.get("spec_items"));
@@ -369,7 +374,7 @@ public class PlatformItemsAddService {
 		boolean isCreateRelData = !Boolean.FALSE.equals(params.get("isCreateRelData"));
 		if (isCreateRelData) {
 			GoodsItemsUpdateTiming.mark("tx_applyRelData");
-			applyRelData(params, defaultItemId != null ? defaultItemId : 0L);
+			applyRelData(params, defaultItemId != null ? defaultItemId : 0L, oldDefaultItemId);
 		}
 
 		Map<String, Object> entities = buildCreateEventEntities(lastResult, params);
@@ -484,7 +489,7 @@ public class PlatformItemsAddService {
 		return m;
 	}
 
-	private void applyRelData(Map<String, Object> params, long defaultItemId) {
+	private void applyRelData(Map<String, Object> params, long defaultItemId, long oldDefaultItemId) {
 		if (defaultItemId <= 0) {
 			return;
 		}
@@ -506,19 +511,69 @@ public class PlatformItemsAddService {
 			row.setAttributeType("brand");
 			itemRelAttributesRepository.insert(row);
 		}
-		Object ip = params.get("item_params");
-		if (ip != null) {
-			for (Map<String, Object> v : asMapList(ip)) {
-				ItemRelAttributes row = new ItemRelAttributes();
-				row.setCompanyId(companyId);
-				row.setItemId(defaultItemId);
-				row.setAttributeId(toLong(v.get("attribute_id")));
-				row.setAttributeType("item_params");
-				row.setAttributeValueId(v.get("attribute_value_id") != null ? toLong(v.get("attribute_value_id")) : null);
-				row.setCustomAttributeValue(v.get("attribute_value_name") != null ? v.get("attribute_value_name").toString() : null);
-				itemRelAttributesRepository.insert(row);
+		if (params.containsKey("item_params")) {
+			if (params.get("item_id") != null) {
+				Set<Long> cleanIds = new LinkedHashSet<>();
+				cleanIds.add(defaultItemId);
+				if (oldDefaultItemId > 0L) {
+					cleanIds.add(oldDefaultItemId);
+				}
+				itemRelAttributesRepository.deleteByCompanyItemIdsAndAttributeType(companyId, cleanIds, "item_params");
+			}
+			Object ip = params.get("item_params");
+			if (ip != null) {
+				Set<String> seenKeys = new LinkedHashSet<>();
+				int sort = 0;
+				for (Map<String, Object> v : parseItemParams(ip)) {
+					long attrId = toLong(v.get("attribute_id"));
+					long valId = v.get("attribute_value_id") != null ? toLong(v.get("attribute_value_id")) : 0L;
+					String customVal = firstHasText(v.get("attribute_value_name"), v.get("custom_attribute_value"));
+					if (attrId <= 0 || (valId <= 0 && !StringUtils.hasText(customVal))) {
+						continue;
+					}
+					String dedupKey = valId > 0 ? attrId + "#V#" + valId : attrId + "#C#" + customVal;
+					if (!seenKeys.add(dedupKey)) {
+						continue;
+					}
+					ItemRelAttributes row = new ItemRelAttributes();
+					row.setCompanyId(companyId);
+					row.setItemId(defaultItemId);
+					row.setAttributeId(attrId);
+					row.setAttributeType("item_params");
+					row.setAttributeSort(sort++);
+					row.setAttributeValueId(valId > 0 ? valId : null);
+					row.setCustomAttributeValue(StringUtils.hasText(customVal) ? customVal : null);
+					itemRelAttributesRepository.insert(row);
+				}
 			}
 		}
+	}
+
+	private List<Map<String, Object>> parseItemParams(Object raw) {
+		if (raw == null) {
+			return List.of();
+		}
+		if (raw instanceof String s) {
+			if (!StringUtils.hasText(s)) {
+				return List.of();
+			}
+			try {
+				return objectMapper.readValue(s.trim(), new TypeReference<List<Map<String, Object>>>() {});
+			} catch (Exception e) {
+				throw new ResourceException("商品参数格式错误");
+			}
+		}
+		return asMapList(raw);
+	}
+
+	private static String firstHasText(Object first, Object fallback) {
+		if (first != null && StringUtils.hasText(first.toString())) {
+			return first.toString().trim();
+		}
+		if (fallback != null && StringUtils.hasText(fallback.toString())) {
+			return fallback.toString().trim();
+		}
+		return null;
 	}
 
 	private Map<String, Object> commonParams(Map<String, Object> params) {

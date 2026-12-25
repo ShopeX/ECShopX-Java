@@ -19,10 +19,14 @@ package cn.shopex.ecshopx.goods.service.pcdecoration;
 import cn.shopex.ecshopx.common.exception.BadRequestException;
 import cn.shopex.ecshopx.common.exception.ResourceException;
 import cn.shopex.ecshopx.espier.service.upload.IntroHtmlDataImageUploadService;
+import cn.shopex.ecshopx.goods.domain.ItemRelAttributes;
 import cn.shopex.ecshopx.goods.domain.Items;
 import cn.shopex.ecshopx.goods.domain.pcdecoration.GoodsPcDecoration;
 import cn.shopex.ecshopx.goods.repository.GoodsPcDecorationRepository;
+import cn.shopex.ecshopx.goods.repository.ItemRelAttributesRepository;
 import cn.shopex.ecshopx.goods.repository.ItemsRepository;
+import cn.shopex.ecshopx.goods.service.items.ItemsRelAttrValuesQueryService;
+import cn.shopex.ecshopx.goods.service.items.ItemsRelAttrValuesQueryService.ItemDetailAttrData;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -30,6 +34,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -50,6 +55,24 @@ public class GoodsPcDecorationAdminService {
 	private final GoodsPcDecorationCacheService cacheService;
 	private final IntroHtmlDataImageUploadService introImageUploadService;
 	private final ObjectMapper objectMapper;
+	private final ItemRelAttributesRepository itemRelAttributesRepository;
+	private final ItemsRelAttrValuesQueryService itemsRelAttrValuesQueryService;
+
+	public GoodsPcDecorationAdminService(
+			GoodsPcDecorationRepository decorationRepository,
+			ItemsRepository itemsRepository,
+			GoodsPcDecorationCacheService cacheService,
+			IntroHtmlDataImageUploadService introImageUploadService,
+			ObjectMapper objectMapper) {
+		this(
+				decorationRepository,
+				itemsRepository,
+				cacheService,
+				introImageUploadService,
+				objectMapper,
+				null,
+				null);
+	}
 
 	@Autowired
 	public GoodsPcDecorationAdminService(
@@ -57,12 +80,83 @@ public class GoodsPcDecorationAdminService {
 			ItemsRepository itemsRepository,
 			GoodsPcDecorationCacheService cacheService,
 			@Autowired(required = false) IntroHtmlDataImageUploadService introImageUploadService,
-			ObjectMapper objectMapper) {
+			ObjectMapper objectMapper,
+			@Autowired(required = false) ItemRelAttributesRepository itemRelAttributesRepository,
+			@Autowired(required = false) ItemsRelAttrValuesQueryService itemsRelAttrValuesQueryService) {
 		this.decorationRepository = decorationRepository;
 		this.itemsRepository = itemsRepository;
 		this.cacheService = cacheService;
 		this.introImageUploadService = introImageUploadService;
 		this.objectMapper = objectMapper;
+		this.itemRelAttributesRepository = itemRelAttributesRepository;
+		this.itemsRelAttrValuesQueryService = itemsRelAttrValuesQueryService;
+	}
+
+	/**
+	 * 分页查询当前商品已配置的参数（参数名称、参数分类、参数值），供商品 PC 端装修选择。
+	 */
+	public Map<String, Object> getItemParamsPage(
+			long companyId,
+			long goodsOrItemId,
+			Long attributeCategoryId,
+			String attributeName,
+			int page,
+			int pageSize,
+			String countryCode) {
+		if (goodsOrItemId <= 0L) {
+			throw new BadRequestException("goods_id 参数无效");
+		}
+		if (page < 1) {
+			throw new BadRequestException("分页参数错误");
+		}
+		if (pageSize < 1 || pageSize > 1000) {
+			throw new BadRequestException("每页最多查询1000条数据");
+		}
+		long defaultItemId = resolveDefaultItemIdOrThrow(companyId, goodsOrItemId);
+		if (itemRelAttributesRepository == null || itemsRelAttrValuesQueryService == null) {
+			return Map.of("total_count", 0L, "list", List.of());
+		}
+
+		List<ItemRelAttributes> relRows =
+				itemRelAttributesRepository.listByCompanyItemIdsAndAttributeType(
+						companyId, List.of(defaultItemId), "item_params");
+		ItemDetailAttrData ad = itemsRelAttrValuesQueryService.assemble(companyId, relRows, countryCode);
+
+		String keyword = StringUtils.hasText(attributeName) ? attributeName.trim().toLowerCase(Locale.ROOT) : null;
+		List<Map<String, Object>> filtered = new ArrayList<>();
+		for (Map<String, Object> row : ad.itemParams) {
+			if (attributeCategoryId != null) {
+				Object catObj = row.get("attribute_category_id");
+				long rowCatId = catObj instanceof Number n ? n.longValue() : -1L;
+				if (rowCatId != attributeCategoryId.longValue()) {
+					continue;
+				}
+			}
+			if (keyword != null) {
+				String rowName =
+						row.get("attribute_name") != null
+								? row.get("attribute_name").toString().toLowerCase(Locale.ROOT)
+								: "";
+				if (!rowName.contains(keyword)) {
+					continue;
+				}
+			}
+			filtered.add(row);
+		}
+
+		long totalCount = filtered.size();
+		long fromIndexLong = (long) (page - 1) * pageSize;
+		List<Map<String, Object>> pageList =
+				fromIndexLong >= totalCount
+						? List.of()
+						: new ArrayList<>(
+								filtered.subList(
+										(int) fromIndexLong, (int) Math.min(totalCount, fromIndexLong + pageSize)));
+
+		Map<String, Object> out = new LinkedHashMap<>();
+		out.put("total_count", totalCount);
+		out.put("list", pageList);
+		return out;
 	}
 
 	public Map<String, Object> getDecoration(long companyId, long goodsId, long distributorId) {
@@ -223,13 +317,28 @@ public class GoodsPcDecorationAdminService {
 	}
 
 	private void requireGoodsExists(long companyId, long goodsId) {
-		List<Items> skus = itemsRepository.listByCompanyIdAndGoodsId(companyId, goodsId, false);
+		resolveDefaultItemIdOrThrow(companyId, goodsId);
+	}
+
+	private long resolveDefaultItemIdOrThrow(long companyId, long goodsOrItemId) {
+		List<Items> skus = itemsRepository.listByCompanyIdAndGoodsId(companyId, goodsOrItemId, false);
 		if (skus != null && !skus.isEmpty()) {
-			return;
+			Items chosen = skus.get(0);
+			for (Items sku : skus) {
+				if (Boolean.TRUE.equals(sku.getIsDefault())) {
+					chosen = sku;
+					break;
+				}
+			}
+			return chosen.getDefaultItemId() != null && chosen.getDefaultItemId() > 0L
+					? chosen.getDefaultItemId()
+					: chosen.getItemId();
 		}
-		Items byItem = itemsRepository.getByItemIdAndCompany(goodsId, companyId);
+		Items byItem = itemsRepository.getByItemIdAndCompany(goodsOrItemId, companyId);
 		if (byItem != null) {
-			return;
+			return byItem.getDefaultItemId() != null && byItem.getDefaultItemId() > 0L
+					? byItem.getDefaultItemId()
+					: byItem.getItemId();
 		}
 		throw new ResourceException("商品不存在");
 	}

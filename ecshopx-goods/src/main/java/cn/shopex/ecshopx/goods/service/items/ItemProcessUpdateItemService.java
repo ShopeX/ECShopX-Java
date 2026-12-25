@@ -29,6 +29,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -97,7 +98,12 @@ public class ItemProcessUpdateItemService {
 					newIds.add(toLong(row.get("item_id")));
 				}
 			}
-			List<Long> relCleanupIds = newIds.isEmpty() ? List.of(itemId) : newIds;
+			Set<Long> relCleanupIds = new LinkedHashSet<>();
+			relCleanupIds.add(itemId);
+			if (defaultItemId > 0L) {
+				relCleanupIds.add(defaultItemId);
+			}
+			relCleanupIds.addAll(newIds);
 			List<Long> deleteIds = new ArrayList<>();
 			List<Long> distributorDeleteIds = new ArrayList<>();
 			for (Items row : rsItems) {
@@ -110,6 +116,7 @@ public class ItemProcessUpdateItemService {
 					}
 				}
 			}
+			relCleanupIds.addAll(deleteIds);
 			if (!deleteIds.isEmpty()) {
 				itemsRepository.deleteByItemIdsAndCompanyId(companyId, deleteIds);
 				itemsRelPointAccessRepository.deleteByItemIds(companyId, deleteIds);
@@ -123,7 +130,14 @@ public class ItemProcessUpdateItemService {
 			}
 			itemRelAttributesRepository.deleteByCompanyIdAndItemIds(companyId, relCleanupIds);
 		} else {
-			itemRelAttributesRepository.deleteByCompanyIdAndItemIds(companyId, List.of(itemId));
+			long defaultItemId =
+					updateItemInfo.getDefaultItemId() != null && updateItemInfo.getDefaultItemId() > 0L
+							? updateItemInfo.getDefaultItemId()
+							: itemId;
+			Set<Long> relCleanupIds = new LinkedHashSet<>();
+			relCleanupIds.add(itemId);
+			relCleanupIds.add(defaultItemId);
+			itemRelAttributesRepository.deleteByCompanyIdAndItemIds(companyId, relCleanupIds);
 		}
 		if ("services".equals(itemType)) {
 			servicesItemTypeHandler.deleteRelTypesForItem(itemId);

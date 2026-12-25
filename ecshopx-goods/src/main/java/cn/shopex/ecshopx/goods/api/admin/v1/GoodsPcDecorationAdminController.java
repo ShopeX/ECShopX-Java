@@ -89,6 +89,32 @@ public class GoodsPcDecorationAdminController {
 				ApiResult.ok(adminService.saveDecoration(companyId, goodsId, distributorId, body)));
 	}
 
+	@Operation(
+			summary = "分页获取当前商品已配置的参数列表（供商品PC端装修选择）",
+			description = "路径兼容传 goods_id 或 item_id；返回参数名称、参数分类、参数值，支持分页及按参数分类/参数名称筛选。")
+	@GetMapping(value = "/{goods_id}/params", name = "获取商品已配置参数列表")
+	public ResponseEntity<ApiResult<Map<String, Object>>> getGoodsParams(
+			HttpServletRequest request,
+			@PathVariable("goods_id") long goodsId,
+			@RequestParam(value = "page", required = false, defaultValue = "1") int page,
+			@RequestParam(value = "pageSize", required = false, defaultValue = "20") int pageSize,
+			@RequestParam(value = "attribute_category_id", required = false) Long attributeCategoryId,
+			@RequestParam(value = "attribute_name", required = false) String attributeName,
+			@RequestParam(value = "country_code", required = false, defaultValue = "zh-CN") String countryCode) {
+		Map<?, ?> jwt = requireOperatorJwt(request);
+		long companyId = resolveCompanyId(jwt);
+		return ResponseEntity.ok(
+				ApiResult.ok(
+						adminService.getItemParamsPage(
+								companyId,
+								goodsId,
+								attributeCategoryId,
+								attributeName,
+								page,
+								pageSize,
+								countryCode)));
+	}
+
 	private static Map<?, ?> requireOperatorJwt(HttpServletRequest request) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> ud)) {

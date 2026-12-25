@@ -17,10 +17,13 @@
 package cn.shopex.ecshopx.goods.service.items;
 
 import cn.shopex.ecshopx.goods.domain.ItemRelAttributes;
+import cn.shopex.ecshopx.goods.domain.ItemsAttributeCategories;
 import cn.shopex.ecshopx.goods.domain.ItemsAttributes;
 import cn.shopex.ecshopx.goods.domain.ItemsAttributeValues;
+import cn.shopex.ecshopx.goods.repository.ItemsAttributeCategoriesRepository;
 import cn.shopex.ecshopx.goods.repository.ItemsAttributeValuesRepository;
 import cn.shopex.ecshopx.goods.repository.ItemsAttributesRepository;
+import cn.shopex.ecshopx.goods.service.ItemsAttributesMultiLangApplier;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -31,6 +34,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
@@ -42,14 +46,30 @@ public class ItemsRelAttrValuesQueryService {
 
 	private final ItemsAttributesRepository itemsAttributesRepository;
 	private final ItemsAttributeValuesRepository itemsAttributeValuesRepository;
+	private final ItemsAttributeCategoriesRepository categoriesRepository;
+	private final ItemsAttributesMultiLangApplier itemsAttributesMultiLangApplier;
 
 	public ItemsRelAttrValuesQueryService(ItemsAttributesRepository itemsAttributesRepository,
 			ItemsAttributeValuesRepository itemsAttributeValuesRepository) {
+		this(itemsAttributesRepository, itemsAttributeValuesRepository, null, null);
+	}
+
+	@Autowired
+	public ItemsRelAttrValuesQueryService(ItemsAttributesRepository itemsAttributesRepository,
+			ItemsAttributeValuesRepository itemsAttributeValuesRepository,
+			@Autowired(required = false) ItemsAttributeCategoriesRepository categoriesRepository,
+			@Autowired(required = false) ItemsAttributesMultiLangApplier itemsAttributesMultiLangApplier) {
 		this.itemsAttributesRepository = itemsAttributesRepository;
 		this.itemsAttributeValuesRepository = itemsAttributeValuesRepository;
+		this.categoriesRepository = categoriesRepository;
+		this.itemsAttributesMultiLangApplier = itemsAttributesMultiLangApplier;
 	}
 
 	public ItemDetailAttrData assemble(long companyId, List<ItemRelAttributes> relRows) {
+		return assemble(companyId, relRows, null);
+	}
+
+	public ItemDetailAttrData assemble(long companyId, List<ItemRelAttributes> relRows, String countryCode) {
 		ItemDetailAttrData out = new ItemDetailAttrData();
 		if (relRows == null || relRows.isEmpty()) {
 			return out;
@@ -80,6 +100,8 @@ public class ItemsRelAttrValuesQueryService {
 		Map<Long, ItemsAttributes> attrById = itemsAttributesRepository.listByCompanyAndAttributeIdsIn(companyId, attributeIds).stream()
 				.collect(Collectors.toMap(ItemsAttributes::getAttributeId, a -> a, (a, b) -> a, LinkedHashMap::new));
 
+		Map<Long, String> categoryNameById = loadCategoryNames(companyId, attrById);
+
 		Map<Long, ItemsAttributeValues> valById = new HashMap<>();
 		if (!attributeValueIds.isEmpty()) {
 			for (ItemsAttributeValues v : itemsAttributeValuesRepository.listByCompanyAndAttributeValueIdsIn(companyId, attributeValueIds)) {
@@ -87,15 +109,20 @@ public class ItemsRelAttrValuesQueryService {
 			}
 		}
 
+		Map<Long, String> attrNameOverlay = loadAttrNameOverlay(companyId, countryCode, attrById);
+		Map<Long, String> valNameOverlay = loadValNameOverlay(companyId, countryCode, valById);
+
 		Map<Long, ItemSpecDescBuilder> specDescBuilders = new LinkedHashMap<>();
 
 		for (ItemRelAttributes row : relRows) {
 			String at = row.getAttributeType();
 			long aid = row.getAttributeId() != null ? row.getAttributeId() : 0L;
 			ItemsAttributes attrDef = attrById.get(aid);
+			String attrName = attrNameOverlay.getOrDefault(
+					aid, attrDef != null && attrDef.getAttributeName() != null ? attrDef.getAttributeName() : "");
 			if ("brand".equals(at)) {
 				out.brand.put("brand_id", aid);
-				out.brand.put("goods_brand", attrDef != null && attrDef.getAttributeName() != null ? attrDef.getAttributeName() : "");
+				out.brand.put("goods_brand", attrName);
 				out.brand.put("brand_logo", row.getImageUrl() != null ? row.getImageUrl() : "");
 			} else if (aid > 0 && !out.attributeIds.contains(aid)) {
 				out.attributeIds.add(aid);
@@ -104,8 +131,9 @@ public class ItemsRelAttrValuesQueryService {
 			long avId = row.getAttributeValueId() != null ? row.getAttributeValueId() : 0L;
 			String ivKey = row.getItemId() + "_" + avId;
 			ItemsAttributeValues valRow = avId > 0 ? valById.get(avId) : null;
-			String customName = customByItemValueKey.get(ivKey);
-			String baseValName = valRow != null && valRow.getAttributeValue() != null ? valRow.getAttributeValue() : "";
+			String customName = avId > 0 ? customByItemValueKey.get(ivKey) : row.getCustomAttributeValue();
+			String baseValName = valNameOverlay.getOrDefault(
+					avId, valRow != null && valRow.getAttributeValue() != null ? valRow.getAttributeValue() : "");
 			String displayValName = StringUtils.hasText(customName) ? customName : baseValName;
 			List<String> itemImgList = imageByItemValueKey.getOrDefault(ivKey, List.of());
 			String specImg = valRow != null && valRow.getImageUrl() != null ? valRow.getImageUrl() : "";
@@ -113,12 +141,19 @@ public class ItemsRelAttrValuesQueryService {
 				specImg = itemImgList.get(0);
 			}
 
-			if ("item_params".equals(at) && avId > 0) {
+			String rowCustom = row.getCustomAttributeValue();
+			if ("item_params".equals(at) && aid > 0 && (avId > 0 || StringUtils.hasText(rowCustom))) {
+				String paramValName = StringUtils.hasText(rowCustom) ? rowCustom.trim() : baseValName;
+				Long catId = attrDef != null && attrDef.getAttributeCategoryId() != null && attrDef.getAttributeCategoryId() > 0
+						? attrDef.getAttributeCategoryId()
+						: null;
 				Map<String, Object> pm = new LinkedHashMap<>();
 				pm.put("attribute_id", aid);
-				pm.put("attribute_name", attrDef != null && attrDef.getAttributeName() != null ? attrDef.getAttributeName() : "");
-				pm.put("attribute_value_id", avId);
-				pm.put("attribute_value_name", displayValName);
+				pm.put("attribute_name", attrName);
+				pm.put("attribute_category_id", catId);
+				pm.put("attribute_category_name", catId != null ? categoryNameById.get(catId) : null);
+				pm.put("attribute_value_id", avId > 0 ? avId : null);
+				pm.put("attribute_value_name", paramValName);
 				out.itemParams.add(pm);
 			}
 
@@ -168,6 +203,76 @@ public class ItemsRelAttrValuesQueryService {
 			}
 		}
 
+		return out;
+	}
+
+	private Map<Long, String> loadCategoryNames(long companyId, Map<Long, ItemsAttributes> attrById) {
+		if (categoriesRepository == null || attrById.isEmpty()) {
+			return Map.of();
+		}
+		Set<Long> categoryIds = new LinkedHashSet<>();
+		for (ItemsAttributes attr : attrById.values()) {
+			if ("item_params".equals(attr.getAttributeType())
+					&& attr.getAttributeCategoryId() != null
+					&& attr.getAttributeCategoryId() > 0) {
+				categoryIds.add(attr.getAttributeCategoryId());
+			}
+		}
+		if (categoryIds.isEmpty()) {
+			return Map.of();
+		}
+		Map<Long, String> nameById = new HashMap<>();
+		for (ItemsAttributeCategories c : categoriesRepository.listByCompanyAndIds(companyId, categoryIds)) {
+			nameById.put(c.getAttributeCategoryId(), c.getCategoryName());
+		}
+		return nameById;
+	}
+
+	private Map<Long, String> loadAttrNameOverlay(
+			long companyId, String countryCode, Map<Long, ItemsAttributes> attrById) {
+		if (itemsAttributesMultiLangApplier == null || !StringUtils.hasText(countryCode) || attrById.isEmpty()) {
+			return Map.of();
+		}
+		List<Map<String, Object>> rows = new ArrayList<>(attrById.size());
+		for (ItemsAttributes a : attrById.values()) {
+			Map<String, Object> m = new LinkedHashMap<>();
+			m.put("attribute_id", a.getAttributeId());
+			m.put("attribute_name", a.getAttributeName());
+			rows.add(m);
+		}
+		itemsAttributesMultiLangApplier.applyListLangForAttributes(companyId, countryCode, rows);
+		Map<Long, String> out = new HashMap<>();
+		for (Map<String, Object> m : rows) {
+			Object id = m.get("attribute_id");
+			Object name = m.get("attribute_name");
+			if (id instanceof Number n && name != null) {
+				out.put(n.longValue(), name.toString());
+			}
+		}
+		return out;
+	}
+
+	private Map<Long, String> loadValNameOverlay(
+			long companyId, String countryCode, Map<Long, ItemsAttributeValues> valById) {
+		if (itemsAttributesMultiLangApplier == null || !StringUtils.hasText(countryCode) || valById.isEmpty()) {
+			return Map.of();
+		}
+		List<Map<String, Object>> rows = new ArrayList<>(valById.size());
+		for (ItemsAttributeValues v : valById.values()) {
+			Map<String, Object> m = new LinkedHashMap<>();
+			m.put("attribute_value_id", v.getAttributeValueId());
+			m.put("attribute_value", v.getAttributeValue());
+			rows.add(m);
+		}
+		itemsAttributesMultiLangApplier.applyListLangForAttributeValues(companyId, countryCode, rows);
+		Map<Long, String> out = new HashMap<>();
+		for (Map<String, Object> m : rows) {
+			Object id = m.get("attribute_value_id");
+			Object val = m.get("attribute_value");
+			if (id instanceof Number n && val != null) {
+				out.put(n.longValue(), val.toString());
+			}
+		}
 		return out;
 	}
 

@@ -70,6 +70,18 @@ public class ItemRelAttributesRepository {
 		return mapper.delete(w);
 	}
 
+	public int deleteByCompanyItemIdsAndAttributeType(
+			long companyId, Collection<Long> itemIds, String attributeType) {
+		if (itemIds == null || itemIds.isEmpty() || attributeType == null || attributeType.isBlank()) {
+			return 0;
+		}
+		LambdaQueryWrapper<ItemRelAttributes> w = new LambdaQueryWrapper<>();
+		w.eq(ItemRelAttributes::getCompanyId, companyId)
+				.in(ItemRelAttributes::getItemId, itemIds)
+				.eq(ItemRelAttributes::getAttributeType, attributeType);
+		return mapper.delete(w);
+	}
+
 	public void insert(ItemRelAttributes row) {
 		if (row.getAttributeSort() == null) {
 			row.setAttributeSort(0);

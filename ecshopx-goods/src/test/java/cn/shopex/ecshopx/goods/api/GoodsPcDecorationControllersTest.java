@@ -52,6 +52,32 @@ class GoodsPcDecorationControllersTest {
 		assertThat(saveRes.getBody()).isNotNull();
 		assertThat(saveRes.getBody().getData()).containsEntry("version", 2);
 		verify(adminService).saveDecoration(1L, 1001L, 0L, saveBody);
+
+		when(adminService.getItemParamsPage(1L, 1001L, 5L, "材质", 2, 10, "zh-CN"))
+				.thenReturn(
+						Map.of(
+								"total_count",
+								1L,
+								"list",
+								List.of(
+										Map.of(
+												"attribute_id",
+												101L,
+												"attribute_name",
+												"机身材质",
+												"attribute_category_id",
+												5L,
+												"attribute_category_name",
+												"基础参数",
+												"attribute_value_id",
+												201L,
+												"attribute_value_name",
+												"钛合金"))));
+		ResponseEntity<ApiResult<Map<String, Object>>> paramsRes =
+				controller.getGoodsParams(req, 1001L, 2, 10, 5L, "材质", "zh-CN");
+		assertThat(paramsRes.getBody()).isNotNull();
+		assertThat(paramsRes.getBody().getData()).containsEntry("total_count", 1L);
+		verify(adminService).getItemParamsPage(1L, 1001L, 5L, "材质", 2, 10, "zh-CN");
 	}
 
 	@Test
