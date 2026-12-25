@@ -500,7 +500,7 @@ public class ItemsRepository {
 		LambdaQueryWrapper<Items> w = new LambdaQueryWrapper<>();
 		w.eq(Items::getCompanyId, companyId)
 				.in(Items::getGoodsId, goodsIds)
-				.select(Items::getItemId, Items::getGoodsId, Items::getStore);
+				.select(Items::getItemId, Items::getGoodsId, Items::getStore, Items::getStoreFrozen);
 		return mapper.selectList(w);
 	}
 

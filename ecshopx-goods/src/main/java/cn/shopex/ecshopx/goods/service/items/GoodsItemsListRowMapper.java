@@ -62,6 +62,7 @@ public final class GoodsItemsListRowMapper {
 		it.setRegionsId(s.getRegionsId());
 		it.setRegions(s.getRegions());
 		it.setStore(s.getStore());
+		it.setStoreFrozen(s.getStoreFrozen() == null ? 0 : s.getStoreFrozen());
 		it.setSales(s.getSales());
 		it.setRebateConf(s.getRebateConf());
 		it.setRebate(s.getRebate());
@@ -139,6 +140,7 @@ public final class GoodsItemsListRowMapper {
 		m.put("item_name", it.getItemName());
 		putNum(m, "price", it.getPrice());
 		putNum(m, "store", it.getStore());
+		putNum(m, "store_frozen", it.getStoreFrozen());
 		m.put("nospec", parseNospecBoolean(it.getNospec()));
 		m.put("item_category", it.getItemCategory());
 		m.put("item_main_cat_id", parseMainCatId(it.getItemCategory()));

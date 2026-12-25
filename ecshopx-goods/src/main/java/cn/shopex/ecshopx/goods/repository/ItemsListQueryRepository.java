@@ -400,15 +400,40 @@ public class ItemsListQueryRepository {
 			}
 		}
 		Map<Long, Integer> sum = sumStoreByGoodsIds(companyId, goodsIds);
+		Map<Long, Integer> frozenSum = sumStoreFrozenByGoodsIds(companyId, goodsIds);
 		for (Map<String, Object> r : rows) {
 			Object g = r.get("goods_id");
 			if (g instanceof Number n) {
 				Long gid = n.longValue();
 				if (gid > 0 && sum.containsKey(gid)) {
 					r.put("store", sum.get(gid));
+					r.put("store_frozen", frozenSum.getOrDefault(gid, 0));
 				}
 			}
 		}
+	}
+
+	private Map<Long, Integer> sumStoreFrozenByGoodsIds(long companyId, Collection<Long> goodsIds) {
+		Map<Long, Integer> sums = new LinkedHashMap<>();
+		if (goodsIds == null || goodsIds.isEmpty()) {
+			return sums;
+		}
+		for (Long gid : goodsIds) {
+			if (gid == null || gid <= 0) {
+				continue;
+			}
+			LambdaQueryWrapper<Items> w = Wrappers.lambdaQuery();
+			w.eq(Items::getCompanyId, companyId).eq(Items::getGoodsId, gid);
+			List<Items> rows = mapper.selectList(w);
+			int t = 0;
+			for (Items it : rows) {
+				if (it.getStoreFrozen() != null) {
+					t += it.getStoreFrozen();
+				}
+			}
+			sums.put(gid, t);
+		}
+		return sums;
 	}
 
 	public static String grossProfitRateYuan(Integer priceCents, Integer costCents) {
