@@ -50,6 +50,9 @@ public class MultiRedisConfig {
 	@Value("${ecshopx.redis.lettuce.validate-connection:true}")
 	private boolean validateConnection;
 
+	@Value("${spring.data.redis.ssl.enabled:false}")
+	private boolean sslEnabled;
+
 	@Bean(name = "companysRedisConnectionFactory")
 	public RedisConnectionFactory companysRedisConnectionFactory(
 			@Value("${spring.data.redis.host:127.0.0.1}") String host,
@@ -95,8 +98,9 @@ public class MultiRedisConfig {
 			@Value("${ecshopx.redis.deposit.host:${spring.data.redis.host:127.0.0.1}}") String host,
 			@Value("${ecshopx.redis.deposit.port:${spring.data.redis.port:6379}}") int port,
 			@Value("${ecshopx.redis.deposit.password:${spring.data.redis.password:}}") String password,
-			@Value("${ecshopx.redis.deposit.database:1}") int database) {
-		return standaloneFactory(host, port, password, database);
+			@Value("${ecshopx.redis.deposit.database:1}") int database,
+			@Value("${ecshopx.redis.deposit.ssl.enabled:${spring.data.redis.ssl.enabled:false}}") boolean depositSslEnabled) {
+		return standaloneFactory(host, port, password, database, depositSslEnabled);
 	}
 
 	@Bean(name = "redisTemplate")
@@ -165,8 +169,9 @@ public class MultiRedisConfig {
 			@Value("${ecshopx.redis.members.host:${spring.data.redis.host:127.0.0.1}}") String host,
 			@Value("${ecshopx.redis.members.port:${spring.data.redis.port:6379}}") int port,
 			@Value("${ecshopx.redis.members.password:${spring.data.redis.password:}}") String password,
-			@Value("${ecshopx.redis.members.database:${spring.data.redis.database:0}}") int database) {
-		return standaloneFactory(host, port, password, database);
+			@Value("${ecshopx.redis.members.database:${spring.data.redis.database:0}}") int database,
+			@Value("${ecshopx.redis.members.ssl.enabled:${spring.data.redis.ssl.enabled:false}}") boolean membersSslEnabled) {
+		return standaloneFactory(host, port, password, database, membersSslEnabled);
 	}
 
 	@Bean(name = "membersStringRedisTemplate")
@@ -182,8 +187,9 @@ public class MultiRedisConfig {
 			@Value("${ecshopx.redis.espier.host:${spring.data.redis.host:127.0.0.1}}") String host,
 			@Value("${ecshopx.redis.espier.port:${spring.data.redis.port:6379}}") int port,
 			@Value("${ecshopx.redis.espier.password:${spring.data.redis.password:}}") String password,
-			@Value("${ecshopx.redis.espier.database:${spring.data.redis.database:0}}") int database) {
-		return standaloneFactory(host, port, password, database);
+			@Value("${ecshopx.redis.espier.database:${spring.data.redis.database:0}}") int database,
+			@Value("${ecshopx.redis.espier.ssl.enabled:${spring.data.redis.ssl.enabled:false}}") boolean espierSslEnabled) {
+		return standaloneFactory(host, port, password, database, espierSslEnabled);
 	}
 
 	@Bean(name = "espierStringRedisTemplate")
@@ -199,8 +205,9 @@ public class MultiRedisConfig {
 			@Value("${ecshopx.redis.wechat.host:${spring.data.redis.host:127.0.0.1}}") String host,
 			@Value("${ecshopx.redis.wechat.port:${spring.data.redis.port:6379}}") int port,
 			@Value("${ecshopx.redis.wechat.password:${spring.data.redis.password:}}") String password,
-			@Value("${ecshopx.redis.wechat.database:${spring.data.redis.database:0}}") int database) {
-		return standaloneFactory(host, port, password, database);
+			@Value("${ecshopx.redis.wechat.database:${spring.data.redis.database:0}}") int database,
+			@Value("${ecshopx.redis.wechat.ssl.enabled:${spring.data.redis.ssl.enabled:false}}") boolean wechatSslEnabled) {
+		return standaloneFactory(host, port, password, database, wechatSslEnabled);
 	}
 
 	@Bean(name = "wechatStringRedisTemplate")
@@ -212,6 +219,11 @@ public class MultiRedisConfig {
 	}
 
 	LettuceConnectionFactory standaloneFactory(String host, int port, String password, int database) {
+		return standaloneFactory(host, port, password, database, sslEnabled);
+	}
+
+	LettuceConnectionFactory standaloneFactory(
+			String host, int port, String password, int database, boolean useSsl) {
 		RedisStandaloneConfiguration standalone = new RedisStandaloneConfiguration(host, port);
 		standalone.setDatabase(database);
 		if (StringUtils.hasText(password)) {
@@ -225,10 +237,13 @@ public class MultiRedisConfig {
 				.socketOptions(socketOptions)
 				.autoReconnect(true)
 				.build();
-		LettuceClientConfiguration clientConfig = LettuceClientConfiguration.builder()
+		LettuceClientConfiguration.LettuceClientConfigurationBuilder builder = LettuceClientConfiguration.builder()
 				.clientOptions(clientOptions)
-				.commandTimeout(commandTimeout)
-				.build();
+				.commandTimeout(commandTimeout);
+		if (useSsl) {
+			builder.useSsl();
+		}
+		LettuceClientConfiguration clientConfig = builder.build();
 		LettuceConnectionFactory factory = new LettuceConnectionFactory(standalone, clientConfig);
 		factory.setValidateConnection(validateConnection);
 		return factory;
