@@ -9,8 +9,12 @@ import static org.mockito.Mockito.when;
 import cn.shopex.ecshopx.orders.domain.NormalOrders;
 import cn.shopex.ecshopx.orders.mapper.NormalOrdersMapper;
 import cn.shopex.ecshopx.orders.service.setting.OrderValiditySettingRedisReadService;
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import java.util.Map;
+import org.apache.ibatis.builder.MapperBuilderAssistant;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
@@ -19,6 +23,13 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 @ExtendWith(MockitoExtension.class)
 class OrderAuditPaySuccessWriterTest {
+
+	@BeforeAll
+	static void initMybatisPlusTableMetadata() {
+		MybatisConfiguration cfg = new MybatisConfiguration();
+		MapperBuilderAssistant assistant = new MapperBuilderAssistant(cfg, "");
+		TableInfoHelper.initTableInfo(assistant, NormalOrders.class);
+	}
 
 	@Mock private NormalOrdersMapper normalOrdersMapper;
 	@Mock private OrderValiditySettingRedisReadService settingReadService;
