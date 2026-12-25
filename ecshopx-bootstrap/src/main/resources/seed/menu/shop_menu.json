@@ -231,7 +231,7 @@
     "sort": 6,
     "is_menu": true,
     "pid": 1059,
-    "apis": "traderate.list.get\ntraderate.details.get\ntraderate.rate.delete\ntraderate.reply.put\ntraderate.review.approve.put\ntraderate.review.reject.put\ntraderate.review.offline.put\ntraderate.review.republish.put\ntraderate.review.top.put\ntraderate.lexicon.list.get\ntraderate.lexicon.detail.get\ntraderate.lexicon.create.post\ntraderate.lexicon.update.put\ntraderate.lexicon.delete",
+    "apis": "traderate.list.get\ntraderate.details.get\ntraderate.rate.delete\ntraderate.reply.put\ntraderate.review.approve.put\ntraderate.review.reject.put\ntraderate.review.offline.put\ntraderate.review.republish.put\ntraderate.review.top.put\ntraderate.lexicon.list.get\ntraderate.lexicon.detail.get\ntraderate.lexicon.create.post\ntraderate.lexicon.update.put\ntraderate.lexicon.delete\ntraderate.review.setting.get\ntraderate.review.setting.put",
     "icon": null,
     "is_show": true,
     "alias_name": "rate",
