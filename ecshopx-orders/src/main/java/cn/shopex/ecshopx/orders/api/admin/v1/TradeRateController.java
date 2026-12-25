@@ -109,6 +109,7 @@ public class TradeRateController {
 							+ "类级 unauthorized=true → 真实 401 包装信封 code=401001）。入参仅 query（GET 不读 body）。"
 							+ "过滤：company_id + order_id 精确（trim）+ item_id（parseLong，非法忽略）+ order_type 精确"
 							+ "+ rate_status（**键存在且非空白才生效，字符串原样 eq is_reply**，如 true/false/1/0）"
+							+ "+ is_top（true/1 只看置顶、false/0 只看未置顶；缺失/空白/非法忽略；前端勾选「只看置顶」时传 is_top=true、不勾选不传）"
 							+ "+ time_start_begin/time_start_end（parseInt → created ≥/≤；**begin 非法/缺失则整组忽略**）。"
 							+ "产品模式 platform（companys.menu_type 映射，缺省 platform）且 JWT distributor_id 可解析 → JOIN 订单表限定店铺"
 							+ "并追加行键 distributor_id；否则 Simple 查询无该键。"
@@ -224,6 +225,9 @@ public class TradeRateController {
 	@Parameter(in = ParameterIn.QUERY, name = "rate_status", required = false,
 			description = "回复状态（**键存在且非空白才生效；字符串原样 eq is_reply**，如 true/false/1/0）",
 			schema = @Schema(type = "string"), example = "false")
+	@Parameter(in = ParameterIn.QUERY, name = "is_top", required = false,
+			description = "是否置顶（true/1 只看置顶，false/0 只看未置顶；不传/非法不过滤。勾选只看置顶传 true，不勾选不传）",
+			schema = @Schema(type = "string"), example = "true")
 	@Parameter(in = ParameterIn.QUERY, name = "time_start_begin", required = false,
 			description = "创建时间起（Unix 秒；parseInt → created ≥ 值；非法/缺失则整组时间过滤忽略）",
 			schema = @Schema(type = "string"), example = "1698768000")

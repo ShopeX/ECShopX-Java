@@ -108,6 +108,7 @@ public class TradeRateAdminListService {
 		}
 
 		applyRateStatus(request, q);
+		applyIsTop(request, q);
 
 		String reviewStatus =
 				EspierAdminJwtControllerSupport.optionalTrimmedString(request.getParameter("review_status"));
@@ -143,6 +144,19 @@ public class TradeRateAdminListService {
 		}
 
 		return q;
+	}
+
+	/** is_top=true/1 只看置顶，false/0 只看未置顶；缺失/空白/非法值忽略不过滤。 */
+	private static void applyIsTop(HttpServletRequest request, TradeRateAdminListQuery q) {
+		String s = EspierAdminJwtControllerSupport.optionalTrimmedString(request.getParameter("is_top"));
+		if (s == null) {
+			return;
+		}
+		if ("true".equalsIgnoreCase(s) || "1".equals(s)) {
+			q.setIsTop(Boolean.TRUE);
+		} else if ("false".equalsIgnoreCase(s) || "0".equals(s)) {
+			q.setIsTop(Boolean.FALSE);
+		}
 	}
 
 	private static void applyRateStatus(HttpServletRequest request, TradeRateAdminListQuery q) {

@@ -26,6 +26,9 @@
 		<if test="q.reviewStatus != null">
 			AND t.review_status = #{q.reviewStatus}
 		</if>
+		<if test="q.isTop != null">
+			AND t.is_top = #{q.isTop}
+		</if>
 		<if test="q.goodsId != null">
 			AND t.goods_id = #{q.goodsId}
 		</if>
