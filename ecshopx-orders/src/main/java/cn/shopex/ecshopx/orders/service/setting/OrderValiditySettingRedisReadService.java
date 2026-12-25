@@ -18,8 +18,11 @@ package cn.shopex.ecshopx.orders.service.setting;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
@@ -65,6 +68,24 @@ public class OrderValiditySettingRedisReadService {
 
 	public Map<String, Object> getOrderSetting(long companyId) {
 		return readPlatformSetting(companyId);
+	}
+
+	public List<Long> listCompanyIdsWithSetting() {
+		Set<Object> keys = companysRedisTemplate.opsForHash().keys(OrderValiditySettingDefaults.REDIS_KEY);
+		if (keys == null || keys.isEmpty()) {
+			return List.of();
+		}
+		List<Long> ids = new ArrayList<>();
+		for (Object key : keys) {
+			try {
+				long id = Long.parseLong(String.valueOf(key).trim());
+				if (id > 0L) {
+					ids.add(id);
+				}
+			} catch (NumberFormatException ignored) {
+			}
+		}
+		return ids;
 	}
 
 	public boolean createOrderAfterPayEnabled(long companyId) {
