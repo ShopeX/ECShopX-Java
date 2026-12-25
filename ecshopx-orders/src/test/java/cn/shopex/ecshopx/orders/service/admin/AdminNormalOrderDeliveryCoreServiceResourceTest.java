@@ -289,6 +289,7 @@ class AdminNormalOrderDeliveryCoreServiceResourceTest {
 		orderRow.setReceiptType("logistics");
 		orderRow.setOrderClass("normal");
 		orderRow.setOrderStatus("PAYED");
+		orderRow.setAuditStatus("approved");
 		orderRow.setCancelStatus("NO_APPLY_CANCEL");
 		orderRow.setDeliveryStatus(deliveredQty.get() > 0 ? "PARTAIL" : "PENDING");
 		orderRow.setUserId(55L);

@@ -34,6 +34,7 @@ class NormalOrdersUploadImportRowServicePlatformIgnoresRowSupplierIdTest {
 		order.setCompanyId(companyId);
 		order.setOrderId(9003L);
 		order.setOrderStatus("PAYED");
+		order.setAuditStatus("approved");
 		when(normalOrdersMapper.selectOne(any())).thenReturn(order);
 		when(deliveryCorpResolver.resolveDeliveryCorpCode(eq(companyId), eq("顺丰"), eq(0L)))
 				.thenReturn("SF");

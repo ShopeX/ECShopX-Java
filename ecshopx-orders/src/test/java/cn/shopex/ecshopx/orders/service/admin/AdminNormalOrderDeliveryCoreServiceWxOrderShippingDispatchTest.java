@@ -181,6 +181,7 @@ class AdminNormalOrderDeliveryCoreServiceWxOrderShippingDispatchTest {
 		orderRow.setCompanyId(100L);
 		orderRow.setReceiptType("normal");
 		orderRow.setOrderStatus("PAYED");
+		orderRow.setAuditStatus("approved");
 		orderRow.setCancelStatus("NO_APPLY_CANCEL");
 		orderRow.setDeliveryStatus("PENDING");
 		orderRow.setUserId(55L);
@@ -245,6 +246,7 @@ class AdminNormalOrderDeliveryCoreServiceWxOrderShippingDispatchTest {
 		merchantOrder.setCompanyId(100L);
 		merchantOrder.setReceiptType("merchant");
 		merchantOrder.setOrderStatus("PAYED");
+		merchantOrder.setAuditStatus("approved");
 		merchantOrder.setCancelStatus("NO_APPLY_CANCEL");
 		merchantOrder.setDeliveryStatus("PENDING");
 		merchantOrder.setUserId(55L);

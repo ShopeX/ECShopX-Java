@@ -330,6 +330,7 @@ class NormalOrderZitiWriteoffServiceAdminWriteoffOrderProcessLogDispatchPublishP
 		order.setUserId(1L);
 		order.setReceiptType("ziti");
 		order.setOrderStatus("PAYED");
+		order.setAuditStatus("approved");
 		order.setZitiStatus("PENDING");
 		order.setPayStatus("PAYED");
 		order.setCancelStatus("NO_APPLY_CANCEL");

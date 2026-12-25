@@ -198,6 +198,7 @@ class AdminNormalOrderDeliveryCoreServiceWxappApiOrderDeliveryNormalOrderDeliver
 		orderRow.setCompanyId(100L);
 		orderRow.setReceiptType("normal");
 		orderRow.setOrderStatus("PAYED");
+		orderRow.setAuditStatus("approved");
 		orderRow.setCancelStatus("NO_APPLY_CANCEL");
 		orderRow.setDeliveryStatus("PENDING");
 		orderRow.setUserId(55L);
@@ -272,6 +273,7 @@ class AdminNormalOrderDeliveryCoreServiceWxappApiOrderDeliveryNormalOrderDeliver
 		orderRow237.setCompanyId(22L);
 		orderRow237.setReceiptType("normal");
 		orderRow237.setOrderStatus("PAYED");
+		orderRow237.setAuditStatus("approved");
 		orderRow237.setCancelStatus("NO_APPLY_CANCEL");
 		orderRow237.setDeliveryStatus("PENDING");
 		orderRow237.setUserId(77L);

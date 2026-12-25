@@ -55,6 +55,7 @@ class NormalOrdersUploadImportRowServiceExportFormatTest {
 		order.setCompanyId(1L);
 		order.setOrderId(orderId);
 		order.setOrderStatus("PAYED");
+		order.setAuditStatus("approved");
 		when(normalOrdersMapper.selectOne(any())).thenReturn(order);
 		when(deliveryCorpResolver.resolveDeliveryCorpCode(eq(1L), eq("顺丰"), eq(0L))).thenReturn("SF");
 	}

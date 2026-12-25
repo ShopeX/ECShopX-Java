@@ -27,6 +27,7 @@ import cn.shopex.ecshopx.orders.mapper.NormalOrdersMapper;
 import cn.shopex.ecshopx.orders.mapper.OrderAssociationsMapper;
 import cn.shopex.ecshopx.orders.mapper.OrdersDeliveryItemsMapper;
 import cn.shopex.ecshopx.orders.mapper.OrdersDeliveryMapper;
+import cn.shopex.ecshopx.orders.service.audit.OrderAuditShipGuard;
 import cn.shopex.ecshopx.orders.service.admin.PartialDeliveryFulfillmentReconcileService;
 import cn.shopex.ecshopx.orders.service.resource.OrderFulfillResourceService;
 import cn.shopex.ecshopx.supplier.domain.SupplierOrder;
@@ -138,6 +139,7 @@ public class NormalOrderEspierBatchDeliveryService {
 					safe(order.getDeliveryStatus()),
 					safe(order.getReceiptType()));
 		}
+		OrderAuditShipGuard.assertApprovedForShip(order);
 
 		LambdaQueryWrapper<NormalOrdersItems> itemQw =
 				new LambdaQueryWrapper<NormalOrdersItems>()

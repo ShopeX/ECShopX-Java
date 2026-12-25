@@ -87,6 +87,12 @@ public class NormalOrdersUploadSplitValidatorImpl implements NormalOrdersUploadS
 			return "订单不存在";
 		}
 		NormalOrders master = loadMasterOrder(companyId, orderId);
+		if (master != null) {
+			String auditMessage = auditShipBlockMessage(master);
+			if (auditMessage != null) {
+				return auditMessage;
+			}
+		}
 		if (supplierId > 0L) {
 			SupplierOrder supplierOrder = loadSupplierOrder(companyId, orderId, supplierId);
 			if (supplierOrder == null) {
@@ -153,6 +159,18 @@ public class NormalOrdersUploadSplitValidatorImpl implements NormalOrdersUploadS
 		int shipQty = parseShipQuantity(row.get("delivery_num"));
 		if (shipQty > remain) {
 			return "发货数量超过剩余可发数量";
+		}
+		return null;
+	}
+
+	private static String auditShipBlockMessage(NormalOrders master) {
+		if (master == null) {
+			return null;
+		}
+		String orderStatus = master.getOrderStatus() == null ? "" : master.getOrderStatus().trim();
+		String auditStatus = master.getAuditStatus() == null ? "" : master.getAuditStatus().trim();
+		if ("PAYED".equalsIgnoreCase(orderStatus) && "processing".equalsIgnoreCase(auditStatus)) {
+			return "订单未审核通过，不能发货";
 		}
 		return null;
 	}

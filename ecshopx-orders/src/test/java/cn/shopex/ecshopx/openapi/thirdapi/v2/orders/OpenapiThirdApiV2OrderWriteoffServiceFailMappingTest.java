@@ -182,6 +182,7 @@ class OpenapiThirdApiV2OrderWriteoffServiceFailMappingTest {
 		normal.setOrderId(ORDER_ID);
 		normal.setReceiptType("ziti");
 		normal.setOrderStatus("PAYED");
+		normal.setAuditStatus("approved");
 		normal.setZitiStatus("PENDING");
 		normal.setPayStatus("PAYED");
 		normal.setCancelStatus("NO_APPLY_CANCEL");

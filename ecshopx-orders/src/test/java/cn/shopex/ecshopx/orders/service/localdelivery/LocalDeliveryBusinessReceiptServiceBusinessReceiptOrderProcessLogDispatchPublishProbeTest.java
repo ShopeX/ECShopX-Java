@@ -18,8 +18,10 @@ import cn.shopex.ecshopx.common.port.order.OrderProcessLogPublishPort;
 import cn.shopex.ecshopx.dispatch.DispatchFacade;
 import cn.shopex.ecshopx.dispatch.DispatchOptions;
 import cn.shopex.ecshopx.dispatch.integration.OrderProcessLogPublishPortImpl;
+import cn.shopex.ecshopx.orders.domain.NormalOrders;
 import cn.shopex.ecshopx.orders.domain.NormalOrdersRelDada;
 import cn.shopex.ecshopx.orders.mapper.CompanyRelDadaMapper;
+import cn.shopex.ecshopx.orders.mapper.NormalOrdersMapper;
 import cn.shopex.ecshopx.orders.mapper.NormalOrdersRelDadaMapper;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
@@ -40,11 +42,26 @@ class LocalDeliveryBusinessReceiptServiceBusinessReceiptOrderProcessLogDispatchP
 	static void initMybatisPlusTableMetadata() {
 		MybatisConfiguration cfg = new MybatisConfiguration();
 		TableInfoHelper.initTableInfo(new MapperBuilderAssistant(cfg, ""), NormalOrdersRelDada.class);
+		TableInfoHelper.initTableInfo(new MapperBuilderAssistant(cfg, ""), NormalOrders.class);
+	}
+
+	private static NormalOrdersMapper stubApprovedMasterOrderMapper(long companyId, long orderId) {
+		NormalOrdersMapper normalOrdersMapper = mock(NormalOrdersMapper.class);
+		NormalOrders master = new NormalOrders();
+		master.setCompanyId(companyId);
+		master.setOrderId(orderId);
+		master.setOrderStatus("PAYED");
+		master.setAuditStatus("approved");
+		when(normalOrdersMapper.selectOne(any())).thenReturn(master);
+		return normalOrdersMapper;
 	}
 
 	@Test
 	void businessReceipt_afterDadaUpdate_success_invokesPublishEventOnce_withBusinessReceiptPayload() {
+		long companyId = 91561L;
+		long orderId = 61561L;
 		NormalOrdersRelDadaMapper normalOrdersRelDadaMapper = mock(NormalOrdersRelDadaMapper.class);
+		NormalOrdersMapper normalOrdersMapper = stubApprovedMasterOrderMapper(companyId, orderId);
 		CompanyRelDadaMapper companyRelDadaMapper = mock(CompanyRelDadaMapper.class);
 		LocalDeliveryOrderInfoLoadService localDeliveryOrderInfoLoadService =
 				mock(LocalDeliveryOrderInfoLoadService.class);
@@ -57,6 +74,7 @@ class LocalDeliveryBusinessReceiptServiceBusinessReceiptOrderProcessLogDispatchP
 		LocalDeliveryBusinessReceiptService svc =
 				new LocalDeliveryBusinessReceiptService(
 						normalOrdersRelDadaMapper,
+						normalOrdersMapper,
 						companyRelDadaMapper,
 						localDeliveryOrderInfoLoadService,
 						dadaLocalDeliveryReceiptPort,
@@ -64,8 +82,6 @@ class LocalDeliveryBusinessReceiptServiceBusinessReceiptOrderProcessLogDispatchP
 						orderProcessLogPublishPort,
 						"dada");
 
-		long companyId = 91561L;
-		long orderId = 61561L;
 		long operatorId = 81761L;
 
 		NormalOrdersRelDada row = new NormalOrdersRelDada();
@@ -102,7 +118,10 @@ class LocalDeliveryBusinessReceiptServiceBusinessReceiptOrderProcessLogDispatchP
 
 	@Test
 	void businessReceipt_afterShansongOrderPlaceApiAndUpdate_success_invokesPublishEventOnce_withBusinessReceiptPayload() {
+		long companyId = 91561L;
+		long orderId = 61561L;
 		NormalOrdersRelDadaMapper normalOrdersRelDadaMapper = mock(NormalOrdersRelDadaMapper.class);
+		NormalOrdersMapper normalOrdersMapper = stubApprovedMasterOrderMapper(companyId, orderId);
 		CompanyRelDadaMapper companyRelDadaMapper = mock(CompanyRelDadaMapper.class);
 		LocalDeliveryOrderInfoLoadService localDeliveryOrderInfoLoadService =
 				mock(LocalDeliveryOrderInfoLoadService.class);
@@ -115,6 +134,7 @@ class LocalDeliveryBusinessReceiptServiceBusinessReceiptOrderProcessLogDispatchP
 		LocalDeliveryBusinessReceiptService svc =
 				new LocalDeliveryBusinessReceiptService(
 						normalOrdersRelDadaMapper,
+						normalOrdersMapper,
 						companyRelDadaMapper,
 						localDeliveryOrderInfoLoadService,
 						dadaLocalDeliveryReceiptPort,
@@ -122,8 +142,6 @@ class LocalDeliveryBusinessReceiptServiceBusinessReceiptOrderProcessLogDispatchP
 						orderProcessLogPublishPort,
 						"shansong");
 
-		long companyId = 91561L;
-		long orderId = 61561L;
 		long operatorId = 81761L;
 
 		NormalOrdersRelDada row = new NormalOrdersRelDada();

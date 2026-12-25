@@ -243,6 +243,7 @@ class AdminNormalOrderDeliverySepCancelQtyTest {
 		orderRow.setCompanyId(COMPANY_ID);
 		orderRow.setReceiptType("normal");
 		orderRow.setOrderStatus("PAYED");
+		orderRow.setAuditStatus("approved");
 		orderRow.setCancelStatus("NO_APPLY_CANCEL");
 		orderRow.setDeliveryStatus("PENDING");
 		orderRow.setUserId(55L);

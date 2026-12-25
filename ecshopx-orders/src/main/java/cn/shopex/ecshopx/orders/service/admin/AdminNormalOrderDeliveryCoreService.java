@@ -37,6 +37,7 @@ import cn.shopex.ecshopx.orders.mapper.OrderAssociationsMapper;
 import cn.shopex.ecshopx.orders.mapper.OrdersDeliveryItemsMapper;
 import cn.shopex.ecshopx.orders.mapper.OrdersDeliveryMapper;
 import cn.shopex.ecshopx.orders.mapper.TradeMapper;
+import cn.shopex.ecshopx.orders.service.audit.OrderAuditShipGuard;
 import cn.shopex.ecshopx.orders.service.resource.OrderFulfillResourceService;
 import cn.shopex.ecshopx.orders.service.setting.OrderValiditySettingRedisReadService;
 import cn.shopex.ecshopx.supplier.domain.SupplierOrder;
@@ -211,6 +212,7 @@ public class AdminNormalOrderDeliveryCoreService {
 				validateMerchantSelfParams(params);
 			}
 		}
+		OrderAuditShipGuard.assertApprovedForShip(normalProbe);
 
 		List<Map<String, Object>> sepParsed = null;
 		if ("sep".equalsIgnoreCase(deliveryType)) {

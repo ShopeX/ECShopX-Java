@@ -185,6 +185,7 @@ class AdminNormalOrderDeliveryCoreServiceThirdPartyTradeUpdatePublishProbeTest {
 		orderRow.setCompanyId(100L);
 		orderRow.setReceiptType("normal");
 		orderRow.setOrderStatus("PAYED");
+		orderRow.setAuditStatus("approved");
 		orderRow.setCancelStatus("NO_APPLY_CANCEL");
 		orderRow.setDeliveryStatus("PENDING");
 		orderRow.setUserId(55L);

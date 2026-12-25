@@ -155,6 +155,7 @@ class NormalOrderEspierBatchDeliveryServicePlatformSelfOnlyTest {
 		order.setCompanyId(companyId);
 		order.setOrderId(orderId);
 		order.setOrderStatus("PAYED");
+		order.setAuditStatus("approved");
 		order.setCancelStatus("NO_APPLY_CANCEL");
 		order.setDeliveryStatus("PENDING");
 		order.setReceiptType("logistics");

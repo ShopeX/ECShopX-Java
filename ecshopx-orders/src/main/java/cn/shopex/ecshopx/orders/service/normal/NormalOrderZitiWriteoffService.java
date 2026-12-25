@@ -25,6 +25,7 @@ import cn.shopex.ecshopx.orders.domain.NormalOrders;
 import cn.shopex.ecshopx.orders.domain.NormalOrdersItems;
 import cn.shopex.ecshopx.orders.domain.OrderAssociations;
 import cn.shopex.ecshopx.orders.domain.Trade;
+import cn.shopex.ecshopx.orders.service.audit.OrderAuditShipGuard;
 import cn.shopex.ecshopx.orders.mapper.NormalOrdersItemsMapper;
 import cn.shopex.ecshopx.orders.mapper.NormalOrdersMapper;
 import cn.shopex.ecshopx.orders.mapper.OrderAssociationsMapper;
@@ -239,6 +240,7 @@ public class NormalOrderZitiWriteoffService {
 			boolean requirePendingZiti,
 			boolean pickupcodeStatusForLog,
 			String pickupcodeForLog) {
+		OrderAuditShipGuard.assertApprovedForShip(order);
 		List<NormalOrdersItems> lines =
 				normalOrdersItemsMapper.selectList(
 						new LambdaQueryWrapper<NormalOrdersItems>()

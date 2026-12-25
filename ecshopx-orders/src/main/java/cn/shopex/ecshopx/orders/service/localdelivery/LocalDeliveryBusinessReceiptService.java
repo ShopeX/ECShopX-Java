@@ -21,9 +21,12 @@ import cn.shopex.ecshopx.common.port.localdelivery.DadaLocalDeliveryReceiptPort;
 import cn.shopex.ecshopx.common.port.localdelivery.ShansongLocalDeliveryReceiptPort;
 import cn.shopex.ecshopx.common.port.order.OrderProcessLogPublishPort;
 import cn.shopex.ecshopx.orders.domain.CompanyRelDada;
+import cn.shopex.ecshopx.orders.domain.NormalOrders;
 import cn.shopex.ecshopx.orders.domain.NormalOrdersRelDada;
 import cn.shopex.ecshopx.orders.mapper.CompanyRelDadaMapper;
+import cn.shopex.ecshopx.orders.mapper.NormalOrdersMapper;
 import cn.shopex.ecshopx.orders.mapper.NormalOrdersRelDadaMapper;
+import cn.shopex.ecshopx.orders.service.audit.OrderAuditShipGuard;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import java.math.BigDecimal;
@@ -41,6 +44,7 @@ public class LocalDeliveryBusinessReceiptService {
 	private static final int DADA_RECEIPT_REFRESH_SECONDS = 60 * 2 + 55;
 
 	private final NormalOrdersRelDadaMapper normalOrdersRelDadaMapper;
+	private final NormalOrdersMapper normalOrdersMapper;
 	private final CompanyRelDadaMapper companyRelDadaMapper;
 	private final LocalDeliveryOrderInfoLoadService localDeliveryOrderInfoLoadService;
 	private final DadaLocalDeliveryReceiptPort dadaLocalDeliveryReceiptPort;
@@ -50,6 +54,7 @@ public class LocalDeliveryBusinessReceiptService {
 
 	public LocalDeliveryBusinessReceiptService(
 			NormalOrdersRelDadaMapper normalOrdersRelDadaMapper,
+			NormalOrdersMapper normalOrdersMapper,
 			CompanyRelDadaMapper companyRelDadaMapper,
 			LocalDeliveryOrderInfoLoadService localDeliveryOrderInfoLoadService,
 			DadaLocalDeliveryReceiptPort dadaLocalDeliveryReceiptPort,
@@ -57,6 +62,7 @@ public class LocalDeliveryBusinessReceiptService {
 			OrderProcessLogPublishPort orderProcessLogPublishPort,
 			@Value("${common.local-delivery-dirver:dada}") String localDeliveryDriver) {
 		this.normalOrdersRelDadaMapper = normalOrdersRelDadaMapper;
+		this.normalOrdersMapper = normalOrdersMapper;
 		this.companyRelDadaMapper = companyRelDadaMapper;
 		this.localDeliveryOrderInfoLoadService = localDeliveryOrderInfoLoadService;
 		this.dadaLocalDeliveryReceiptPort = dadaLocalDeliveryReceiptPort;
@@ -101,6 +107,14 @@ public class LocalDeliveryBusinessReceiptService {
 			}
 			throw new ResourceException("订单状态不正确，无需此操作");
 		}
+
+		NormalOrders masterOrder =
+				normalOrdersMapper.selectOne(
+						new LambdaQueryWrapper<NormalOrders>()
+								.eq(NormalOrders::getCompanyId, companyId)
+								.eq(NormalOrders::getOrderId, orderId)
+								.last("LIMIT 1"));
+		OrderAuditShipGuard.assertApprovedForShip(masterOrder);
 
 		int now = (int) (System.currentTimeMillis() / 1000L);
 
